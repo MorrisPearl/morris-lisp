@@ -52,6 +52,7 @@ deals, which are priced on these paths, in [lisp_cmo_manual.md](lisp_cmo_manual.
   - [Starting paths from today's volatility](#starting-paths-from-todays-volatility)
 - [Part 5. Pricing things, step by step](#part-5-pricing-things-step-by-step)
   - [A Treasury note](#a-treasury-note)
+  - [A bond's z-spread and key-rate durations](#a-bonds-z-spread-and-key-rate-durations)
   - [A callable bond](#a-callable-bond)
   - [A mortgage](#a-mortgage)
   - [A stock option](#a-stock-option)
@@ -1460,6 +1461,63 @@ paths made again from the same random numbers, at the same OAS:
 (/ (- (+ down up) (* 2 full-price)) (* full-price 0.0025 0.0025))     ; 61: its convexity, above 0
 ```
 
+### A bond's z-spread and key-rate durations
+
+A company's or an agency's bond yields more than a Treasury: the market wants more for its risk.
+Its **z-spread** says how much more, as one number: the spread that, added to every zero rate of the
+Treasury curve, makes the bond's cash flows worth its price. Here it is continuously compounded, as
+the zero rates are: a payment at `t` years is discounted by `D(t) * exp(-spread * t)`. A Treasury's
+own z-spread is near 0.
+
+Its **key-rate durations** say which part of the curve its price depends on. Each key rate -- 2
+years, say -- is moved up and down a basis point, with the zero rates around it moved less, down to
+nothing at the next key rate on each side (a tent), and the bond priced again; its duration for that
+key rate is how much the price falls, as a share of the price, for each 1.00 the rate rises. Before
+the first key rate and after the last, the rates move as much as it does. The tents add up to a
+move of the whole curve, so the key-rate durations add up to the duration for a parallel move,
+which is the last row, `all`.
+
+`bond-curve-value` is what a bond's cash flows (from `bond-cash-flows`) are worth on a curve of
+forward rates, with a spread; `bond-z-spread` finds the spread for a clean price (it adds the
+accrued interest itself), and `bond-key-rate-durations` makes the table. Both take the bond as
+`bond-cash-flows` does: its maturity, coupon, and `:settlement`, `:face` and `:frequency`.
+
+A 10-year bond with a 5% coupon at 98.5, on a curve that is 4% everywhere:
+
+```lisp
+(define flat-curve (curve-forward-rates (make-table "years" (vector 1 30) "zero" (vector 0.04 0.04))))
+(define settlement (date 2026 12 3))
+(define maturity (date 2036 11 15))
+(define spread (bond-z-spread flat-curve maturity 0.05 98.5 :settlement settlement))
+(format "{:.4f}" spread)                                                ; => "0.0113"
+(define flows (bond-cash-flows maturity 0.05 :settlement settlement))
+(format "{:.2f}" (bond-curve-value flat-curve flows :spread spread))   ; => "98.75" -- 98.5 and 0.25 accrued
+(define durations (bond-key-rate-durations flat-curve maturity 0.05 98.5 :settlement settlement))
+(display-table durations '(("duration" ".3f") ("dv01" ".4f")))
+(format "{:.3f}" (vector-sum (vector-take (table-column durations "duration") 9)))   ; => "7.922"
+```
+
+```text
+key-years  duration    dv01
+---------  --------  ------
+0.25          0.010  0.0001
+1             0.045  0.0004
+2             0.091  0.0009
+3             0.212  0.0021
+5             0.389  0.0038
+7             0.730  0.0072
+10            6.444  0.0636
+20            0.000  0.0000
+30            0.000  0.0000
+all           7.922  0.0782
+```
+
+It yields 113 basis points over the curve. Nearly all of its duration is at the 10-year key rate,
+where its face is paid; the coupons give a little to each key rate before it, and the 20- and
+30-year rates don't matter to it at all. `dv01` is the price change, in dollars of 100 face, for a
+basis point. On the Treasury's own curve, `(curve-forward-rates (treasury-zero-curve
+(treasury-par-curve)))`, the spread is over Treasuries.
+
 ### A callable bond
 
 A bond that its issuer may **call**, buying it back at a set price, is worth less than one it
@@ -1904,6 +1962,23 @@ A bond's cash flows (a table, as `bond-cash-flows` makes) as a vector with a cas
 `path-present-values` takes: each payment is in the month it is paid in, grown by the curve's discount factors
 from its day to the month's end, so that on the curve itself it is worth exactly what it is on its day. See
 "A Treasury note", in Part 5.
+
+#### `(bond-curve-value curve flows [:spread s :rate-moves v])`
+What a bond's cash flows (a table of `years` and `amount`, as `bond-cash-flows` makes) are worth on a curve of
+forward rates, with `:spread` added to every zero rate (continuously compounded), and, if `:rate-moves` is given
+(a vector, an element for each cash flow), each cash flow's zero rate moved by that much too: the full price, the
+clean price plus accrued interest. See "A bond's z-spread and key-rate durations", in Part 5.
+
+#### `(bond-z-spread curve maturity coupon price [:settlement d :face f :frequency n])`
+The spread over the curve's zero rates that makes the bond's cash flows worth `price` (clean) plus accrued
+interest, as a decimal. Found by halving a range from -20% to 200% until it is narrower than 1e-10; an error if no
+spread in the range gives the price.
+
+#### `(bond-key-rate-durations curve maturity coupon price [:settlement d :face f :frequency n :key-years k])`
+A table with a row for each of `:key-years` (0.25, 1, 2, 3, 5, 7, 10, 20 and 30 unless given) and a last row,
+`all`, for the whole curve, with the columns `key-years`, `duration` (how much the full price falls, as a share
+of it, for each 1.00 the key rate rises) and `dv01` (how much it falls, in dollars of the face, for a basis point).
+The bond's z-spread at `price` is held as the rates move.
 
 #### `(gsw-curve [:start-date d :end-date d :cache-hours h])`
 The Fed's fitted curve as a table, the oldest day first, from `:start-date` to

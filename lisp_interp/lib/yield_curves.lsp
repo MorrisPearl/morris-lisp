@@ -243,6 +243,89 @@ day to the month's end, so that on the curve itself it is worth what it is on it
                (vector-set! by-month month (+ (vector-ref by-month month) (vector-ref grown i)))))
     by-month))
 
+; ---------------------------------------------------------------------------
+; A bond against the curve: its z-spread and key-rate durations
+; ---------------------------------------------------------------------------
+; A corporate's or an agency's bond yields more than a Treasury: the market wants more for its risk. Its z-spread
+; says how much more, as one number: the spread that, added to every zero rate of the Treasury curve, makes the
+; bond's cash flows worth its price. (Here the spread is continuously compounded, as the zero rates are: each
+; payment at t years is discounted by D(t) * exp(-spread * t).) A Treasury's own z-spread is near 0.
+;
+; Its key-rate durations say which part of the curve its price depends on. Each key rate -- 2 years, say -- is
+; moved up a little, with the zero rates around it moved less, down to nothing at the next key rate on each side (a
+; tent); the bond's price is found again, and its duration for that key rate is how much the price fell, as a share
+; of the price, for each 1.00 the rate moved. Before the first key rate, and after the last, the zero rates move as
+; much as it does. The tents add up to a move of the whole curve, so the key-rate durations add up to the bond's
+; duration for a parallel move (its effective duration, since its cash flows don't change).
+
+(define bond-spread-lowest -0.2)        ; the spreads bond-z-spread looks between
+(define bond-spread-highest 2.0)
+(define bond-spread-tolerance 1e-10)    ; how close it finds the spread: well under a hundredth of a basis point
+(define bond-rate-bump 0.0001)          ; a key rate moved by 1 basis point, up and down
+(define bond-dv01-points 0.0001)        ; dv01 is the change in price for 1 basis point
+(define bond-default-key-years '(0.25 1 2 3 5 7 10 20 30))
+
+(define (bond-curve-value curve flows &key (spread 0) (rate-moves #f))
+  "What a bond's cash flows (a table of years and amount, as bond-cash-flows makes) are worth on a curve of forward
+rates (as curve-forward-rates makes), with spread added to every zero rate; and, if rate-moves is given (a vector,
+an element for each cash flow), the zero rate for each cash flow moved by that much, too. The full price: the clean
+price plus accrued interest."
+  (let* ((years (table-column flows "years"))
+         (moves (if rate-moves (+ spread rate-moves) spread)))
+    (vector-sum (* (table-column flows "amount") (curve-discount-factors curve years) (exp (- (* moves years)))))))
+
+(define (bond-z-spread curve maturity coupon price &key (settlement (today)) (face 100) (frequency 2))
+  "The z-spread of a bond (see above) at a clean price: the spread over the curve's zero rates (a curve of forward
+rates, as curve-forward-rates makes) that makes the bond's cash flows worth price plus accrued interest. A decimal:
+0.0125 is 125 basis points. It is found by halving the range from bond-spread-lowest to bond-spread-highest until it
+is narrower than bond-spread-tolerance; the value falls as the spread rises."
+  (let* ((flows (bond-cash-flows maturity coupon :settlement settlement :face face :frequency frequency))
+         (full-price (+ price (bond-accrued-interest maturity coupon :settlement settlement :face face :frequency frequency)))
+         (too-much? (lambda (spread) (< (bond-curve-value curve flows :spread spread) full-price))))
+    (when (or (too-much? bond-spread-lowest) (not (too-much? bond-spread-highest)))
+      (error "bond-z-spread: no spread from" bond-spread-lowest "to" bond-spread-highest "gives the price" price))
+    (let loop ((low bond-spread-lowest) (high bond-spread-highest))
+      (let ((middle (/ (+ low high) 2)))
+        (cond ((< (- high low) bond-spread-tolerance) middle)
+              ((too-much? middle) (loop low middle))
+              (else (loop middle high)))))))
+
+(define (bond-key-rate--tent years key-years place)
+  "How much each of years moves when key rate number place (of key-years, a list, rising) moves by 1: 1 at the key
+rate, falling on a straight line to 0 at the key rates beside it; 1 all the way before the first and after the last."
+  (let* ((keys (list->vector key-years))
+         (count (vector-length keys))
+         (key (vector-ref keys place))
+         (before (if (= place 0) #f (vector-ref keys (- place 1))))
+         (after (if (= place (- count 1)) #f (vector-ref keys (+ place 1)))))
+    (vector-map (lambda (t)
+                  (cond ((<= t key) (if before (max 0 (/ (- t before) (- key before))) 1))
+                        (else (if after (max 0 (/ (- after t) (- after key))) 1))))
+                years)))
+
+(define (bond-key-rate-durations curve maturity coupon price &key (settlement (today)) (face 100) (frequency 2)
+                                                              (key-years bond-default-key-years))
+  "The key-rate durations of a bond at a clean price, on a curve of forward rates (see above): a table with a row for
+each of key-years and a last row, all, for the whole curve moving, with the columns
+  key-years  the key rate's maturity
+  duration   how much the price falls, as a share of the full price, for each 1.00 the key rate rises
+  dv01       how much the price falls, in dollars of a bond of the face, for 1 basis point
+The bond's z-spread is held as the rates move, so the price on the curve is the price given."
+  (let* ((flows (bond-cash-flows maturity coupon :settlement settlement :face face :frequency frequency))
+         (spread (bond-z-spread curve maturity coupon price :settlement settlement :face face :frequency frequency))
+         (full-price (bond-curve-value curve flows :spread spread))
+         (years (table-column flows "years"))
+         (moved-value (lambda (moves) (bond-curve-value curve flows :spread spread :rate-moves moves)))
+         (fall-for (lambda (shape)
+                     (/ (- (moved-value (* (- bond-rate-bump) shape)) (moved-value (* bond-rate-bump shape)))
+                        (* 2 bond-rate-bump))))
+         (falls (append (map (lambda (place) (fall-for (bond-key-rate--tent years key-years place)))
+                             (iota (length key-years)))
+                        (list (fall-for (make-vector (vector-length years) 1.0))))))
+    (make-table "key-years" (list->vector (append key-years (list "all")))
+                "duration" (/ (list->vector falls) full-price)
+                "dv01" (* (list->vector falls) bond-dv01-points))))
+
 (define (forward-rates-table forwards)
   "A vector of monthly forward rates as the table curve-forward-rates makes: months, discount and forward."
   (let ((months (vector-length forwards)))

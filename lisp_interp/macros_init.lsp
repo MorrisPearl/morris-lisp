@@ -25,6 +25,10 @@
 ;   (help name)
 ;   (save-variables path name... [:leave-out-procedures #t])
 ;   (pretty-print-function name), (pretty-print-macro name)
+;   (defvar name [value]), (defparameter name value): special variables, which let binds for everything it calls
+;   (ignore-errors form...), (handler-case expression (kind (var) body...)...)
+;   Common Lisp's names, at the end: defun, funcall, mapcar, flet, labels, values, multiple-value-bind,
+;   multiple-value-list, prog1, ecase, typecase, etypecase
 ;
 ; let, let*, and dolist come first, because the other macros use them.
 ;
@@ -172,18 +176,89 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
 ;       count))
 ;    0 0)
 (defmacro let (first . rest)
-  (if (symbol? first)
-      (let ((bindings (if (pair? rest) (car rest) '()))
-            (body (if (pair? rest) (cdr rest) '())))
-        (let--check-bindings bindings "let:")
-        `(((%scope-lambda ()
-             (define ,first (lambda ,(map car bindings) ,@body))
-             ,first))
-          ,@(map cadr bindings)))
-      (begin
-        (let--check-bindings first "let:")
-        `((%scope-lambda ,(map car first) ,@rest)
-          ,@(map cadr first)))))
+  (cond ((symbol? first)
+         (let ((bindings (if (pair? rest) (car rest) '()))
+               (body (if (pair? rest) (cdr rest) '())))
+           (let--check-bindings bindings "let:")
+           `(((%scope-lambda ()
+                (define ,first (lambda ,(map car bindings) ,@body))
+                ,first))
+             ,@(map cadr bindings))))
+        (else
+         (let--check-bindings first "let:")
+         (if (some (lambda (binding) (special-variable? (car binding))) first)
+             (let--with-special-variables first rest)
+             `((%scope-lambda ,(map car first) ,@rest)
+               ,@(map cadr first))))))
+
+; A let that binds a special variable (one made by defvar or defparameter)
+; gives it the new value for as long as the body runs -- in every function the
+; body calls, too -- and then puts the old value back, even if the body ends
+; with an error or a throw:
+;
+;   (defvar *rate* 0.05)
+;   (define (discount amount) (/ amount (+ 1 *rate*)))
+;   (let ((*rate* 0.25)) (discount 125))      ; => 100.0
+;   *rate*                                    ; => 0.05
+;
+; The values are worked out first, all of them, as in any let. Each special
+; variable's value goes into a new name (from gensym) for the moment, so that
+; the let can be:
+;
+;   ((%scope-lambda (new-rate)
+;      ((%scope-lambda (old-rate)
+;         (set! *rate* new-rate)
+;         (unwind-protect (begin body...)
+;           (set! *rate* old-rate)))
+;       *rate*))
+;    0.25)
+;
+; (Other names in the same let are bound in the ordinary way.)
+(define (let--with-special-variables bindings body)
+  (let ((parameters (map (lambda (binding)
+                           (if (special-variable? (car binding)) (gensym) (car binding)))
+                         bindings)))
+    (let ((specials '())
+          (new-values '()))
+      (for-each (lambda (binding parameter)
+                  (if (special-variable? (car binding))
+                      (begin (set! specials (cons (car binding) specials))
+                             (set! new-values (cons parameter new-values)))
+                      '()))
+                bindings parameters)
+      (let ((old-values (map (lambda (name) (gensym)) specials)))
+        `((%scope-lambda ,parameters
+            ((%scope-lambda ,old-values
+               ,@(map (lambda (name value) `(set! ,name ,value)) specials new-values)
+               (unwind-protect (begin ,@body)
+                 ,@(map (lambda (name value) `(set! ,name ,value)) specials old-values)))
+             ,@specials))
+          ,@(map cadr bindings))))))
+
+; (defvar name [value [documentation]]), (defparameter name value [documentation])
+; Make name a special variable: a setting that let can change for a while, for
+; every function that runs inside the let (see let, above). By custom its name
+; begins and ends with *. defvar sets the value only if name has none yet, so
+; loading a file again keeps what you had set; defparameter always sets it.
+; Both return the name.
+;
+; Only a let that is read after the defvar treats the name as special, so
+; define a special variable before the functions that bind it with let. A
+; function's parameter with the name of a special variable is an ordinary
+; parameter, seen only inside that function.
+(defmacro defvar (name . rest)
+  `(begin
+     (%declare-special! ',name)
+     ,(if (pair? rest)
+          `(if (%globally-bound? ',name) '() (define ,name ,(car rest)))
+          ''())
+     ',name))
+
+(defmacro defparameter (name value . documentation)
+  `(begin
+     (%declare-special! ',name)
+     (define ,name ,value)
+     ',name))
 
 ; (let* ((name value)...) body...)
 ; Like let, but binds the names one at a time, so each value can use the
@@ -414,6 +489,67 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
   (if (null? message)
       `(if ,test '() (error "assert:" ',test "is false"))
       `(if ,test '() (error "assert:" ',test "is false:" ,@message))))
+
+; (ignore-errors form...)
+; The value of the last form, or #f if any of them has an error, which is
+; then forgotten. (As Common Lisp's, except that it gives #f, not '().)
+;
+;   (ignore-errors (string->number "12"))      ; => 12
+;   (ignore-errors (car 5))                    ; => #f
+(defmacro ignore-errors forms
+  `(catch-error (begin ,@forms) (message) #f))
+
+; (handler-case expression (kind (var) body...)...)
+; The value of expression; or, if it has an error, the value of the body of
+; the first clause whose kind is the error's (see :only in catch-error), with
+; var bound to the error's message. A clause whose kind is error takes an
+; error of any kind, so it goes last. An error of a kind no clause names
+; goes on, as if the handler-case weren't there; so does an error in a
+; clause's body. var can be left out: (kind () body...).
+;
+;   (handler-case (http-get-text url)
+;     (network (message) (display "offline: ") (display message) #f)
+;     (error (message) (error "bad page:" message)))
+;
+; It is one catch-error inside another, a clause to each, the first clause
+; innermost; each one's handler only says which clause caught the error, and
+; with what message, so that the body of a clause runs outside them all:
+;
+;   (let ((caught (catch-error
+;                   (catch-error (list 'value (http-get-text url))
+;                                (message) :only (network) (list 0 message))
+;                   (message) (list 1 message))))
+;     (cond ((eq? (car caught) 'value) (cadr caught))
+;           ((= (car caught) 0) (let ((message (cadr caught))) ...the first clause's body...))
+;           ((= (car caught) 1) ...))
+(define (handler-case--check-clause clause)
+  (if (not (and (list? clause) (>= (length clause) 2) (symbol? (car clause)) (list? (cadr clause))
+                (<= (length (cadr clause)) 1)))
+      (error "handler-case: each clause must be (kind (var) body...) or (kind () body...), not" clause)
+      '()))
+
+(defmacro handler-case (expression . clauses)
+  (for-each handler-case--check-clause clauses)
+  (let ((caught (gensym))
+        (message (gensym))
+        (numbers (iota (length clauses))))
+    (define (catch-for clause number inner)
+      (if (eq? (car clause) 'error)
+          `(catch-error ,inner (,message) (list ,number ,message))
+          `(catch-error ,inner (,message) :only (,(car clause)) (list ,number ,message))))
+    (define (body-for clause number)
+      (let ((variables (cadr clause))
+            (body (if (null? (cddr clause)) '('()) (cddr clause))))
+        `((= (car ,caught) ,number)
+          ,(if (null? variables)
+               `(begin ,@body)
+               `(let ((,(car variables) (cadr ,caught))) ,@body)))))
+    `(let ((,caught ,(reduce (lambda (inner clause-and-number)
+                               (catch-for (car clause-and-number) (cdr clause-and-number) inner))
+                             (map cons clauses numbers)
+                             `(list 'value ,expression))))
+       (cond ((eq? (car ,caught) 'value) (cadr ,caught))
+             ,@(map body-for clauses numbers)))))
 
 ; (with-sqlite (var path) body...)
 ; Opens the SQLite database at path (creating it if it doesn't exist),
@@ -1079,3 +1215,166 @@ one of names (unless allow-other-keys)."
 
 (defmacro pretty-print-macro (name)
   `(pretty-print-macro-named ',name ,name))
+
+; ---------------------------------------------------------------------------
+; Common Lisp's names
+; ---------------------------------------------------------------------------
+; Names that someone who knows Common Lisp reaches for first. Each is a thin
+; layer over what this Lisp already has, so the two ways of writing a thing
+; do the same.
+;
+;   (defun name (parameter...) body...)       same as (define (name parameter...) body...)
+;   (funcall f argument...)                   same as (f argument...)
+;   (mapcar f list...)                        same as (map f list...)
+;   (flet ((name (parameter...) body...)...) body...)     local functions
+;   (labels ((name (parameter...) body...)...) body...)   local functions that can call each other
+;   (values value...), (multiple-value-bind (name...) expression body...),
+;   (multiple-value-list expression)
+;   (prog1 first-form form...)
+;   (ecase key-expr clause...)
+;   (typecase key-expr (type body...)...), (etypecase key-expr (type body...)...)
+
+; (defun name (parameter...) body...)
+; Common Lisp's way to write (define (name parameter...) body...): the same
+; parameters (&optional, &key, &rest), and a string first in the body is the
+; documentation.
+(defmacro defun (name parameters . body)
+  (unless (symbol? name)
+    (error "defun: expected (defun name (parameter...) body...), and the name must be a symbol, not" name))
+  `(define (,name ,@parameters) ,@body))
+
+(define (funcall f . arguments)
+  "(funcall f argument...) -- call the function f with the arguments: Common
+Lisp's way to write (f argument...), and (apply f (list argument...))."
+  (apply f arguments))
+
+(define (mapcar f . lists)
+  "(mapcar f list...) -- Common Lisp's name for map: a list of f applied to the
+first elements of the lists, then the second, and so on."
+  (apply map f lists))
+
+; (flet ((name (parameter...) body...)...) body...)
+; (labels ((name (parameter...) body...)...) body...)
+; Functions that only the body can call. labels' functions can call
+; themselves and each other; flet's can't (a name in one of them means what
+; it means outside the flet), which lets an flet function call the function
+; outside of the same name that it stands in for.
+;
+;   (labels ((even-depth? (n) (if (= n 0) #t (odd-depth? (- n 1))))
+;            (odd-depth? (n) (if (= n 0) #f (even-depth? (- n 1)))))
+;     (even-depth? 10))                       ; => #t
+;
+; labels is a scope with a define for each function; flet is a let of lambdas.
+(define (flet--check-definitions definitions who)
+  (unless (and (list? definitions)
+               (every (lambda (definition)
+                        (and (pair? definition) (symbol? (car definition))
+                             (pair? (cdr definition)) (list? (cadr definition))))
+                      definitions))
+    (error who "expected a list of (name (parameter...) body...), not" definitions)))
+
+(defmacro labels (definitions . body)
+  (flet--check-definitions definitions "labels:")
+  `((%scope-lambda ()
+      ,@(map (lambda (definition)
+               `(define (,(car definition) ,@(cadr definition)) ,@(cddr definition)))
+             definitions)
+      ,@body)))
+
+(defmacro flet (definitions . body)
+  (flet--check-definitions definitions "flet:")
+  `(let ,(map (lambda (definition)
+                `(,(car definition) (lambda ,(cadr definition) ,@(cddr definition))))
+              definitions)
+     ,@body))
+
+; (values value...), (multiple-value-bind (name...) expression body...),
+; (multiple-value-list expression)
+; A function that gives back more than one thing, such as a bond's price and
+; its duration, ends with (values price duration); the caller takes them
+; apart with multiple-value-bind:
+;
+;   (define (price-and-duration yield) (values (* 100 (- 1 yield)) 4.5))
+;   (multiple-value-bind (price duration) (price-and-duration 0.05)
+;     (list price duration))                  ; => (95.0 4.5)
+;
+; In this Lisp the values are simply a list: (values 1 2) is (1 2), and
+; (values x) is (x). (In Common Lisp, a function that receives them as one
+; value gets only the first.) multiple-value-bind gives names past the end
+; '() and ignores values past the last name, as Common Lisp's does; a value
+; that isn't a list counts as one value. multiple-value-list gives the list.
+(define (values . results)
+  "(values value...) -- the values, given back together; multiple-value-bind takes them apart. (They are a list.)"
+  results)
+
+(define (multiple-value-bind--value-list results)
+  (if (list? results) results (list results)))
+
+(defmacro multiple-value-bind (names expression . body)
+  (unless (and (list? names) (every symbol? names))
+    (error "multiple-value-bind: expected (multiple-value-bind (name...) expression body...), not names" names))
+  (let ((results (gensym "values")))
+    `(let ((,results (multiple-value-bind--value-list ,expression)))
+       (let ,(map (lambda (name place)
+                    `(,name (if (< ,place (length ,results)) (list-ref ,results ,place) '())))
+                  names (iota (length names)))
+         ,@body))))
+
+(defmacro multiple-value-list (expression)
+  `(multiple-value-bind--value-list ,expression))
+
+; (prog1 first-form form...)
+; Evaluates all the forms, in order, and returns the first one's value:
+;   (prog1 (car stack) (set! stack (cdr stack)))     ; the top, after popping it
+(defmacro prog1 (first-form . forms)
+  (let ((result (gensym "first")))
+    `(let ((,result ,first-form))
+       ,@forms
+       ,result)))
+
+; (ecase key-expr ((key...) body...)...)
+; case, except that a key no clause has is an error (and there is no else).
+(defmacro ecase (key-expr . clauses)
+  (when (some case--else-clause? clauses)
+    (error "ecase: an ecase has no else clause -- use case for that"))
+  (let ((key-var (gensym "ecase-key")))
+    `(let ((,key-var ,key-expr))
+       (case ,key-var
+         ,@clauses
+         (else (error "ecase:" ,key-var "is none of" ',(append-map (lambda (clause)
+                                                                    (if (list? (car clause)) (car clause) (list (car clause))))
+                                                                  clauses)))))))
+
+; (typecase key-expr (type body...)... [(otherwise body...)])
+; (etypecase key-expr (type body...)...)
+; The body of the first clause whose type key-expr's value is of (see typep:
+; number, integer, string, symbol, list, vector, date, hash-table, a struct's
+; type, ... or (type type...) for any of several), or '() if none is.
+; etypecase makes none an error.
+;
+;   (typecase x
+;     (number (* x 2))
+;     ((string symbol) (string-append "name: " (to-string x)))
+;     (otherwise 'something-else))
+(define (typecase--clause key-var clause)
+  (cond ((not (pair? clause))
+         (error "typecase: each clause must be (type body...), not" clause))
+        ((case--else-clause? clause) (cons 'else (cdr clause)))
+        (else
+         (let ((types (if (list? (car clause)) (car clause) (list (car clause)))))
+           (cons `(or ,@(map (lambda (type) `(typep ,key-var ',type)) types))
+                 (if (null? (cdr clause)) '('()) (cdr clause)))))))
+
+(defmacro typecase (key-expr . clauses)
+  (let ((key-var (gensym "typecase-key")))
+    `(let ((,key-var ,key-expr))
+       (cond ,@(map (lambda (clause) (typecase--clause key-var clause)) clauses)))))
+
+(defmacro etypecase (key-expr . clauses)
+  (when (some case--else-clause? clauses)
+    (error "etypecase: an etypecase has no otherwise clause -- use typecase for that"))
+  (let ((key-var (gensym "etypecase-key")))
+    `(let ((,key-var ,key-expr))
+       (typecase ,key-var
+         ,@clauses
+         (otherwise (error "etypecase:" ,key-var "is none of the types" ',(map car clauses)))))))

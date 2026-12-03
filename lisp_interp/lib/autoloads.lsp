@@ -68,6 +68,7 @@
 (lazy-load "yield_curves.lsp"
   treasury-par-curve latest-treasury-points treasury-zero-curve par-curve-zeros curve-forward-rates forward-rates-table extend-forward-curve gsw-curve
   curve-discount-factors bond-cash-flows bond-accrued-interest bond-flows-by-month
+  bond-curve-value bond-z-spread bond-key-rate-durations
   gsw-parameters gsw-zero-curve
   svensson-zero-rates svensson-forward-rates
   tips-curve yield-slope-decomposition yield-slope-inflation)
@@ -377,3 +378,21 @@
 (lazy-load "backgammon_endgames.lsp"
   backgammon-endgames backgammon-endgame-chance backgammon-endgame-board backgammon-endgame-network-chance
   backgammon-endgame-error backgammon-learn-endgames!)
+
+; The risk of what you own: Greeks, beta-weighted deltas, and gains if the market moves (see "The risk of your
+; holdings" in lisp_library_reference.md)
+(lazy-load "holdings_risk.lsp"
+  holdings-risk holdings-risk-by-underlying holdings-scenarios schwab-holdings-risk holdings-beta holdings-betas
+  option-symbol-parts)
+
+; Returns regressed on the Fama-French factors (see "Factor exposures" in lisp_library_reference.md)
+(lazy-load "factor_model.lsp"
+  factor-exposures stock-factor-exposures show-factor-exposures
+  factor-fit-model factor-fit-exposures factor-fit-alpha factor-fit-alpha-per-year factor-fit-r-squared
+  factor-fit-periods factor-fit-first-date factor-fit-last-date factor-fit-frequency)
+
+; Backtests: a rule's weights traded on past prices, with costs (see "Backtests" in lisp_library_reference.md)
+(lazy-load "backtest.lsp"
+  backtest backtest-summary show-backtest plot-backtests backtest-prices
+  fixed-weights-rule buy-and-hold-rule moving-average-rule
+  backtest-result-days backtest-result-investments backtest-result-start-value backtest-result-periods-per-year)

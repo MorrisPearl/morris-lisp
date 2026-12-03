@@ -78,6 +78,9 @@ that use all this are described in
   - [Option spreads](#option-spreads)
   - [A scenario: every position, every expiration](#a-scenario-every-position-every-expiration)
   - [Portfolios](#portfolios)
+  - [The risk of your holdings](#the-risk-of-your-holdings)
+  - [Factor exposures](#factor-exposures)
+  - [Backtests](#backtests)
 
 ## Where things are
 
@@ -108,7 +111,11 @@ The functions for investment analysis, in the order an analysis uses them.
    as the market is today: Part 4 of [lisp_paths_manual.md](lisp_paths_manual.md).
    "Portfolios":
    several investments together, their covariance and correlation, a
-   portfolio's value, and Markowitz's best weights.
+   portfolio's value, and Markowitz's best weights. "The risk of your
+   holdings": each holding's Greeks, beta-weighted, added up, and what the
+   account gains if the market moves. "Factor exposures": returns regressed
+   on the Fama-French factors. "Backtests": a rule's weights traded on past
+   prices, with costs.
 5. **Options.** "Option prices": Black-Scholes, implied volatility, the
    Greeks, and American options (`binomial-tree` shows the tree). "Implied
    volatility smiles": options out of line with the rest of their chain.
@@ -4227,7 +4234,7 @@ The Treasury's, the Fed's and SOFR futures' yield curves, and paths of interest 
 a two-factor model fitted to option prices, are in their own manual, [lisp_paths_manual.md](lisp_paths_manual.md):
 what you do to make paths, from the very beginning, what the program does, and every function. The
 functions: `treasury-par-curve`, `latest-treasury-points`, `par-curve-zeros`, `treasury-zero-curve`,
-`curve-forward-rates`, `forward-rates-table`, `curve-discount-factors`, `bond-cash-flows`,
+`curve-forward-rates`, `forward-rates-table`, `curve-discount-factors`, `bond-cash-flows`, `bond-z-spread`, `bond-key-rate-durations`,
 `bond-accrued-interest`, `bond-flows-by-month`, `gsw-curve`, `gsw-parameters`, `svensson-zero-rates`,
 `svensson-forward-rates`, `gsw-zero-curve`, `sofr-forward-curve`, `extend-forward-curve`, `tips-curve`;
 `term-premium-decomposition`, `yield-slope-decomposition`, `yield-slope-inflation`;
@@ -6718,4 +6725,355 @@ up, paths of a year that grow at the interest rate, and the value of a
                        251)))
        (iota 1000)))
 (vector-quantile (list->vector ends) #(0.05 0.5 0.95))
+```
+
+### The risk of your holdings
+
+(In `lib/holdings_risk.lsp`.) For each holding -- shares, ETFs, funds, and options on stocks -- how
+much it gains or loses when its stock moves, when the market moves, when volatility changes, and as
+a day passes; added up for each stock and for the whole account; and what everything gains or
+loses if the market rises or falls by some amount.
+
+- **share-delta**: how many shares of its stock a holding is like. 100 shares is 100; a short call
+  on 100 shares whose delta is 0.54 is -54. The stock rises $1 and the holding gains share-delta
+  dollars.
+- **dollar-delta**: share-delta times the stock's price -- 100 times what the holding gains if
+  the stock rises 1%.
+- **beta**: how much the stock moves, on average, when the market (SPY) does: the slope of its
+  weekly returns on the market's (`holdings-beta`). 1 for a stock with no beta given.
+- **beta-dollar-delta**: dollar-delta times beta, which puts every holding in the market's terms, so
+  that they add up: an account whose beta-dollar-delta is $50,000 gains about $500 if the market
+  rises 1%.
+- **gamma-1%**: how much share-delta changes if the stock rises 1%.
+- **vega**: what the holding gains if volatility rises one point (20% to 21%), in dollars.
+- **theta**: what it gains (usually loses) in a day with nothing else changing, in dollars.
+
+Options are valued as European options by Black-Scholes, with no dividends, at their implied
+volatility, the one that gives their price now. An American put, or a call before a dividend, is
+worth a little more, so its Greeks here are close rather than exact. An option whose price is below
+what Black-Scholes gives at any volatility (a deep in-the-money option with a stale price) is valued
+at the lowest volatility, and its note says so. Holdings of other kinds (bonds, cash, options on
+futures) are listed, with their market value, as kind `other`, and count as 0.
+
+Schwab writes an option's symbol in the OCC's form: the stock's symbol padded to 6 letters, the
+expiration as YYMMDD, C or P, and the strike in thousandths in 8 digits. `option-symbol-parts`
+reads one:
+
+```lisp
+(option-symbol-parts "AAPL  261218C00200000")     ; => ("AAPL" "call" 200.0 2026-12-18)
+(option-symbol-parts "AAPL")                      ; => #f
+```
+
+#### `(holdings-risk positions prices [:betas b :rate r :today d])`
+A table with a row for each holding of `positions`: a table with `symbol`, `asset-type` and
+`quantity` columns (and `market-value`, for holdings that are neither shares nor options), as
+`schwab-positions` gives. `prices` has the price of each holding and of each option's stock: a
+hash table, a table of `symbol` and `mark` (as `schwab-quotes` gives), or a list of `(symbol .
+price)`. `:betas` is a list of `(symbol . beta)`, and `:rate` (0.04 unless given) the interest
+rate for valuing options. Its columns: `symbol`, `kind` (`shares`, `call`, `put` or `other`),
+`underlying`, `quantity`, `multiplier` (100 for an option), `price`, `underlying-price`,
+`strike`, `expiration`, `years` (to expiration), `implied-vol`, `market-value`, `share-delta`,
+`dollar-delta`, `beta`, `beta-dollar-delta`, `gamma-1%`, `vega`, `theta`, and `note`.
+
+```lisp
+(define positions (table-from-rows (list (list "AAPL" "EQUITY" 100)
+                                         (list "AAPL  270115C00250000" "OPTION" -1)
+                                         (list "MSFT  270115P00400000" "OPTION" 2))
+                                   '("symbol" "asset-type" "quantity")))
+(define prices '(("AAPL" . 250) ("AAPL  270115C00250000" . 12) ("MSFT" . 410) ("MSFT  270115P00400000" . 2.5)))
+(define risk (holdings-risk positions prices :betas '(("AAPL" . 1.2) ("MSFT" . 0.9)) :today (date 2026 12 3)))
+(vector-round (table-column risk "implied-vol") 4)                 ; => #(nan 0.3341 0.1241)
+(vector-round (table-column risk "share-delta") 1)                 ; => #(100.0 -53.9 -47.7)
+(display-table (table-select risk '("symbol" "kind" "share-delta" "dollar-delta" "beta-dollar-delta" "vega" "theta"))
+               '(("share-delta" ".1f") ("dollar-delta" ",.0f") ("beta-dollar-delta" ",.0f") ("vega" ".1f") ("theta" ".2f")))
+```
+
+```text
+symbol                 kind    share-delta  dollar-delta  beta-dollar-delta   vega   theta
+---------------------  ------  -----------  ------------  -----------------  -----  ------
+AAPL                   shares        100.0        25,000             30,000    0.0    0.00
+AAPL  270115C00250000  call          -53.9       -13,480            -16,176  -34.1   14.58
+MSFT  270115P00400000  put           -47.7       -19,548            -17,593   87.2  -10.38
+```
+
+The short AAPL call takes away more than half of the shares' delta, and earns $14.58 a day; the
+two MSFT puts are like being short 48 shares of MSFT, and cost $10.38 a day.
+
+#### `(holdings-risk-by-underlying risk)`
+`risk` added up for each stock -- `share-delta` and `gamma-1%`, which are in that stock's shares,
+and `market-value`, `dollar-delta`, `beta-dollar-delta`, `vega` and `theta` -- and then a row
+named `total` with the dollar columns added up for everything.
+
+```lisp
+(display-table (holdings-risk-by-underlying risk)
+               '(("share-delta" ".1f") ("gamma-1%" ".2f") ("market-value" ",.0f") ("dollar-delta" ",.0f")
+                 ("beta-dollar-delta" ",.0f") ("vega" ".1f") ("theta" ".2f")))
+```
+
+```text
+underlying  share-delta  gamma-1%  market-value  dollar-delta  beta-dollar-delta   vega   theta
+----------  -----------  --------  ------------  ------------  -----------------  -----  ------
+AAPL               46.1     -3.46        23,800        11,520             13,824  -34.1   14.58
+MSFT              -47.7     14.54           500       -19,548            -17,593   87.2  -10.38
+total                                    24,300        -8,028             -3,769   53.1    4.19
+```
+
+In all, the account gains about $38 if the market falls 1% (its beta-dollar-delta is -$3,769).
+
+#### `(holdings-scenarios risk [:moves m :vol-changes v :days n :beta-weighted flag :rate r])`
+What the holdings gain, in all, if the market moves by each of `:moves` (0.1 is up 10%; from -20%
+to +20% unless given), volatility changes by each of `:vol-changes` (0.05 is up 5 points; only 0
+unless given), and `:days` pass: a table with a `market-move` column and a column of gains for each
+change of volatility. With `:beta-weighted #t` (the default) each stock moves by its beta times the
+market's move; with `#f`, by the market's move. Shares gain their price times the move; an option
+gains what Black-Scholes gives for it afterward less what it gives now, at the same implied
+volatility -- so with no move, no change of volatility and no days, nothing is gained. `:rate`
+should be the one `holdings-risk` used.
+
+```lisp
+(display-table (holdings-scenarios risk :moves '(-0.1 0 0.1) :vol-changes '(-0.05 0 0.05))
+               '(("gain, vol -5" ",.0f") ("gain" ",.0f") ("gain, vol +5" ",.0f")))
+(vector-round (table-column (holdings-scenarios risk :moves '(0) :days 7) "gain") 2)    ; => #(30.55)
+```
+
+```text
+market-move  gain, vol -5   gain  gain, vol +5
+-----------  ------------  -----  ------------
+       -0.1         2,595  2,601         2,738
+        0.0          -203      0           297
+        0.1           441    348           282
+```
+
+The puts make a fall of 10% a gain; the short call keeps a rise of 10% from being worth much.
+
+#### `(holdings-beta returns market-returns)`, `(holdings-betas creds symbols [:benchmark s :years n])`
+`holdings-beta` is the slope of `returns` on `market-returns`, two vectors over the same periods
+(NaNs left out). `holdings-betas` is a list of `(symbol . beta)` for each of `symbols`, from
+Schwab's weekly prices over the last `:years` (2) against `:benchmark`'s ("SPY"); a symbol with
+less than a year of prices has none.
+
+```lisp
+(holdings-beta (vector 0.02 -0.01 0.03 0.0) (vector 0.01 -0.005 0.015 0.0))    ; => 2.0
+```
+
+#### `(schwab-holdings-risk creds [:account a :benchmark s :years n :rate r])`
+`holdings-risk` for what is in your Schwab accounts (or one, by `:account`): the positions from
+`schwab-positions`, the prices (marks) from `schwab-quotes`, and the betas from `holdings-betas`.
+
+<!-- not run by the tests: it needs a Schwab sign-in -->
+```lisp
+(define risk (schwab-holdings-risk creds))
+(display-table (holdings-risk-by-underlying risk))
+(display-table (holdings-scenarios risk :vol-changes '(-0.05 0 0.05)))
+```
+
+### Factor exposures
+
+(In `lisp_factors.py` and `lib/factor_model.lsp`.) What a stock's (or a fund's, or a portfolio's)
+returns have in common with the Fama-French factors, and what is left over, its alpha. A factor is
+the return of a portfolio that is long one kind of stock and short another:
+
+| Column | The factor |
+|---|---|
+| `market-excess` | all US stocks, less the one-month Treasury bill |
+| `size` | small companies less big ones (SMB) |
+| `value` | cheap stocks (high book value for the price) less expensive ones (HML) |
+| `profitability` | very profitable companies less barely profitable ones (RMW; five-factor model) |
+| `investment` | companies that invest little less those that invest a lot (CMA; five-factor model) |
+| `momentum` | the past year's biggest gainers less its smallest (Mom) |
+| `risk-free` | the one-month Treasury bill |
+
+The regression is
+
+```text
+return - risk-free = alpha + b1 * market-excess + b2 * size + b3 * value + ... + miss
+```
+
+Each `b` is an exposure: a market exposure of 1.2 means the stock rose 1.2% more than Treasury bills,
+on average, in a month the market did 1%; a size exposure above 0, that it moved with small
+companies; a value exposure above 0, with cheap ones. Alpha is what it earned beyond what its
+exposures account for, on average; r-squared, the share of the variance of its returns that the
+factors account for.
+
+#### `(fama-french-factors [:frequency f :five #t :momentum #t :cache-hours h])`
+The factors from Kenneth French's data library at Dartmouth, as a table of `date` and the columns
+above (`profitability` and `investment` with `:five #t`, `momentum` with `:momentum #t`), as
+fractions (0.0123 for 1.23%), oldest first. `:frequency` is `"monthly"` (the default; a month's date
+is its last day), `"weekly"`, or `"daily"`; the library has the five factors and momentum monthly
+and daily only. It goes back to 1926 (1963 for the five factors), and is brought up to date
+monthly, a couple of months behind. A download is kept for `:cache-hours` (24).
+
+<!-- not run by the tests: the library changes every month -->
+```lisp
+(define factors (fama-french-factors :five #t :momentum #t))
+(table-tail factors 3)
+```
+
+#### `(factor-exposures returns factors [:frequency f :column c :factor-names names :lags n])`
+The regression of `returns`, less the risk-free rate, on the factors: a `factor-fit` struct, with
+the slots `model` (the `linear-regression` model, for `model-report` and the rest), `exposures`
+(its `model-coefficient-table`: `term` -- `intercept` is alpha --, `coefficient`, `std_error`,
+`t_value`, `p_value`), `alpha` (a period's), `alpha-per-year`, `r-squared`, `periods`,
+`first-date`, `last-date`, and `frequency`. `returns` is a table with a `date` column and a column
+of returns as fractions (`:column`, `"return"` unless given); `factors` is from
+`fama-french-factors` at the same `:frequency`. Returns and factors are matched by period -- by
+month, by week (its Monday), or by day -- so a month's return can be dated on any day of it
+(Schwab dates a month by its first day, the library by its last). `:factor-names` picks some of
+the factors (all, unless given). `:lags n` allows for misses that go together over `n` periods in
+the standard errors (Newey-West, as `linear-regression`'s `:lags`).
+
+```lisp
+(define factors (make-table "date" (vector (date 2026 1 31) (date 2026 2 28) (date 2026 3 31)
+                                           (date 2026 4 30) (date 2026 5 31) (date 2026 6 30))
+                            "market-excess" (vector 0.02 -0.01 0.03 -0.02 0.01 0.015)
+                            "size" (vector 0.005 0.01 -0.004 0.002 -0.006 0.003)
+                            "risk-free" (vector 0.003 0.003 0.003 0.003 0.003 0.003)))
+(define returns (make-table "date" (vector (date 2026 1 1) (date 2026 2 1) (date 2026 3 1)
+                                           (date 2026 4 1) (date 2026 5 1) (date 2026 6 1))
+                            "return" (vector 0.0283 -0.0089 0.0398 -0.0181 0.0115 0.0230)))
+(define fit (factor-exposures returns factors))
+(vector-round (table-column (factor-fit-exposures fit) "coefficient") 3)    ; => #(0.0 1.203 0.183)
+(format "{:.3f}" (factor-fit-r-squared fit))                                ; => "0.992"
+```
+
+#### `(stock-factor-exposures creds symbol [:years n :frequency f :five #t :momentum #t :lags n])`
+`factor-exposures` for a stock, an ETF or a fund, from Schwab's prices over the last `:years` (5)
+at the `:frequency` ("monthly"), against `fama-french-factors`. Schwab's prices leave out
+dividends, so its returns are the price's alone, and alpha comes out lower than the stock's whole
+return's by about its dividend yield.
+
+#### `(show-factor-exposures fit)`
+Shows a `factor-fit`: each exposure with its standard error, t value and p value, then alpha a
+year, r-squared, and the periods.
+
+<!-- not run by the tests: it needs a Schwab sign-in -->
+```lisp
+(show-factor-exposures (stock-factor-exposures creds "AAPL" :frequency "weekly" :years 3 :lags 2))
+```
+
+```text
+term           coefficient  std_error  t_value  p_value
+-------------  -----------  ---------  -------  -------
+intercept           0.0003     0.0025     0.12    0.905
+market-excess       1.0377     0.1543     6.72    0.000
+size               -0.3146     0.1761    -1.79    0.076
+value              -0.0251     0.2129    -0.12    0.906
+alpha a year 1.52%, r-squared 0.29, 148 weekly periods from 2023-11-27 to 2026-09-21
+```
+
+Over three years of weeks, AAPL moved with the market (an exposure near 1), a little against small
+companies, and not with cheap or expensive ones; its alpha is not told apart from 0, and the
+factors account for less than a third of how it moved.
+
+### Backtests
+
+(In `lib/backtest.lsp`.) How a way of trading would have done on past prices. A **rule** says,
+each time it is asked, what share of the money to have in each investment; the backtest buys and
+sells to get there, pays a cost on what it trades, and keeps the rest in cash, earning interest.
+
+**The rule** is a function of one argument, the prices so far -- the table of prices cut off after
+today, so it can't look at a day that hasn't happened -- that returns the weights it wants, a list
+of `(name . weight)`, the share of the whole portfolio for each investment it names (0 for the
+others). What the weights don't add up to is cash. A weight below 0 is a short position, and
+weights that add up to more than 1 borrow cash, at the same rate. A rule can also return `#f`, to
+trade nothing that day.
+
+**How it trades.** The prices are a table with a `date` column and a column for each investment
+(see `backtest-prices`). On the first day, and every `:every` days after, the rule is asked, and
+the portfolio is traded to its weights at that day's prices -- the closes, which the rule has just
+seen, as if it could trade at the close. `:cost`, a share of what is traded both buying and
+selling, comes out first, so the weights are of what is left. In between, the investments move
+with their prices, and cash earns `:cash-rate`. Prices without dividends (as Schwab's are) leave
+the dividends out of the backtest too.
+
+#### `(backtest prices rule [:start-value v :cost c :every n :cash-rate r :periods-per-year p])`
+Runs `rule` over `prices`, starting with `:start-value` (10,000) in cash: a `backtest-result`,
+whose `days` (`backtest-result-days`) is a table of `date`, `value` (at the close), `cash`,
+`turnover` (what was traded that day, as a share of the value), `cost`, and a `weight` column for
+each investment. `:cost` is 0.0005 (5 basis points) unless given; `:every`, 1; `:cash-rate`, 0;
+`:periods-per-year`, 252 (52 for weekly prices, 12 for monthly).
+
+Bought and held, and put back to half and half every day, it gives what `portfolio-value` does:
+
+```lisp
+(define prices (make-table "date" (vector (date 2026 1 2) (date 2026 1 5) (date 2026 1 6) (date 2026 1 7))
+                           "A" (vector 100.0 110.0 121.0 100.0)
+                           "B" (vector 100.0 100.0 100.0 100.0)))
+(table-column (backtest-result-days (backtest prices (buy-and-hold-rule '(("A" . 0.5) ("B" . 0.5)))
+                                              :cost 0 :start-value 1))
+              "value")                                     ; => #(1.0 1.05 1.105 1.0)
+(vector-round (table-column (backtest-result-days (backtest prices (fixed-weights-rule '(("A" . 0.5) ("B" . 0.5)))
+                                                            :cost 0 :start-value 1))
+                            "value")
+              4)                                           ; => #(1.0 1.05 1.1025 1.0068)
+```
+
+A rule that is in A while its price is above its average of the last 2 days, with the cost:
+
+```lisp
+(define trend (backtest prices (moving-average-rule "A" 2)))
+(display-table (backtest-result-days trend)
+               '(("value" ",.2f") ("cash" ",.2f") ("turnover" ".2f") ("cost" ".2f") ("weight A" ".2f") ("weight B" ".2f")))
+```
+
+```text
+date            value       cash  turnover  cost  weight A  weight B
+----------  ---------  ---------  --------  ----  --------  --------
+2026-01-02  10,000.00  10,000.00      0.00  0.00      0.00      0.00
+2026-01-05   9,995.00       0.00      1.00  5.00      1.00      0.00
+2026-01-06  10,994.50       0.00      0.00  0.00      1.00      0.00
+2026-01-07   9,081.82   9,081.82      1.00  4.54      0.00      0.00
+```
+
+On the first day there aren't yet 2 days to average, so it stays in cash; on the second, A is above
+its average, and it buys, paying $5; it sells on the fourth, after A has fallen.
+
+#### `(show-backtest result)`, `(backtest-summary result)`, `(plot-backtests results [:names n :title t])`
+`backtest-summary` is a hash table of `start-value`, `end-value`, `total-return`, `annual-return`
+(compounded), `volatility` (a year's, of the period returns), `worst-fall` (the most the value fell
+from a high before it, as a share of the high), `turnover-per-year`, `costs`, and `periods`;
+`show-backtest` shows them in three lines. `plot-backtests` charts the values of a backtest, or a
+list of them, day by day, named by `:names`.
+
+```lisp
+(format "{:.4f}" (hash-table-ref (backtest-summary trend) "worst-fall"))    ; => "0.1740"
+```
+
+#### Rules to start from
+- `(fixed-weights-rule weights)`: always the same weights; with `:every 21`, put back to them
+  about once a month.
+- `(buy-and-hold-rule weights)`: the weights on the first day, and never a trade after.
+- `(moving-average-rule investment days)`: all in the investment while its price is above its
+  average of the last `days` (today's included), and all in cash while it is below, or before
+  there are `days` prices.
+
+A rule of your own is a `lambda` of the prices so far. This one holds whichever of SPY and TLT rose
+more over the last 63 days (about three months), and stays put until it has that many:
+
+<!-- not run by the tests: it defines a rule for the Schwab example below -->
+```lisp
+(define (stronger-rule prices-so-far)
+  (let ((days (table-row-count prices-so-far))
+        (lookback 63))
+    (if (<= days lookback)
+        #f
+        (let ((gain (lambda (name)
+                      (let ((column (table-column prices-so-far name)))
+                        (/ (vector-ref column (- days 1)) (vector-ref column (- days 1 lookback)))))))
+          (if (> (gain "SPY") (gain "TLT")) '(("SPY" . 1)) '(("TLT" . 1)))))))
+```
+
+#### `(backtest-prices creds symbols [:start-date d :end-date d :frequency f])`
+The closes of each of `symbols` from Schwab (`schwab-price-history`), side by side: a table with a
+`date` column and a column for each symbol, a row for each day that all of them have a price.
+The last 10 years unless `:start-date` says otherwise.
+
+<!-- not run by the tests: it needs a Schwab sign-in -->
+```lisp
+(define prices (backtest-prices creds '("SPY" "TLT") :start-date (date 2016 1 1)))
+(define balanced (backtest prices (fixed-weights-rule '(("SPY" . 0.6) ("TLT" . 0.4))) :every 21))
+(define switching (backtest prices stronger-rule :every 21 :cash-rate 0.03))
+(show-backtest balanced)
+(show-backtest switching)
+(plot-backtests (list balanced switching) :names '("60/40, monthly" "the stronger one"))
 ```

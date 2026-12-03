@@ -90,7 +90,7 @@ def to_lisp(x):
         return list_to_pairs([to_lisp(item) for item in x])
     if isinstance(x, dict):
         table = LispHashTable()
-        table.table = {LispString(str(key)): to_lisp(value) for key, value in x.items()}
+        table.table.update((LispString(str(key)), to_lisp(value)) for key, value in x.items())
         return table
     if isinstance(x, datetime.date) and not isinstance(x, datetime.datetime):
         return _date_from_pydate(x)

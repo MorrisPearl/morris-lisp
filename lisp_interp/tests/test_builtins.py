@@ -650,7 +650,7 @@ class TestSortKeys(LispTestCase):
             with self.subTest(comparison=comparison):
                 self.assertLispError("(sort '(3 1 2) %s)" % comparison, "sort's key is a function of ONE element")
         self.assertLispError("(sort '(3 1 2) <)", "sort: < compares two things")
-        self.assertLispError("(sort (vector 3 1 2) >)", "(reverse (sort xs)) in descending order")
+        self.assertLispError("(sort (vector 3 1 2) >)", "(sort xs :descending #t) in descending order")
 
 
 class TestEqual(LispTestCase):

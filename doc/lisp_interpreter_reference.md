@@ -48,11 +48,14 @@ end.
 - [Special forms and standard macros](#special-forms-and-standard-macros)
   - [Defining variables and procedures](#defining-variables-and-procedures)
     - [define](#define)
+    - [defun](#defun)
+    - [defvar, defparameter](#defvar-defparameter)
     - [set!](#set)
     - [setf](#setf)
     - [push, pop, incf, decf](#push-pop-incf-decf)
     - [lambda](#lambda)
     - [begin](#begin)
+    - [prog1](#prog1)
     - [lazy-load](#lazy-load)
   - [Variadic parameters](#variadic-parameters)
   - [Optional arguments](#optional-arguments)
@@ -61,12 +64,16 @@ end.
     - [let](#let)
     - [named let](#named-let)
     - [let*](#let-1)
+    - [flet, labels](#flet-labels)
+    - [values, multiple-value-bind](#values-multiple-value-bind)
     - [destructuring-bind](#destructuring-bind)
     - [with-columns](#with-columns)
   - [Choosing](#choosing)
     - [if](#if)
     - [cond](#cond)
     - [case](#case)
+    - [ecase](#ecase)
+    - [typecase, etypecase](#typecase-etypecase)
     - [when, unless](#when-unless)
     - [and](#and)
     - [or](#or)
@@ -81,6 +88,8 @@ end.
     - [with-struct](#with-struct)
   - [Errors and cleanup](#errors-and-cleanup)
     - [catch-error](#catch-error)
+    - [ignore-errors](#ignore-errors)
+    - [handler-case](#handler-case)
     - [unwind-protect](#unwind-protect)
     - [catch throw](#catch-throw)
     - [assert](#assert)
@@ -397,6 +406,52 @@ below. Returns `name`.
   get the variable, so another name is safer.) The functions that
   libraries define in Lisp can be defined again without a warning.
 
+#### defun
+#### `(defun name (params...) body...)`
+Common Lisp's way to write `(define (name params...) body...)`: the same
+parameters (`&optional`, `&key`, `&rest`), and a string first in the body is
+the function's documentation. Returns `name`.
+
+```lisp
+(defun cube (n) "n times n times n" (* n n n))    ; => cube
+(cube 3)                                         ; => 27
+```
+
+#### defvar, defparameter
+#### `(defvar name [value [documentation]])`, `(defparameter name value [documentation])`
+Make `name` a **special variable**: a setting that `let` can change for a
+while, for everything that runs inside the `let` -- the functions it calls,
+too -- and that goes back to what it was when the `let` ends, however it
+ends (normally, with an error, or with a `throw`). By custom the name
+begins and ends with `*`. An ordinary variable doesn't work this way: a
+`let` of it makes a new variable that only the code written inside the
+`let` sees, and a function defined elsewhere still sees the global one.
+
+`defvar` sets the value only if `name` has none yet, so loading a file a
+second time keeps a value you have set since; `defparameter` always sets it.
+Both return `name`.
+
+```lisp
+(defvar *discount-rate* 0.05)
+(define (present-value-of amount) (/ amount (+ 1 *discount-rate*)))
+(present-value-of 105)                                  ; => 100.0
+(let ((*discount-rate* 0.25)) (present-value-of 125))   ; => 100.0 -- the function sees the let's value
+*discount-rate*                                         ; => 0.05 -- and the let is over
+(defvar *discount-rate* 0.07)                           ; already has a value, so it keeps 0.05
+*discount-rate*                                         ; => 0.05
+(defparameter *discount-rate* 0.07)
+*discount-rate*                                         ; => 0.07
+(special-variable? '*discount-rate*)                    ; => #t
+```
+
+Two things to know. A `let` decides whether a name is special when it is
+first run, so put the `defvar` before the functions whose `let`s bind the
+name. And a function's parameter with a special variable's name is an
+ordinary parameter, seen only inside that function. (The `let` sets the
+global value and puts the old one back with `unwind-protect`, so, like
+`unwind-protect`, a function that calls itself inside such a `let` can go
+only about 250 deep.)
+
 #### set!
 #### `(set! name expr)`
 Evaluates `expr` and rebinds the *existing* binding of `name`, found by
@@ -479,6 +534,17 @@ Evaluates each expression in order, returning the value of the last one (or
 
 ```lisp
 (begin (display "a") (display "b") 42)   ; prints ab, => 42
+```
+
+#### prog1
+#### `(prog1 first-form form...)`
+Evaluates every form, in order, and returns the **first** one's value: for
+taking a value and then changing what it came from.
+
+```lisp
+(define waiting '(a b c))
+(prog1 (car waiting) (set! waiting (cdr waiting)))   ; => a
+waiting                                              ; => (b c)
 ```
 
 #### lazy-load
@@ -610,6 +676,10 @@ out, since a `let` isn't a function call.) Each binding must be
 (let ((a 1) (b 2)) (+ a b))    ; => 3
 ```
 
+A name made special by `defvar` or `defparameter` is bound differently:
+for as long as the body runs, everything sees the new value, not only the
+body itself (see "defvar, defparameter", above).
+
 #### named let
 #### `(let name ((var val)...) body...)`
 A loop, or any recursion, without a separate `define`. It makes a procedure
@@ -638,6 +708,45 @@ the same form.
 
 ```lisp
 (let* ((a 1) (b (+ a 1))) (list a b))   ; => (1 2) -- b's val sees a
+```
+
+#### flet, labels
+#### `(flet ((name (params...) body...)...) body...)`, `(labels ((name (params...) body...)...) body...)`
+Functions that only the body can call. `labels`' functions can call
+themselves and each other; `flet`'s can't -- inside one, a name means what
+it means outside the `flet`, so an `flet` function can stand in for a
+function of the same name and still call it. (A `define` inside a function
+body makes a local function too, as `labels` does.)
+
+```lisp
+(labels ((even-depth? (n) (if (= n 0) #t (odd-depth? (- n 1))))
+         (odd-depth? (n) (if (= n 0) #f (even-depth? (- n 1)))))
+  (even-depth? 10))                                  ; => #t
+
+(define (twice x) (* 2 x))
+(flet ((twice (x) (+ 1 (twice x))))                  ; the twice inside is the one outside
+  (twice 5))                                         ; => 11
+```
+
+#### values, multiple-value-bind
+#### `(values value...)`, `(multiple-value-bind (name...) expression body...)`, `(multiple-value-list expression)`
+A function that gives back more than one thing, such as a bond's price and
+its duration, ends with `(values price duration)`, and the caller takes
+them apart with `multiple-value-bind`, which binds each name to one of the
+values and runs the body. Names past the last value get `'()`, and values
+past the last name are ignored.
+
+In this Lisp, unlike Common Lisp, the values are simply a list: `(values 1
+2)` is `(1 2)`, and a caller that doesn't take them apart gets the whole
+list, not just the first. A value that isn't a list counts as one value.
+`multiple-value-list` gives the list.
+
+```lisp
+(define (price-and-duration yield) (values (* 100 (- 1 yield)) 4.5))
+(multiple-value-bind (price duration) (price-and-duration 0.05)
+  (list price duration))                             ; => (95.0 4.5)
+(multiple-value-bind (a b) 7 (list a b))             ; => (7 ())
+(multiple-value-list (values 1 2))                   ; => (1 2)
 ```
 
 #### destructuring-bind
@@ -757,6 +866,39 @@ once):
 
 To choose by a test rather than by matching constants (for example, a
 range of values), use `cond`.
+
+#### ecase
+#### `(ecase key-expr clause...)`
+`case`, except that a key that no clause has is an error that names the
+keys it could have been (and there is no `else` clause).
+
+```lisp
+(ecase 'put ((call) 1) ((put) -1))                   ; => -1
+(ecase 'swap ((call) 1) ((put) -1))
+; an error: ecase: swap is none of (call put)
+```
+
+#### typecase, etypecase
+#### `(typecase key-expr (type body...)... [(otherwise body...)])`, `(etypecase key-expr (type body...)...)`
+The body of the first clause whose type `key-expr`'s value is of, as
+`typep` (in "Comparison / equality / booleans") decides: `number`,
+`integer`, `float`, `string`, `symbol`, `keyword`, `boolean`, `null`,
+`pair`, `list`, `vector`, `date`, `hash-table`, `procedure`, `struct`, the
+name of a struct type, or `t` (anything); or `(type...)`, any of several.
+`'()` if no clause matches; `etypecase` makes that an error instead.
+
+```lisp
+(define (describe x)
+  (typecase x
+    (integer "a whole number")
+    (number "a number")
+    ((string symbol) "a name")
+    (otherwise "something else")))
+(describe 3)          ; => "a whole number"
+(describe 2.5)        ; => "a number"
+(describe 'x)         ; => "a name"
+(describe '(1))       ; => "something else"
+```
 
 #### when, unless
 #### `(when test body...)`, `(unless test body...)`
@@ -1354,6 +1496,37 @@ for an error that a `catch-error` with `:only` won't catch.
 (catch-error (error :kind 'network "site down") (m) :only (network) m)    ; => "site down"
 (catch-error (catch-error (car 5) (m) :only (network) 'offline)            ; car's error isn't a network error,
              (m) m)                                                        ; so the outer one catches it => "car: not a pair: 5"
+```
+
+#### ignore-errors
+#### `(ignore-errors form...)`
+The value of the last form, or `#f` if any of them has an error, which is
+then forgotten. (Common Lisp's gives `'()`.) Keep it for the errors you
+expect: it hides mistakes as well.
+
+```lisp
+(ignore-errors (string->number "12"))     ; => 12
+(ignore-errors (car 5))                   ; => #f
+```
+
+#### handler-case
+#### `(handler-case expression (kind (var) body...)...)`
+The value of `expression`; or, if it has an error, the value of the body of
+the first clause for the error's kind (see "Catching only the problems you
+expect", under `catch-error`), with `var` bound to the error's message. A
+clause whose kind is `error` takes an error of any kind, so it goes last.
+An error of a kind no clause names goes on, as if the `handler-case`
+weren't there, and so does an error in a clause's body. `var` can be left
+out: `(kind () body...)`. It is made of `catch-error`s, one for each clause.
+
+```lisp
+(handler-case (error :kind 'network "site down")
+  (network (message) (list 'offline message))
+  (error (message) (list 'broken message)))           ; => (offline "site down")
+(handler-case (car 5)
+  (network (message) 'offline)
+  (error (message) (list 'broken message)))           ; => (broken "car: not a pair: 5")
+(handler-case (+ 1 2) (error () 'never))               ; => 3
 ```
 
 #### unwind-protect
@@ -2289,6 +2462,21 @@ below.
 `#t` for a connection returned by `sqlite-open`, or a cursor returned by
 `sqlite-execute`, respectively — see "SQLite", in the [library manual](lisp_library_reference.md#sqlite).
 
+#### `(typep x type)`
+`#t` if `x` is of the type named by the symbol `type`: `t` (anything),
+`number`, `integer`, `float`, `string`, `symbol` (not a keyword),
+`keyword`, `boolean`, `null` (`'()`), `pair` (or `cons`), `list` (`'()` or
+a pair), `vector`, `date`, `hash-table`, `procedure` (or `function`),
+`struct`, or the name of a struct type -- an instance of it, or of a type
+that includes it. `typecase` uses it.
+
+```lisp
+(typep 3 'integer)        ; => #t
+(typep 3 'float)          ; => #f
+(typep '() 'list)         ; => #t
+(typep :k 'symbol)        ; => #f
+```
+
 ### Pairs and lists
 
 #### `(cons a b)`
@@ -2500,8 +2688,8 @@ or, for a vector, a new vector.
 (filter (lambda (x) (> x 2)) #(1 2 3 4))       ; => #(3 4)
 ```
 
-#### `(sort seq [key])`
-Returns a NEW list or vector with `seq`'s elements in ascending order;
+#### `(sort seq [key] [:descending #t])`
+Returns a NEW list or vector with `seq`'s elements in ascending order (or, with `:descending #t`, descending order);
 `seq` itself is unchanged. The sort is stable (elements that compare equal
 keep their original order). A vector of numbers is sorted with numpy, so
 even millions of elements sort in a fraction of a second.
@@ -2512,9 +2700,9 @@ so the elements themselves can be anything. Without `key`, the elements
 themselves are compared. The key is not a comparison, as it is in Scheme and
 Common Lisp: `(sort xs <)` is an error that says so (otherwise `(< x)`, which
 is always `#t`, would make every element look the same, and the list would come
-back as it was). For descending order, `(reverse (sort xs))`, or a key that is
-the opposite, `(sort xs (lambda (x) (- x)))`. Raises an error if two elements (or keys) can't
-be compared, e.g. a number and a string.
+back as it was). For descending order, `:descending #t`, which keeps equal elements in their
+original order too, and works for strings and dates, whose opposite a key can't give.
+Raises an error if two elements (or keys) can't be compared, e.g. a number and a string.
 
 ```lisp
 (sort (list 3 1 2))                                  ; => (1 2 3)
@@ -2522,6 +2710,9 @@ be compared, e.g. a number and a string.
 (sort (list "pear" "apple" "fig"))                   ; => ("apple" "fig" "pear")
 (sort (list (list "b" 2) (list "a" 3) (list "c" 1))
       (lambda (row) (car (cdr row))))                ; => (("c" 1) ("b" 2) ("a" 3))
+(sort (list "pear" "apple" "fig") :descending #t)    ; => ("pear" "fig" "apple")
+(sort (list (list "b" 2) (list "a" 3) (list "c" 1))
+      (lambda (row) (car (cdr row))) :descending #t) ; => (("a" 3) ("b" 2) ("c" 1))
 ```
 
 #### `(reduce f l [init])`
@@ -2637,6 +2828,14 @@ list (or a vector) into positional arguments, e.g. `(apply + (list 1 2 3))` is `
 (apply + 1 2 (list 3 4 5))     ; => 15
 ```
 
+#### `(funcall f arg...)`, `(mapcar f list...)`
+Common Lisp's names: `(funcall f 1 2)` is `(f 1 2)`, and `mapcar` is `map`.
+
+```lisp
+(funcall + 1 2)                     ; => 3
+(mapcar + '(1 2) '(10 20))          ; => (11 22)
+```
+
 ### Hash tables
 
 A mutable table for fast key lookup — reach for this instead of an `assoc`
@@ -2647,6 +2846,8 @@ number, string, symbol, keyword, or date — not a list, vector, or struct
 reason: nothing stops them being mutated after insertion, which would
 silently corrupt the table), and not `#t` or `#f` (which Python would
 treat as the keys 1 and 0). A hash table can't be a key either. Using one anyway is an error.
+A string and a symbol are different keys, even with the same letters, as they
+aren't `equal?`: `"a"` and `'a` are two entries.
 
 **A hash table prints with every key and value**, as `#H(` and its entries, each `(key . value)` as `hash-table->alist` gives it, in the
 order they were added, and `)`: `#H(("apples" . 3) (rates 0.01 0.02))` (an entry whose value is a list prints as that list with the key
@@ -5335,6 +5536,27 @@ raise an error if the file can't be written or read.
 (read-text-file "notes.txt")       ; => "first\nsecond\n"
 ```
 
+#### `(parse-json text)`, `(json-text value [:indent n])`, `(read-json-file path)`, `(write-json-file path value [:indent n])`
+JSON, read as Lisp data and written from it. Read: an object becomes a hash
+table with string keys, an array a list, `true`/`false` `#t`/`#f`, and
+`null` `'()` (as `http-get-json` reads JSON from the web). Written: a hash
+table becomes an object; a struct, an object of its slots; a table (a list
+of `(name . vector)` columns), an object with an array for each column; a
+list or vector, an array; a string, symbol or keyword (without its colon),
+a string; a date, a string such as `"2026-12-03"`; `nan` and the
+infinities, `null`. A dotted pair such as `(key . value)` can't be written:
+for an object, use a hash table. `:indent n` puts each item on a line of its
+own, indented `n` spaces a level; without it, the JSON is on one line.
+`write-json-file` replaces what was in the file, and returns `'()`.
+
+```lisp
+(define settings (parse-json "{\"rate\": 0.05, \"symbols\": [\"SPY\", \"TLT\"]}"))
+(hash-table-ref settings "symbols")                     ; => ("SPY" "TLT")
+(json-text (list 1 "two" 'three (date 2026 1 2) #t))    ; => "[1, \"two\", \"three\", \"2026-01-02\", true]"
+(write-json-file "settings.json" settings :indent 2)
+(hash-table-ref (read-json-file "settings.json") "rate")   ; => 0.05
+```
+
 #### `(load "path.lsp")`
 Reads and evaluates every top-level form in the file at `path`, in the
 **same** (calling) global environment, so its `define`s/`defmacro`s become
@@ -6595,7 +6817,7 @@ along with the standard macros (`macros_init.lsp`, `loop.lsp`) and your
 
 | Directory | What's in it |
 |---|---|
-| `lib/` | Lisp libraries you can `load`: `solver.lsp` (Ridders and Nelder-Mead), `vol_smile.lsp` (fitting implied volatility smiles), `option_check.lsp` (option prices checked against simulated paths), `option_methods.lsp` (a stock's options valued three ways), `template.lsp`, `column_engine.lsp`, `model_utils.lsp`, `parser.lsp` (a framework for parsers of small languages: see ["A parser framework"](lisp_library_reference.md#a-parser-framework) in the library manual) |
+| `lib/` | Lisp libraries you can `load`: `solver.lsp` (Ridders and Nelder-Mead), `vol_smile.lsp` (fitting implied volatility smiles), `option_check.lsp` (option prices checked against simulated paths), `option_methods.lsp` (a stock's options valued three ways), `template.lsp`, `column_engine.lsp`, `model_utils.lsp`, `parser.lsp` (a framework for parsers of small languages: see ["A parser framework"](lisp_library_reference.md#a-parser-framework) in the library manual), `holdings_risk.lsp`, `factor_model.lsp` and `backtest.lsp` (see ["The risk of your holdings"](lisp_library_reference.md#the-risk-of-your-holdings), ["Factor exposures"](lisp_library_reference.md#factor-exposures) and ["Backtests"](lisp_library_reference.md#backtests)) |
 | `examples/` | Example programs (`*_example.lsp`, `prepayment_demo.lsp`), with the data files they read -- among them the five after Norvig's *Paradigms of AI Programming*, a chess program, `chess.lsp`, with its opening book, `chess_book.lsp`, a KenKen solver, and an SQL interpreter, `sql.lsp`. They are described, and the techniques they show explained, in [lisp_example_programs.md](lisp_example_programs.md). Run one from that directory: `python3 ../lisp_interpreter.py macros_example.lsp` |
 | `notebooks/` | Jupyter notebooks that use the interpreter (on the `morris_lisp` kernel) |
 | `tools/` | `make_contents.py`, which rebuilds the Contents of each document from its headings (run it after adding a section); `build_pool_dataset.py`, which turns Freddie Mac loan-level files into a pool-level CSV; `make_chess_book.py`, which makes the chess program's opening book from PGN files of games; and `mbs_prepayment_data_guide.md`, which explains where that data comes from |
@@ -6633,6 +6855,8 @@ The Python files:
 | `lisp_csv.py` | `load-csv`, `write-columns-csv` |
 | `lisp_sqlite.py` | `sqlite-open`, `sqlite-query`, `sqlite-write-table`, ... |
 | `lisp_http.py` | `http-get-json`, `http-get-csv`, ... (downloads from any web API) |
+| `lisp_json.py` | `parse-json`, `json-text`, `read-json-file`, `write-json-file`: JSON read as Lisp data and written from it |
+| `lisp_factors.py` | `fama-french-factors`: the Fama-French factors, from Kenneth French's data library |
 | `lisp_fred.py` | `fred-table` (downloads from FRED, through `lisp_http.py`) |
 | `lisp_nyfed.py` | `nyfed-rates`, `nyfed-rate-details`: the New York Fed's SOFR, EFFR, and other reference rates |
 | `lisp_dynare.py` | `dynare-run`: macroeconomic models, run by Dynare under GNU Octave (see [lisp_macro_models_manual.md](lisp_macro_models_manual.md)) |

@@ -23,7 +23,7 @@ class TestDocumentation(LispTestCase):
         self.assertEqual(self.documentation("greeting"), "(greeting)")
 
     def test_a_builtin_s_docstring_says_how_it_is_called(self):
-        self.assertTrue(self.documentation("sort").startswith("(sort seq [key]) -- a new list or vector"))
+        self.assertTrue(self.documentation("sort").startswith("(sort seq [key] [:descending #t]) -- a new list or vector"))
 
     def test_a_special_form_or_macro_without_a_docstring_has_its_manual_section(self):
         text = self.documentation("dolist")

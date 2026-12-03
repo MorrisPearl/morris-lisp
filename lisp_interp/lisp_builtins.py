@@ -63,6 +63,8 @@ import lisp_financial_model
 import lisp_financial_sensitivity
 import lisp_google
 import lisp_http
+import lisp_json
+import lisp_factors
 import lisp_backgammon
 import lisp_baseball
 import lisp_investment_paths
@@ -488,7 +490,52 @@ NUMBER_BUILTINS = {
 # Booleans, equality, and type predicates
 # ---------------------------------------------------------------------------
 
+# The types typep (and so typecase) knows by name, each with its test. Any other
+# name is a struct type's: a struct of that type, or of one that includes it.
+TYPE_TESTS = {
+    "t": lambda x: True,
+    "number": lambda x: isinstance(x, (int, float)) and not isinstance(x, bool),
+    "integer": lambda x: isinstance(x, int) and not isinstance(x, bool),
+    "float": lambda x: isinstance(x, float),
+    "string": lambda x: isinstance(x, LispString),
+    "symbol": lambda x: isinstance(x, Symbol) and not isinstance(x, Keyword),
+    "keyword": lambda x: isinstance(x, Keyword),
+    "boolean": lambda x: isinstance(x, bool),
+    "null": lambda x: x is NIL,
+    "pair": lambda x: isinstance(x, Pair),
+    "cons": lambda x: isinstance(x, Pair),
+    "list": lambda x: x is NIL or isinstance(x, Pair),
+    "vector": lambda x: isinstance(x, LispVector),
+    "date": lambda x: isinstance(x, LispDate),
+    "hash-table": lambda x: isinstance(x, LispHashTable),
+    "procedure": lambda x: callable(x) or isinstance(x, Procedure),
+    "function": lambda x: callable(x) or isinstance(x, Procedure),
+    "struct": lambda x: isinstance(x, LispStruct),
+}
+
+
+def typep(x, type_name):
+    """(typep x type) -- #t if x is of the type named by the symbol type: t
+    (anything), number, integer, float, string, symbol, keyword, boolean, null,
+    pair (or cons), list, vector, date, hash-table, procedure (or function),
+    struct, or the name of a struct type (a struct of that type, or of a type
+    that includes it). typecase uses it."""
+    if not isinstance(type_name, Symbol):
+        raise LispError("typep: the type must be a symbol, such as 'number, not %s" % _brief(type_name))
+    test = TYPE_TESTS.get(str(type_name))
+    if test is not None:
+        return test(x)
+    if isinstance(x, LispStruct):
+        struct_type = x.struct_type
+        while struct_type is not None:
+            if struct_type.name == type_name:
+                return True
+            struct_type = struct_type.parent
+    return False
+
+
 BOOLEAN_BUILTINS = {
+    "typep": typep,
     "not": lambda x: not is_true(x),
     "eq?": lambda a, b: a is b or lisp_equal(a, b),
     "equal?": lisp_equal,
@@ -676,18 +723,23 @@ def is_a_comparison(f):
     return callable(f) and builtin_names.get(f) in COMPARISONS
 
 
-def lisp_sort(seq, key=None):
-    """(sort seq [key]) -- a new list or vector with seq's elements in
-    ascending order; seq itself is unchanged, and equal elements keep their
-    order. `key`, if given, is a procedure of one element returning what to
-    compare for it (a number or string), e.g. (sort people person-age). A
-    comparison, such as <, is not a key, and is an error."""
+def lisp_sort(seq, *options):
+    """(sort seq [key] [:descending #t]) -- a new list or vector with seq's
+    elements in ascending order, or with :descending #t in descending order;
+    seq itself is unchanged, and equal elements keep their order. `key`, if
+    given, is a procedure of one element returning what to compare for it (a
+    number, string or date), e.g. (sort people person-age). A comparison,
+    such as <, is not a key, and is an error."""
+    key, descending = _sort_options(options)
     if key is not None and is_a_comparison(key):
         raise LispError("sort: %s compares two things, and sort's key is a function of ONE element that gives what to compare: "
-                        "(sort xs) sorts in ascending order, (reverse (sort xs)) in descending order, and "
+                        "(sort xs) sorts in ascending order, (sort xs :descending #t) in descending order, and "
                         "(sort people person-age) by age" % (builtin_names.get(key) or "the key"))
     if isinstance(seq, LispVector):
         if key is None and seq.items.dtype != object:
+            if descending:
+                # Sorting the negated numbers keeps any NaNs at the end, as an ascending sort does.
+                return LispVector(-np.sort(-seq.items, kind="stable"))
             return LispVector(np.sort(seq.items, kind="stable"))
         items = [_lisp_scalar(x) for x in seq.items]
         build = LispVector
@@ -698,12 +750,28 @@ def lisp_sort(seq, key=None):
         raise LispError("sort: expected a list or a vector, got %r" % (seq,))
     try:
         if key is None:
-            return build(sorted(items))
+            return build(sorted(items, reverse=descending))
         keyed = [(apply_proc(key, [x]), x) for x in items]
-        keyed.sort(key=lambda pair: pair[0])
+        keyed.sort(key=lambda pair: pair[0], reverse=descending)    # (reverse=True still keeps equal elements in order)
         return build([x for _, x in keyed])
     except TypeError:
         raise LispError("sort: elements (or their keys) can't be compared with <")
+
+
+def _sort_options(options):
+    """sort's arguments after the sequence, [key] [:descending flag], as (key or None, descending)."""
+    options = list(options)
+    key = None
+    if options and not isinstance(options[0], Keyword):
+        key = options.pop(0)
+    descending = False
+    while options:
+        if len(options) < 2 or not isinstance(options[0], Keyword) or str(options[0]) != ":descending":
+            raise LispError("sort: expected (sort seq [key] [:descending #t]), got extra arguments %s"
+                            % " ".join(_brief(x) for x in options))
+        descending = is_true(options[1])
+        options = options[2:]
+    return key, descending
 
 
 def lisp_reduce(f, seq, *init):
@@ -2134,6 +2202,27 @@ def make_introspection_builtins(env, out):
             if not isinstance(env[name], (Procedure, Macro)) and not callable(env[name])
         ])
 
+    # The names that defvar and defparameter have made special (dynamic) in this
+    # environment. let binds one of them for the time its body runs, so that every
+    # function called from the body sees the new value (see let in macros_init.lsp).
+    special_names = set()
+
+    def declare_special(name):
+        """(%declare-special! name) -- make name a special variable (defvar and defparameter do this)."""
+        if not isinstance(name, Symbol) or isinstance(name, Keyword):
+            raise LispError("defvar: the name must be a symbol, not %r" % (name,))
+        special_names.add(name)
+        return name
+
+    def special_variable(name):
+        """(special-variable? name) -- #t if defvar or defparameter has made the symbol name a special
+        variable, one that let binds for the functions its body calls, too."""
+        return name in special_names
+
+    def globally_bound(name):
+        """(%globally-bound? name) -- #t if name has a value at the top level (defvar uses this)."""
+        return name in env
+
     return {
         "pretty-print": lisp_pretty_print,
         "pretty-print-function-named": lisp_pretty_print_function_named,
@@ -2141,6 +2230,9 @@ def make_introspection_builtins(env, out):
         "defined-functions": defined_functions,
         "defined-macros": defined_macros,
         "bound-variables": bound_variables,
+        "%declare-special!": declare_special,
+        "special-variable?": special_variable,
+        "%globally-bound?": globally_bound,
     }
 
 
@@ -2186,7 +2278,7 @@ SHARED_BUILTIN_TABLES = (
     lisp_time_series.BUILTINS, lisp_csv.BUILTINS, lisp_regression.BUILTINS, lisp_sqlite.BUILTINS, lisp_fred.BUILTINS, lisp_nyfed.BUILTINS,
     lisp_sec.BUILTINS, lisp_sec_filings.BUILTINS, lisp_sec_insiders.BUILTINS, lisp_fdic.BUILTINS, lisp_census.BUILTINS, lisp_bls.BUILTINS, lisp_bea.BUILTINS,
     lisp_maps.BUILTINS, lisp_google.BUILTINS, lisp_financial_model.BUILTINS, lisp_financial_sensitivity.BUILTINS, lisp_financial_compare.BUILTINS, lisp_financial_peers.BUILTINS, lisp_schwab.BUILTINS, lisp_alpha_vantage.BUILTINS, lisp_finra.BUILTINS,
-    lisp_http.BUILTINS,
+    lisp_http.BUILTINS, lisp_json.BUILTINS, lisp_factors.BUILTINS,
     lisp_tastytrade.BUILTINS, lisp_futures.BUILTINS, lisp_rates.BUILTINS, lisp_term_premium.BUILTINS, lisp_simplex.BUILTINS,
     lisp_backgammon.BUILTINS, lisp_baseball.BUILTINS, lisp_investment_paths.BUILTINS, lisp_portfolio.BUILTINS, lisp_finance.BUILTINS, lisp_options.BUILTINS,
     lisp_clock.BUILTINS, lisp_calendar.BUILTINS, lisp_widgets.BUILTINS, lisp_deal_tree.BUILTINS,

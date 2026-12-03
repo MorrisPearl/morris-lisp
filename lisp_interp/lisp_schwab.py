@@ -67,6 +67,7 @@ from lisp_core import (
 import lisp_data_common
 from lisp_data_common import credential, text_list
 from lisp_http import json_to_lisp, unavailable
+from lisp_json import lisp_to_json
 from lisp_tables import table_from_tuples
 from lisp_tastytrade import OPTION_CHAIN_COLUMNS
 
@@ -1006,26 +1007,10 @@ def schwab_multi_leg_order(strategy, legs, price, *options):
                          "orderStrategyType": "SINGLE", "orderLegCollection": leg_json})
 
 
-def lisp_to_json(value):
-    """Lisp data as JSON's: a hash table as an object, a list or vector as
-    an array."""
-    if isinstance(value, LispHashTable):
-        return {str(k): lisp_to_json(v) for k, v in value.table.items()}
-    if isinstance(value, Pair) or value is NIL:
-        return [lisp_to_json(v) for v in pairs_to_list(value)]
-    if isinstance(value, LispVector):
-        return [lisp_to_json(v) for v in value.items.tolist()]
-    if isinstance(value, Keyword):
-        return str(value)[1:]
-    if isinstance(value, str):
-        return str(value)
-    return value
-
-
 def order_json(order, who):
     if not isinstance(order, LispHashTable):
         raise LispError("%s: the order must be a hash table, such as schwab-order makes" % who)
-    return lisp_to_json(order)
+    return lisp_to_json(order, who)
 
 
 def schwab_preview_order(credentials_path, account, order):

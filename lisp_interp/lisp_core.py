@@ -45,6 +45,7 @@ stops with a Lisp error that says so (see nested_too_deeply), and
 catch-error doesn't catch it.
 """
 
+import collections.abc
 import datetime
 import difflib
 import inspect
@@ -301,11 +302,51 @@ class LispDate:
         return self.date.isoformat()
 
 
+class HashTableEntries(collections.abc.MutableMapping):
+    """The entries of a hash table: a Python dict, except that a string and a
+    symbol with the same letters are different keys, as they are in Lisp
+    ("a" and 'a are not equal?). In Python both are str, so a plain dict would
+    take them for the same key. Each key is stored under a pair of a word that
+    says which it is and the key itself, next to its value; everything else
+    (looking a key up, items(), keys(), len, ...) works as a dict's does."""
+
+    def __init__(self, items=()):
+        self.entries = {}       # (kind, key) -> (key, value)
+        self.update(items)
+
+    @staticmethod
+    def stored_key(key):
+        if isinstance(key, Symbol):
+            return ("symbol", key)
+        if isinstance(key, str):
+            return ("string", key)
+        return ("other", key)
+
+    def __getitem__(self, key):
+        return self.entries[HashTableEntries.stored_key(key)][1]
+
+    def __setitem__(self, key, value):
+        self.entries[HashTableEntries.stored_key(key)] = (key, value)
+
+    def __delitem__(self, key):
+        del self.entries[HashTableEntries.stored_key(key)]
+
+    def __contains__(self, key):
+        return HashTableEntries.stored_key(key) in self.entries
+
+    def __iter__(self):
+        return (key for key, value in self.entries.values())
+
+    def __len__(self):
+        return len(self.entries)
+
+
 class LispHashTable:
     """A mutable hash table (make-hash-table, hash-table-*): a thin wrapper
-    around a Python dict. Keys must be immutable Lisp values -- numbers,
-    strings, symbols, keywords, or dates. Lists, vectors, structs and hash
-    tables can change, so they can't be keys.
+    around a Python dict (HashTableEntries, which keeps "a" and 'a apart).
+    Keys must be immutable Lisp values -- numbers, strings, symbols,
+    keywords, or dates. Lists, vectors, structs and hash tables can change,
+    so they can't be keys.
 
     Two hash tables are equal (equal?) if they have the same keys, and the
     values of each key are equal, whatever order the keys were added in, as
@@ -313,7 +354,7 @@ class LispHashTable:
     out (write-to-string) and read back is equal to the one it was."""
 
     def __init__(self):
-        self.table = {}
+        self.table = HashTableEntries()
 
     def __eq__(self, other):
         return (isinstance(other, LispHashTable) and len(self.table) == len(other.table)
