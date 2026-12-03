@@ -17,7 +17,7 @@ TREASURY_2025 = '''Date,"1 Mo","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr",
 12/31/2025,4.30,4.31,4.32,4.33,4.34,4.40,4.60,4.70,4.80,4.90,5.00,5.40,5.30
 12/30/2025,4.29,4.30,4.31,4.32,4.33,4.39,4.59,4.69,4.79,4.89,4.99,5.39,5.29
 '''
-TREASURY_1990 = '''Date,"3 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","30 Yr"
+TREASURY_1990 = '''date,3 mo,6 mo,1 yr,2 yr,3 yr,5 yr,7 yr,10 yr,30 yr
 12/31/1990,6.63,6.73,6.82,7.15,7.40,7.68,8.00,8.08,8.26
 12/28/1990,6.64,6.85,6.91,7.25,7.48,7.78,8.08,8.14,8.31
 '''
@@ -41,6 +41,13 @@ Date,BETA0,BETA1,BETA2,BETA3,SVEN1F01,SVEN1F04,SVEN1F09,SVENF01,SVENF05,SVENF10,
 '''
 
 NOW = datetime.datetime(2026, 10, 15, 11, 0)
+TREASURY_ARCHIVE = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rate-archives/"
+
+
+def treasury_file(year):
+    """The name of the Treasury's file that has the year: one for 1990 to 2023 (its headings in lower case, as
+    TREASURY_1990's are), and one for each year after."""
+    return "par-yield-curve-rates-%s.csv" % ("1990-2023" if year <= 2023 else year)
 
 
 def svensson_zero(parameters, t):
@@ -68,7 +75,7 @@ class YieldCurvesTestCase(LispTestCase):
         self.files = {}                                   # what each year's file, and the Fed's, says
         self.asked = []
         for year, text in ((1990, TREASURY_1990), (2025, TREASURY_2025), (2026, TREASURY_2026), (2027, TREASURY_2027)):
-            self.files["daily-treasury-rates.csv/%d/all" % year] = text
+            self.files[treasury_file(year)] = text
         self.files["feds200628.csv"] = GSW
         patcher = mock.patch.object(lisp_http, "download", self.download)
         patcher.start()
@@ -99,15 +106,18 @@ class TestTreasuryParCurve(YieldCurvesTestCase):
         self.assertShows('(table-column curve "date")', "#(2026-10-13 2026-10-14 2026-10-15)")      # the oldest first
         np.testing.assert_allclose(self.numbers('(table-column curve "10y")'), [0.0521, 0.0519, 0.0510], atol=1e-6)
         np.testing.assert_allclose(self.numbers('(table-column curve "1m")'), [0.0410, 0.0411, 0.0417], atol=1e-6)
-        self.assertEqual(self.asked, [("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
-                                       "daily-treasury-rates.csv/2026/all?type=daily_treasury_yield_curve"
-                                       "&field_tdr_date_value=2026&page&_format=csv", 12)])
+        self.assertEqual(self.asked, [(TREASURY_ARCHIVE + "par-yield-curve-rates-2026.csv", 12)])
         self.asked.clear()
         self.run_lisp("(define two (treasury-par-curve :start-date (date 2025 1 1) :end-date (date 2026 12 31)))")
         self.assertEqual([url for url, _ in self.asked],
-                         ["https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/"
-                          "%d/all?type=daily_treasury_yield_curve&field_tdr_date_value=%d&page&_format=csv" % (year, year)
-                          for year in (2025, 2026)])
+                         [TREASURY_ARCHIVE + "par-yield-curve-rates-%d.csv" % year for year in (2025, 2026)])
+        self.asked.clear()
+        self.files[treasury_file(2024)] = TREASURY_2027                       # (a file with no days in it)
+        self.run_lisp("(define many (treasury-par-curve :start-date (date 1990 1 1) :end-date (date 2025 12 31)))")
+        self.assertEqual([url for url, _ in self.asked],          # one file for 1990 to 2023, whatever the years
+                         [TREASURY_ARCHIVE + name for name in ("par-yield-curve-rates-1990-2023.csv",
+                                                               "par-yield-curve-rates-2024.csv",
+                                                               "par-yield-curve-rates-2025.csv")])
 
     def test_a_maturity_the_treasury_did_not_publish_is_missing_and_years_go_together(self):
         self.run_lisp('(define curve (treasury-par-curve :start-date "2025-12-31" :end-date "2026-10-14"))')
@@ -115,7 +125,8 @@ class TestTreasuryParCurve(YieldCurvesTestCase):
         np.testing.assert_allclose(self.numbers('(table-column curve "1.5m")'), [np.nan, 0.0415, 0.0415], atol=1e-6)
         # (2025's file has no 1.5 month)
         np.testing.assert_allclose(self.numbers('(table-column curve "30y")'), [0.0530, 0.0556, 0.0552], atol=1e-6)
-        self.assertEqual([url.split("/")[-2] for url, _ in self.asked], ["2025", "2026"])
+        self.assertEqual([url.split("/")[-1] for url, _ in self.asked],
+                         ["par-yield-curve-rates-2025.csv", "par-yield-curve-rates-2026.csv"])
 
     def test_a_year_of_1990_has_the_maturities_of_that_year(self):
         self.run_lisp("(define curve (treasury-par-curve :start-date (date 1990 12 28) :end-date (date 1990 12 31)))")
@@ -126,7 +137,7 @@ class TestTreasuryParCurve(YieldCurvesTestCase):
         np.testing.assert_allclose(self.numbers('(table-column curve "3m")'), [0.0664, 0.0663], atol=1e-6)
 
     def test_this_year_so_far_is_the_default_and_a_year_with_no_days_yet_is_empty(self):
-        self.files["daily-treasury-rates.csv/2026/all"] = TREASURY_2026 + "01/01/2026,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0\n"
+        self.files[treasury_file(2026)] = TREASURY_2026 + "01/01/2026,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0\n"
         self.run_lisp("(define curve (treasury-par-curve))")
         self.assertShows('(table-column curve "date")', "#(2026-01-01 2026-10-13 2026-10-14 2026-10-15)")        # (from January 1)
         self.assertEqual(len(self.asked), 1)
@@ -135,6 +146,12 @@ class TestTreasuryParCurve(YieldCurvesTestCase):
             self.run_lisp("(define curve (treasury-par-curve :cache-hours 0))")
         self.assertShows("(table-row-count curve)", "0")
         self.assertEqual(self.asked[0][1], 0)                                          # (:cache-hours is passed on)
+        del self.files[treasury_file(2027)]                                           # this year's file isn't there yet
+        with mock.patch.object(lisp_clock, "now", lambda: datetime.datetime(2027, 1, 1, 9, 0)):
+            self.run_lisp("(define curve (treasury-par-curve :start-date (date 2026 10 14)))")
+        self.assertShows('(table-column curve "date")', "#(2026-10-14 2026-10-15)")
+        with mock.patch.object(lisp_clock, "now", lambda: datetime.datetime(2026, 10, 15, 9, 0)):
+            self.assertLispError("(treasury-par-curve :start-date (date 2025 1 1) :end-date (date 2027 1 5))", "HTTP 404")
 
     def test_what_it_will_not_take(self):
         self.assertLispError("(treasury-par-curve :start-date (date 2026 10 15) :end-date (date 2026 10 14))",
@@ -505,4 +522,4 @@ class TestTheExample(YieldCurvesTestCase):
         self.assertIn("The Fed's curve, to 2026-10-09: its 10-year zero rate is 5.25%; the Treasury's, from its par yields, 5.", shown)
         self.assertIn("[chart] Zero rates and par yields", shown)
         self.assertIn("[chart] One-month forward rates", shown)
-        self.assertEqual([url for url, _ in self.asked if "treasury" in url][0].split("/")[-2], "2026")
+        self.assertEqual([url for url, _ in self.asked if "treasury" in url][0].split("/")[-1], "par-yield-curve-rates-2026.csv")

@@ -245,11 +245,10 @@ column names to use, as for `load-csv`; `:separator` is the character between th
 ```
 
 ```lisp
-; The Treasury's daily par yield curve for 2026 (dates are MM/DD/YYYY, read as dates):
+; The Treasury's daily par yield curve for 2026 (dates are MM/DD/YYYY, read as dates; newest day first):
 (define ust (http-get-csv (string-append
                 "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
-                "daily-treasury-rates.csv/2026/all?type=daily_treasury_yield_curve"
-                "&field_tdr_date_value=2026&page&_format=csv")
+                "daily-treasury-rate-archives/par-yield-curve-rates-2026.csv")
               #t 12))
 (series-monthly (table-select ust '("Date" "10 Yr")))   ; monthly averages of the 10-year yield
 ```

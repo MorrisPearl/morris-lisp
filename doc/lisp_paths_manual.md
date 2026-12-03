@@ -178,10 +178,12 @@ decimals everywhere: 0.043 is 4.3% (the Treasury and the Fed publish percents).
 
 Here is what the three calls of Step 1 do.
 
-**1. `treasury-par-curve` downloads the Treasury's file.** The Treasury publishes a CSV file for
-each year (`https://home.treasury.gov/resource-center/data-chart-center/interest-rates/...`), with a
-row for each business day and a column for each maturity it publishes: 1, 1.5, 2, 3, 4 and 6 months,
-and 1, 2, 3, 5, 7, 10, 20 and 30 years. Each year is a download, kept for 12 hours. The yields are
+**1. `treasury-par-curve` downloads the Treasury's files.** The Treasury publishes a CSV file for
+each year from 2024, and one for 1990 to 2023
+(`https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rate-archives/...`),
+with a row for each business day and a column for each maturity it publishes: 1, 1.5, 2, 3, 4 and 6
+months, and 1, 2, 3, 5, 7, 10, 20 and 30 years. Each file is a download, kept for 12 hours; this
+year's isn't there until its first business day, and until then the year is left out. The yields are
 divided by 100, and a maturity the Treasury didn't publish that year (the 20-year in the early 1990s,
 the 30-year in 2003, the newer short ones) is `nan`.
 

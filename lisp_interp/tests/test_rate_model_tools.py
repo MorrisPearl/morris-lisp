@@ -114,7 +114,7 @@ class TestTheRatePathsExample(LispTestCase):
 
     def setUp(self):
         super().setUp()
-        files = {"daily-treasury-rates.csv/%d/all" % year: text
+        files = {"par-yield-curve-rates-%s.csv" % ("1990-2023" if year <= 2023 else year): text
                  for year, text in ((1990, TREASURY_1990), (2025, TREASURY_2025), (2026, TREASURY_2026), (2027, TREASURY_2027))}
 
         def download(url, cache_hours, headers, name, *more, **keywords):

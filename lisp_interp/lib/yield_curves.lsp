@@ -61,42 +61,70 @@
         ((string? day) (string->date day))
         (else day)))
 
-(define (treasury-par-curve--url year)
-  (string-append "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/"
-                 (number->string year) "/all?type=daily_treasury_yield_curve&field_tdr_date_value="
-                 (number->string year) "&page&_format=csv"))
+; Where the Treasury keeps its files (since late 2026): one for the years 1990 to 2023, oldest day first, with headings in
+; lower case ("1 mo"), and one for each year after, newest day first ("1 Mo"). A year's file is there from its first
+; business day.
+(define treasury-archive-url
+  "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rate-archives/")
+(define treasury-first-year 1990)
+(define treasury-last-year-in-one-file 2023)
 
-(define (treasury-par-curve--year year cache-hours)
-  "One year's file of the Treasury's, as a table: a date column, and a column for each of the treasury-tenors, as a
-decimal (0.043, where the Treasury has 4.3), nan where the file has no such maturity: a year's file has only the
-maturities the Treasury published then."
-  (let* ((file (http-get-csv (treasury-par-curve--url year) #t cache-hours))
+(define (treasury-par-curve--url year)
+  "The address of the Treasury's file that has the year's curves."
+  (string-append treasury-archive-url "par-yield-curve-rates-"
+                 (if (<= year treasury-last-year-in-one-file)
+                     (format "{}-{}" treasury-first-year treasury-last-year-in-one-file)
+                     (number->string year))
+                 ".csv"))
+
+(define (treasury-par-curve--file url cache-hours)
+  "One of the Treasury's files, as a table: a date column, and a column for each of the treasury-tenors, as a decimal
+(0.043, where the Treasury has 4.3), nan where the file has no such maturity: a file has only the maturities the
+Treasury published then. Its headings are matched whatever their case."
+  (let* ((file (http-get-csv url #t cache-hours))
          (headings (table-column-names file))
+         (heading-for (lambda (name)
+                        (find-if (lambda (heading) (equal? (string-downcase heading) (string-downcase name))) headings)))
          (days (table-row-count file)))
-    (cons (cons "date" (table-column file "Date"))
+    (cons (cons "date" (table-column file (heading-for "Date")))
           (map (lambda (tenor)
-                 (cons (second tenor)
-                       (if (member (first tenor) headings)
-                           (/ (table-column file (first tenor)) 100)
-                           (make-vector days nan))))
+                 (let ((heading (heading-for (first tenor))))
+                   (cons (second tenor)
+                         (if heading
+                             (/ (table-column file heading) 100)
+                             (make-vector days nan)))))
                treasury-tenors))))
+
+(define (treasury-par-curve--empty)
+  "A table with treasury-par-curve's columns and no rows."
+  (cons (cons "date" (list->vector '())) (map (lambda (tenor) (cons (second tenor) (make-vector 0 nan))) treasury-tenors)))
+
+(define (treasury-par-curve--files first-year last-year)
+  "The addresses of the files that have the curves of the years first-year to last-year, each once."
+  (remove-duplicates (map treasury-par-curve--url (loop for year from first-year to last-year collect year))))
 
 (define (treasury-par-curve &key (start-date '()) (end-date '()) (cache-hours 12))
   "The Treasury's daily par yield curve, as a table, the oldest day first: a date column, and a column for each
 maturity -- 1m, 1.5m, 2m, 3m, 4m, 6m, 1y, 2y, 3y, 5y, 7y, 10y, 20y, and 30y -- of the yield as a decimal (0.043 is
 4.3%), nan on a day when the Treasury published none for a maturity (it has not always published every one). From
 :start-date to :end-date (a date, or YYYY-MM-DD text); by default, the start of the year of the end date to the end
-date, today by default: this year so far. The Treasury's curve begins in 1990. Each year is a download, kept for
-:cache-hours (12)."
+date, today by default: this year so far. The Treasury's curve begins in 1990. Each file is a download (one for 1990
+to 2023, and one for each year after), kept for :cache-hours (12). This year's file isn't there until its first
+business day; until then, the year is left out."
   (let* ((last-day (yield-curves--day end-date (today)))
          (first-day (yield-curves--day start-date (date (date-year last-day) 1 1))))
     (when (> first-day last-day)
       (error "treasury-par-curve: :start-date is after :end-date"))
-    (when (< (date-year first-day) 1990)
+    (when (< (date-year first-day) treasury-first-year)
       (error "treasury-par-curve: the Treasury's curve begins in 1990, not" (date->string first-day)))
-    (let* ((years (loop for year from (date-year first-day) to (date-year last-day)
-                        collect (treasury-par-curve--year year cache-hours)))
-           (all (apply table-append years))
+    (let* ((this-year-url (treasury-par-curve--url (date-year (today))))
+           (files (filter (lambda (x) x)
+                          (map (lambda (url)
+                                 (if (equal? url this-year-url)
+                                     (catch-error (treasury-par-curve--file url cache-hours) (message) #f)
+                                     (treasury-par-curve--file url cache-hours)))
+                               (treasury-par-curve--files (date-year first-day) (date-year last-day)))))
+           (all (apply table-append (cons (treasury-par-curve--empty) files)))
            (dates (table-column all "date")))
       (table-sort (table-filter all (vector-and (>= dates first-day) (<= dates last-day))) "date"))))
 
