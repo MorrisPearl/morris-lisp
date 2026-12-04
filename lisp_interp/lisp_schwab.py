@@ -399,7 +399,7 @@ def schwab_accounts(credentials_path):
 
 
 POSITION_COLUMNS = ["account", "symbol", "description", "asset-type", "quantity", "average-price",
-                    "market-value", "unrealized-gain", "day-gain", "cusip"]
+                    "market-value", "unrealized-gain", "day-gain", "cusip", "underlying"]
 
 
 def position_row(account, position):
@@ -412,7 +412,7 @@ def position_row(account, position):
             number(position.get("longQuantity") or 0) - number(position.get("shortQuantity") or 0),
             number(position.get("averagePrice")), number(position.get("marketValue")),
             sum(gains) if gains else float("nan"), number(position.get("currentDayProfitLoss")),
-            instrument.get("cusip", ""))
+            instrument.get("cusip", ""), position_symbol(instrument.get("underlyingSymbol", "")))
 
 
 def schwab_positions(credentials_path, *options):
@@ -421,8 +421,9 @@ def schwab_positions(credentials_path, *options):
     account's, given by its name, its number, or its last few digits -- of
     the account's name, symbol, description, asset type (EQUITY, OPTION, ...),
     quantity (negative for a short position), average price paid, market
-    value, unrealized gain, today's gain, and CUSIP. Cash isn't a holding:
-    see schwab-accounts."""
+    value, unrealized gain, today's gain, CUSIP, and, for an option, the
+    symbol of its stock (BRK.B for an option whose symbol starts BRKB).
+    Cash isn't a holding: see schwab-accounts."""
     # Schwab's answer has, for each holding (securitiesAccount's "positions"):
     #
     #   longQuantity, shortQuantity, settledLongQuantity, settledShortQuantity,
@@ -438,7 +439,8 @@ def schwab_positions(credentials_path, *options):
     # The table uses longQuantity less shortQuantity, averagePrice,
     # marketValue, longOpenProfitLoss plus shortOpenProfitLoss,
     # currentDayProfitLoss, and the instrument's symbol, description,
-    # assetType, and cusip. The rest can be had with
+    # assetType, cusip, and underlyingSymbol (BRK/B made BRK.B, as the
+    # positions name the stock). The rest can be had with
     # (schwab-get creds "/trader/v1/accounts" '(("fields" . "positions"))).
     who = "schwab-positions"
     options = keyword_options(options, ["account"], who)
@@ -460,6 +462,23 @@ def schwab_positions(credentials_path, *options):
 # Market data
 # ---------------------------------------------------------------------------
 
+# A stock with classes of shares is BRK.B in Schwab's positions, but BRK/B
+# in its market data, which knows nothing of BRK.B. A symbol of letters, a
+# dot and letters is asked for with a slash instead.
+CLASS_SHARE_SYMBOL = re.compile(r"^[A-Z]+\.[A-Z]+$")
+
+
+def market_data_symbol(symbol):
+    """symbol as Schwab's market data takes it: BRK.B as BRK/B."""
+    symbol = str(symbol).strip()
+    return symbol.replace(".", "/") if CLASS_SHARE_SYMBOL.match(symbol.upper()) else symbol
+
+
+def position_symbol(symbol):
+    """symbol as Schwab's positions show it: BRK/B as BRK.B."""
+    return symbol.replace("/", ".") if CLASS_SHARE_SYMBOL.match(symbol.upper().replace("/", ".")) else symbol
+
+
 QUOTE_FIELDS = [("bid", "bidPrice"), ("ask", "askPrice"), ("last", "lastPrice"), ("mark", "mark"),
                 ("change", "netChange"), ("change-percent", "netPercentChange"), ("volume", "totalVolume"),
                 ("52-week-high", "52WeekHigh"), ("52-week-low", "52WeekLow")]
@@ -470,7 +489,8 @@ def schwab_quotes(credentials_path, symbols):
     vector of them (stocks, ETFs, indexes such as $SPX, options): a table
     of symbol, description, bid, ask, last, mark, the change and percent
     change from the last close, volume, and the 52-week high and low, in
-    the order given. A symbol Schwab doesn't know has NaNs."""
+    the order given. A symbol Schwab doesn't know has NaNs. BRK.B is asked
+    for as BRK/B (see market_data_symbol)."""
     # Schwab's answer has, for each symbol (an index, such as $SPX, has fewer):
     #
     #   assetMainType, assetSubType, quoteType, realtime, ssid, symbol
@@ -500,10 +520,12 @@ def schwab_quotes(credentials_path, symbols):
     who = "schwab-quotes"
     wanted = text_list(symbols, who, "the symbols")
     answer = api_get(credentials_path, "/marketdata/v1/quotes", who,
-                     {"symbols": ",".join(wanted), "fields": "quote,reference"}) or {}
+                     {"symbols": ",".join(market_data_symbol(symbol) for symbol in wanted),
+                      "fields": "quote,reference"}) or {}
     rows = []
     for symbol in wanted:
-        found = answer.get(symbol) or answer.get(symbol.upper()) or {}
+        asked = market_data_symbol(symbol)
+        found = answer.get(asked) or answer.get(asked.upper()) or {}
         quote = found.get("quote", {})
         rows.append((symbol, found.get("reference", {}).get("description", ""))
                     + tuple(number(quote.get(field)) for _, field in QUOTE_FIELDS))
@@ -600,7 +622,7 @@ def schwab_option_chain(credentials_path, symbol, *options):
     kind = str(options.get("type", "ALL")).upper()
     if kind not in ("CALL", "PUT", "ALL"):
         raise LispError('%s: :type is "CALL", "PUT", or "ALL", not %s' % (who, kind))
-    params = {"symbol": str(symbol).strip().upper(), "contractType": kind, "strategy": "SINGLE",
+    params = {"symbol": market_data_symbol(str(symbol).upper()), "contractType": kind, "strategy": "SINGLE",
               "includeUnderlyingQuote": "true"}
     if "expiration" in options:
         day = date_argument(options["expiration"], who, ":expiration").isoformat()
@@ -638,7 +660,7 @@ def schwab_price_history(credentials_path, symbol, *options):
     end = options.get("end-date") or today.isoformat()
     start = options.get("start-date") or today.replace(year=today.year - 10).isoformat()
     answer = api_get(credentials_path, "/marketdata/v1/pricehistory", who,
-                     {"symbol": str(symbol), "periodType": "year", "frequencyType": frequency, "frequency": 1,
+                     {"symbol": market_data_symbol(symbol), "periodType": "year", "frequencyType": frequency, "frequency": 1,
                       "startDate": milliseconds(start, who, ":start-date"),
                       "endDate": milliseconds(end, who, ":end-date")}) or {}
     candles = answer.get("candles", [])

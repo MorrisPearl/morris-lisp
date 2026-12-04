@@ -910,7 +910,7 @@ class TestSchwab(LispTestCase):
                  "20002222": [{"longQuantity": 0.0, "shortQuantity": 5.0, "averagePrice": 2.5, "marketValue": -700.0,
                                "shortOpenProfitLoss": -450.0, "currentDayProfitLoss": -20.0,
                                "instrument": {"symbol": "SPY   261218C00700000", "description": "SPY CALL",
-                                              "assetType": "OPTION"}}]}
+                                              "assetType": "OPTION", "underlyingSymbol": "SPY"}}]}
 
     TRANSACTIONS = [
         {"activityId": 2, "type": "TRADE", "tradeDate": "2026-10-02T13:30:00+0000", "description": "BUY TRADE",
@@ -972,7 +972,8 @@ class TestSchwab(LispTestCase):
             return 200, {}, {"orderId": 555, "status": "FILLED"}
         if path == "/marketdata/v1/quotes":
             return 200, {}, {"AAPL": {"quote": {"bidPrice": 229.9, "askPrice": 230.1, "lastPrice": 230.0},
-                                      "reference": {"description": "Apple Inc"}}}
+                                      "reference": {"description": "Apple Inc"}},
+                             "BRK/B": {"quote": {"mark": 570.0}, "reference": {"description": "BERKSHIRE HATHAWAY B"}}}
         if path == "/marketdata/v1/chains":
             return 200, {}, self.chain_answer
         if path == "/marketdata/v1/pricehistory":
@@ -1060,6 +1061,7 @@ class TestSchwab(LispTestCase):
         self.assertShows('(table-column p "symbol")', '#("AAPL" "SPY   261218C00700000")')
         self.assertEqual(self.column("p", "quantity"), [100.0, -5.0])          # short: negative
         self.assertEqual(self.column("p", "unrealized-gain"), [8000.0, -450.0])
+        self.assertShows('(table-column p "underlying")', '#("" "SPY")')        # an option's stock
         self.run_lisp('(define p (schwab-positions creds :account "2222"))')      # by its last digits
         self.assertShows('(table-column p "account")', '#("...2222")')
         self.assertShows('(table-column (schwab-positions creds) "account")', '#("Brokerage" "...2222")')
@@ -1077,6 +1079,19 @@ class TestSchwab(LispTestCase):
         self.run_lisp('(define h (schwab-price-history creds "AAPL" :start-date "2024-01-01"))')
         self.assertShows('(table-column h "date")', "#(2024-01-02)")
         self.assertIn("startDate=1704067200000", self.requests[-1][1])
+
+    def test_a_class_of_shares_is_asked_for_with_a_slash(self):
+        # Schwab's positions say BRK.B, and its market data knows only BRK/B.
+        self.sign_in()
+        self.run_lisp('(define q (schwab-quotes creds (list "BRK.B" "AAPL")))')
+        self.assertIn("symbols=BRK%2FB%2CAAPL", self.requests[-1][1])
+        self.assertShows('(table-column q "symbol")', '#("BRK.B" "AAPL")')       # under the name asked for
+        self.assertEqual(self.column("q", "mark")[0], 570.0)
+        self.run_lisp('(schwab-price-history creds "BRK.B")')
+        self.assertIn("symbol=BRK%2FB", self.requests[-1][1])
+        self.assertEqual(self.lisp_schwab.market_data_symbol("SPY   261218C00700000"), "SPY   261218C00700000")
+        self.assertEqual(self.lisp_schwab.position_symbol("BRK/B"), "BRK.B")
+        self.assertEqual(self.lisp_schwab.position_symbol("$SPX"), "$SPX")
 
     def test_orders(self):
         self.sign_in()

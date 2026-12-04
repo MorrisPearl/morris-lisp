@@ -1995,7 +1995,9 @@ account. Its columns:
 - `quantity`: negative for a short position;
 - `average-price`: what was paid, on average;
 - `market-value`, `unrealized-gain`, `day-gain`;
-- `cusip`.
+- `cusip`;
+- `underlying`: for an option, its stock's symbol (`BRK.B` for an
+  option whose symbol starts `BRKB`); empty for anything else.
 
 `:account` picks one account, by its name or number (see above). Cash
 isn't a holding: see `schwab-accounts`.
@@ -2011,6 +2013,10 @@ Quotes for a symbol, or a list or vector of them, as a table: `symbol`,
 `description`, `bid`, `ask`, `last`, `mark`, `change`, `change-percent`,
 `volume`, `52-week-high`, `52-week-low`. A symbol can be a stock, an ETF,
 an index (`$SPX`), or an option. One Schwab doesn't know has NaNs.
+A class of shares can be named as the positions name it, `BRK.B`, though
+Schwab's market data calls it `BRK/B`: `schwab-quotes`,
+`schwab-price-history` and `schwab-option-chain` ask for `BRK/B`, and the
+table says `BRK.B`.
 
 #### `(schwab-price-history creds symbol [:start-date d :end-date d :frequency f])`
 A stock's, ETF's, or index's prices, as a table of `date`, `open`,

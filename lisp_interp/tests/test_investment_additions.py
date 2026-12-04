@@ -72,6 +72,20 @@ class TestHoldingsRisk(LispTestCase):
         self.run_lisp("(define missing (holdings-risk positions '((\"AAPL\" . 250)) :today %s))" % DAY)
         self.assertEqual(self.run_lisp('(table-column missing "kind")').items.tolist(), ["shares", "other", "other", "other"])
 
+    def test_an_options_stock_from_the_underlying_column(self):
+        # Schwab's options on BRK.B have symbols that start BRKB, and schwab-positions says their stock is BRK.B.
+        self.run_lisp("""
+            (define brk (holdings-risk (table-from-rows (list (list "BRK.B" "EQUITY" 100 "")
+                                                              (list "BRKB  270115P00500000" "OPTION" 1 "BRK.B")
+                                                              (list "AAPL  270115C00250000" "OPTION" 1 ""))
+                                                        '("symbol" "asset-type" "quantity" "underlying"))
+                                       '(("BRK.B" . 570) ("BRKB  270115P00500000" . 1.5) ("AAPL" . 250)
+                                         ("AAPL  270115C00250000" . 12))
+                                       :today %s))""" % DAY)
+        self.assertShows('(table-column brk "kind")', '#("shares" "put" "call")')
+        self.assertShows('(table-column brk "underlying")', '#("BRK.B" "BRK.B" "AAPL")')
+        self.assertShows('(vector-ref (table-column brk "underlying-price") 1)', "570")
+
     def test_by_underlying_adds_up(self):
         self.run_lisp("(define by-stock (holdings-risk-by-underlying risk))")
         self.assertShows('(table-column by-stock "underlying")', '#("912828XX" "AAPL" "MSFT" "total")')

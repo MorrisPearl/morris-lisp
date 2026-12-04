@@ -135,25 +135,37 @@ schwab-quotes gives), or a list of (symbol . price)."
               "price below Black-Scholes' at every volatility: valued at the lowest"
               ""))))
 
+(define (holdings-risk--row-option-parts row has-underlying?)
+  "The parts of row's option symbol (see option-symbol-parts), with the stock's symbol taken from row's underlying
+column when its table has one (has-underlying?) and it isn't empty -- an option whose symbol starts BRKB is on BRK.B,
+as schwab-positions says -- or #f if row's symbol isn't an option's."
+  (let ((parts (option-symbol-parts (row-ref row "symbol")))
+        (underlying (if has-underlying? (row-ref row "underlying") "")))
+    (if (and parts (string? underlying) (not (equal? underlying "")))
+        (cons underlying (cdr parts))
+        parts)))
+
 (define (holdings-risk--other-row symbol quantity market-value note)
   (list symbol "other" symbol quantity 1 nan nan nan '() nan nan market-value 0 0 nan 0 0 0 0 note))
 
 (define (holdings-risk positions prices &key (betas '()) (rate holdings-risk-default-rate) (today (today)))
   "A table with a row for each holding in positions (a table with symbol, asset-type and quantity columns, and
-market-value for holdings that are neither shares nor options, as schwab-positions gives): what it is (kind: shares,
+market-value for holdings that are neither shares nor options, and underlying for options whose stock isn't the start
+of their symbol, as schwab-positions gives): what it is (kind: shares,
 call, put, or other), its price and its stock's, and its Greeks -- share-delta, dollar-delta, beta-dollar-delta,
 gamma-1%, vega and theta (see the top of holdings_risk.lsp). prices gives the price of each holding and of each
 option's stock: a hash table, a table of symbol and mark (as schwab-quotes gives), or a list of (symbol . price).
 betas is a list of (symbol . beta), 1 for a stock that isn't in it. rate is the interest rate for valuing options."
   (let ((prices (holdings-risk--price-table prices))
-        (has-market-value? (member "market-value" (table-column-names positions))))
+        (has-market-value? (member "market-value" (table-column-names positions)))
+        (has-underlying? (member "underlying" (table-column-names positions))))
     (table-from-rows
       (map (lambda (row)
              (let* ((symbol (row-ref row "symbol"))
                     (quantity (row-ref row "quantity"))
                     (asset-type (row-ref row "asset-type"))
                     (market-value (if has-market-value? (row-ref row "market-value") nan))
-                    (parts (option-symbol-parts symbol))
+                    (parts (holdings-risk--row-option-parts row has-underlying?))
                     (price (holdings-risk--price prices symbol)))
                (cond ((and (member asset-type holdings-risk-share-types) price)
                       (holdings-risk--shares-row symbol quantity price (holdings-risk--beta betas symbol)))
@@ -270,14 +282,15 @@ from Schwab's price history. A symbol with too little history has no beta (holdi
 
 (define (holdings-risk--underlyings positions)
   "The stocks of positions' holdings: each share's symbol, and each option's stock."
-  (remove-duplicates
-    (filter (lambda (x) x)
-            (map (lambda (row)
-                   (let ((parts (option-symbol-parts (row-ref row "symbol"))))
-                     (cond ((equal? (row-ref row "asset-type") "OPTION") (and parts (first parts)))
-                           ((member (row-ref row "asset-type") holdings-risk-share-types) (row-ref row "symbol"))
-                           (else #f))))
-                 (table-rows positions)))))
+  (let ((has-underlying? (member "underlying" (table-column-names positions))))
+    (remove-duplicates
+      (filter (lambda (x) x)
+              (map (lambda (row)
+                     (let ((parts (holdings-risk--row-option-parts row has-underlying?)))
+                       (cond ((equal? (row-ref row "asset-type") "OPTION") (and parts (first parts)))
+                             ((member (row-ref row "asset-type") holdings-risk-share-types) (row-ref row "symbol"))
+                             (else #f))))
+                   (table-rows positions))))))
 
 (define (schwab-holdings-risk creds &key (account '()) (benchmark "SPY") (years 2) (rate holdings-risk-default-rate))
   "holdings-risk for what's in your Schwab accounts (or one, given by :account): the positions from schwab-positions,
