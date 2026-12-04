@@ -17,6 +17,9 @@
 ;   (moving-average-rule investment days)             all in the investment while its price is above its average of
 ;                                                     the last days, and all in cash when it is below
 ;
+;   (covered-call-backtest prices symbol [:out-of-the-money m :every n :vol-ratio r ...])
+;                                                     own a stock and sell a call on it each month (see Covered calls)
+;
 ; THE RULE. A rule is a function of one argument, the prices so far: the table of prices cut off after today, so a rule
 ; can't look at a day that hasn't happened. It returns the weights it wants: a list of (name . weight), the share of the
 ; whole portfolio for each investment it names (0 for the others), and whatever the weights don't add up to is cash. A
@@ -211,6 +214,109 @@ all in cash while it is below. Before there are that many days, it is in cash."
           (list (cons investment 0))
           (let ((average (vector-mean (vector-slice prices (- count days) count))))
             (list (cons investment (if (> (vector-ref prices (- count 1)) average) 1 0))))))))
+
+; ---------------------------------------------------------------------------
+; Covered calls
+; ---------------------------------------------------------------------------
+; covered-call-backtest owns a stock and, every :every days, sells a call on every share, :out-of-the-money above
+; the price (0.05 is a strike 5% above it), expiring the day of the next sale. When it expires, the backtest pays what
+; it is worth then, the stock's price less the strike if that is above 0 -- as if the call were bought back at the
+; close, or the shares called away and bought again -- and then buys or sells shares so that all its money is in the
+; stock, and sells the next call.
+;
+; There are no old option prices to be had, so each call is priced by Black-Scholes, at the stock's volatility over
+; the last :vol-days days (its realized volatility) times :vol-ratio -- 1 if options are priced at the volatility the
+; stock has just had, more if they are priced above it -- and sold for :price-cut less than that (0.1 is 10% less), as
+; selling at the bid does. The premium goes into cash, which earns :rate (the rate in Black-Scholes too) and buys shares
+; at the next sale. Each day in between, the value is the shares and cash less what the call sold is worth then, by
+; Black-Scholes at the volatility it was sold at. The first :vol-days days are only for the first volatility: the
+; backtest starts after them, so compare it with a backtest of buy-and-hold on the same days (see the manual).
+; Taxes are left out, as everywhere in backtest.lsp: a call that ends in the money gains the stock's price less the
+; strike in the backtest, but in a taxable account it is bought back at a loss or the shares are sold.
+
+(define covered-call-default-out-of-the-money 0.05)
+(define covered-call-default-every 21)           ; trading days from one sale to the next: about a month
+(define covered-call-default-vol-days 63)        ; about three months of trading days
+(define covered-call-default-price-cut 0.1)      ; sold 10% below Black-Scholes' price: about the bid, for BRK.B's calls
+(define covered-call-default-rate 0.02)
+(define covered-call-days-a-year 365.0)          ; calendar days, for the time to expiration
+
+(define (covered-call--realized-vol closes place days periods-per-year)
+  "The stock's volatility over the days before place (as a year's): the standard deviation of its daily log returns
+from place - days to place."
+  (let ((window (vector-slice closes (- place days) (+ place 1))))
+    (* (sqrt periods-per-year)
+       (vector-stdev (vector-log (/ (vector-slice window 1 (vector-length window))
+                                    (vector-slice window 0 (- (vector-length window) 1))))))))
+
+(define (covered-call--call-worth spot strike today expiration rate vol)
+  "What a call is worth today: Black-Scholes before it expires, and the price less the strike (or 0) on the day."
+  (let ((years (/ (days-between today expiration) covered-call-days-a-year)))
+    (if (<= years 0)
+        (max 0 (- spot strike))
+        (bsm-price "call" spot strike years rate vol))))
+
+(define (covered-call-backtest prices symbol &key (out-of-the-money covered-call-default-out-of-the-money)
+                                                  (every covered-call-default-every)
+                                                  (vol-days covered-call-default-vol-days) (vol-ratio 1)
+                                                  (price-cut covered-call-default-price-cut)
+                                                  (rate covered-call-default-rate) (cost backtest-default-cost)
+                                                  (start-value 10000) (periods-per-year backtest-trading-days))
+  "Owning symbol (a column of prices) and selling a call on every share every :every days (see Covered calls in
+backtest.lsp): a backtest-result, for show-backtest, backtest-summary and plot-backtests, whose days table also has,
+for each day, the strike of the call it is short (NaN when none), the premium taken in on the days it sells one, the
+payout on the days one expires, and the volatility the call was priced at. It starts :vol-days days into the prices."
+  (when (<= (table-row-count prices) vol-days)
+    (error "covered-call-backtest: the prices have" (table-row-count prices) "days, and the first" vol-days
+           "are only for the first volatility"))
+  (let* ((closes (table-column prices symbol))
+         (dates (table-column prices "date"))
+         (count (vector-length closes))
+         (cash-growth (+ 1 (/ rate periods-per-year)))
+         (shares 0.0) (cash start-value)
+         (calls 0.0) (strike nan) (expiration '()) (sold-vol nan)
+         (rows '()))
+    (do ((place vol-days (+ place 1))) ((= place count))
+      (let* ((spot (vector-ref closes place))
+             (today (vector-ref dates place))
+             (sale-day? (= (remainder (- place vol-days) every) 0))
+             (premium 0) (payout 0) (traded 0) (paid 0))
+        (unless (= place vol-days) (set! cash (* cash cash-growth)))
+        (when sale-day?
+          ; The call sold last time expires today: pay what it is worth.
+          (when (> calls 0) (set! payout (* calls (max 0 (- spot strike)))))
+          (set! cash (- cash payout))
+          (let* ((value (+ cash (* shares spot)))
+                 (expiration-place (min (+ place every) (- count 1)))
+                 (wanted-shares (/ value spot))
+                 (expected-cost (* cost (abs (- wanted-shares shares)) spot))
+                 (new-shares (/ (- value expected-cost) spot)))
+            (set! traded (* (abs (- new-shares shares)) spot))
+            (set! paid (* cost traded))
+            (set! cash (- value (* new-shares spot) paid))
+            (set! shares new-shares)
+            (if (= expiration-place place)
+                (begin (set! calls 0.0) (set! strike nan) (set! expiration '()) (set! sold-vol nan))
+                (begin
+                  (set! expiration (vector-ref dates expiration-place))
+                  (set! strike (* spot (+ 1 out-of-the-money)))
+                  (set! sold-vol (* vol-ratio (covered-call--realized-vol closes place vol-days periods-per-year)))
+                  (set! calls shares)
+                  (set! premium (* calls (- 1 price-cut)
+                                   (covered-call--call-worth spot strike today expiration rate sold-vol))))))
+          (set! cash (+ cash premium)))
+        (let* ((owed (if (> calls 0) (* calls (covered-call--call-worth spot strike today expiration rate sold-vol)) 0))
+               (value (- (+ cash (* shares spot)) owed)))
+          (push (list today value cash (if (> value 0) (/ traded value) nan) paid (/ (* shares spot) value)
+                      strike premium payout sold-vol)
+                rows))))
+    (make-backtest-result
+      :days (table-from-rows (reverse rows)
+                             (list "date" "value" "cash" "turnover" "cost" (string-append "weight " symbol)
+                                   "strike" "premium" "payout" "vol"))
+      :investments (list symbol)
+      :start-value start-value
+      :periods-per-year periods-per-year)))
 
 ; ---------------------------------------------------------------------------
 ; Prices to backtest on

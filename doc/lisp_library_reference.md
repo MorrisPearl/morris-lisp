@@ -7082,3 +7082,35 @@ The last 10 years unless `:start-date` says otherwise.
 (show-backtest switching)
 (plot-backtests (list balanced switching) :names '("60/40, monthly" "the stronger one"))
 ```
+
+#### `(covered-call-backtest prices symbol [:out-of-the-money m :every n :vol-days d :vol-ratio r :price-cut c :rate r :cost c :start-value v])`
+Owning a stock and selling a call on every share every `:every` days (21, about a month), at a
+strike `:out-of-the-money` (0.05) above the price, expiring the day of the next sale. When a call
+expires, what it is worth (the price less the strike, if above 0) is paid -- as if it were bought
+back at the close, or the shares called away and bought again -- the money left is all put back
+in the stock, and the next call is sold.
+
+There are no old option prices to be had, so each call is priced by Black-Scholes at the stock's
+volatility over the last `:vol-days` days (63, about three months) times `:vol-ratio` (1: options
+priced at the volatility the stock has just had; more, if they are priced above it), and sold for
+`:price-cut` (0.1, 10%) less, as selling at the bid does. The premium goes into cash, which earns
+`:rate` (0.02, also the rate in Black-Scholes). In between, the value is the shares and the cash
+less what the call is worth that day. The result is a `backtest-result`, for `show-backtest` and
+the rest, whose `days` also has `strike`, `premium`, `payout` and `vol` (the volatility each call
+was priced at). It starts `:vol-days` days into the prices, which are only for the first
+volatility, so compare it with buy-and-hold over the same days. Taxes are left out: in a taxable
+account, a call that ends in the money is bought back at a loss or the shares are sold.
+
+How much selling calls makes depends mostly on `:vol-ratio` -- whether options sell for more than
+the stock's moves turn out to make them worth -- so try a few. For BRK.B, which pays no dividend,
+so Schwab's prices leave nothing out:
+
+<!-- not run by the tests: it needs a Schwab sign-in -->
+```lisp
+(define prices (backtest-prices creds '("BRK.B") :start-date (date 1996 1 1)))
+(define held (backtest (table-slice prices 63 (table-row-count prices)) (buy-and-hold-rule '(("BRK.B" . 1)))))
+(show-backtest held)
+(for-each (lambda (ratio) (show-backtest (covered-call-backtest prices "BRK.B" :vol-ratio ratio))) '(0.9 1 1.2))
+(plot-backtests (list held (covered-call-backtest prices "BRK.B"))
+                :names '("buy and hold" "selling calls 5% up each month"))
+```

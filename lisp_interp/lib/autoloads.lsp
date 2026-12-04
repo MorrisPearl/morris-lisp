@@ -394,5 +394,5 @@
 ; Backtests: a rule's weights traded on past prices, with costs (see "Backtests" in lisp_library_reference.md)
 (lazy-load "backtest.lsp"
   backtest backtest-summary show-backtest plot-backtests backtest-prices
-  fixed-weights-rule buy-and-hold-rule moving-average-rule
+  fixed-weights-rule buy-and-hold-rule moving-average-rule covered-call-backtest
   backtest-result-days backtest-result-investments backtest-result-start-value backtest-result-periods-per-year)

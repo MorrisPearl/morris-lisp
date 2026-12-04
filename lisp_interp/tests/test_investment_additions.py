@@ -372,3 +372,73 @@ class TestBacktest(LispTestCase):
             (define both (backtest-prices "creds.json" '("SPY" "TLT")))""")
         self.assertShows("both", '(("date" . #(2026-01-05 2026-01-06)) ("SPY" . #(2.0 3.0)) ("TLT" . #(20.0 30.0)))')
         self.run_lisp("(plot-backtests (backtest both (buy-and-hold-rule '((\"SPY\" . 1)))) :names '(\"spy\"))")
+
+
+COVERED_CALL_PRICES = """
+(define stock (make-table "date" (vector (date 2026 1 5) (date 2026 1 6) (date 2026 1 7) (date 2026 1 8) (date 2026 1 9)
+                                         (date 2026 1 12) (date 2026 1 13) (date 2026 1 14))
+                          "S" (vector 100.0 102.0 99.0 101.0 104.0 103.0 110.0 115.0)))
+"""
+CLOSES = [100.0, 102.0, 99.0, 101.0, 104.0, 103.0, 110.0, 115.0]
+
+
+class TestCoveredCallBacktest(LispTestCase):
+    """covered-call-backtest, worked out by hand: two days for the first volatility, a call sold every three days."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_lisp('(load "backtest.lsp")' + COVERED_CALL_PRICES)
+        self.run_lisp("(define calls (covered-call-backtest stock \"S\" :vol-days 2 :every 3 :cost 0 :rate 0 :price-cut 0.1))")
+
+    def column(self, name):
+        return self.run_lisp('(table-column (backtest-result-days calls) "%s")' % name).items.tolist()
+
+    @staticmethod
+    def realized_vol(upto, days):
+        returns = [math.log(CLOSES[k + 1] / CLOSES[k]) for k in range(upto - days, upto)]
+        mean = sum(returns) / len(returns)
+        return math.sqrt(252 * sum((r - mean) ** 2 for r in returns) / (len(returns) - 1))
+
+    @staticmethod
+    def call(spot, strike, calendar_days, vol):
+        return float(lisp_options.bsm_price("call", spot, strike, calendar_days / 365.0, 0, vol))
+
+    def test_it_starts_after_the_days_for_the_volatility(self):
+        self.assertShows('(vector-ref (table-column (backtest-result-days calls) "date") 0)', "2026-01-07")
+        self.assertEqual(len(self.column("value")), 6)
+
+    def test_the_first_sale(self):
+        shares = 10000 / 99.0
+        vol = self.realized_vol(2, 2)
+        self.assertAlmostEqual(self.column("vol")[0], vol)
+        self.assertAlmostEqual(self.column("strike")[0], 99 * 1.05)
+        premium = shares * 0.9 * self.call(99, 99 * 1.05, 5, vol)           # expiring 2026-01-12, 5 days on
+        self.assertAlmostEqual(self.column("premium")[0], premium)
+        # Each day the value is the shares and the cash, less what the call is worth then.
+        self.assertAlmostEqual(self.column("value")[1], shares * 101 + premium - shares * self.call(101, 99 * 1.05, 4, vol))
+
+    def test_a_call_that_ends_in_the_money_is_paid_and_the_cash_buys_shares(self):
+        shares = 10000 / 99.0
+        first = shares * 0.9 * self.call(99, 99 * 1.05, 5, self.realized_vol(2, 2))
+        self.assertEqual(self.column("payout")[3], 0)                             # 103 is below the strike, 103.95
+        value = shares * 103 + first
+        second_shares = value / 103
+        vol = self.realized_vol(5, 2)
+        second = second_shares * 0.9 * self.call(103, 103 * 1.05, 2, vol)
+        self.assertAlmostEqual(self.column("premium")[3], second)
+        # On the last day the second call expires at 115, above its strike of 108.15: the value is less what it pays.
+        self.assertAlmostEqual(self.column("value")[5], second_shares * 115 + second - second_shares * (115 - 103 * 1.05))
+
+    def test_far_out_calls_are_buying_and_holding(self):
+        self.run_lisp("""
+            (define far (covered-call-backtest stock "S" :vol-days 2 :every 3 :rate 0 :out-of-the-money 10))
+            (define held (backtest (table-slice stock 2 8) (buy-and-hold-rule '(("S" . 1)))))""")
+        far = self.run_lisp('(table-column (backtest-result-days far) "value")').items.tolist()
+        held = self.run_lisp('(table-column (backtest-result-days held) "value")').items.tolist()
+        for mine, theirs in zip(far, held):
+            self.assertAlmostEqual(mine, theirs, places=3)           # the calls, 1000% up, are worth next to nothing
+
+    def test_show_and_too_few_prices(self):
+        self.run_lisp("(show-backtest calls)")
+        self.assertIn("2026-01-07 to 2026-01-14", self.printed())
+        self.assertLispError("(covered-call-backtest stock \"S\" :vol-days 8)", "only for the first volatility")
