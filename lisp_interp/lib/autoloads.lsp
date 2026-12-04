@@ -100,7 +100,11 @@
 (lazy-load "widgets.lsp"
   widget-slider widget-button widget-dropdown widget-checkbox widget-text widget-output widget-column widget-row widget-visible
   widget-actions widget-actions-heading widget-actions-set! widget-actions-answers widget-actions-select
-  widget-actions-clear widget-actions-button-label!)
+  widget-actions-clear widget-actions-button-label! function-form)
+
+; Income taxes of a New York City resident: federal, state and city (see "Income taxes in New York City" in lisp_library_reference.md)
+(lazy-load "income_tax.lsp"
+  nyc-income-taxes nyc-income-tax-details)
 
 ; Prepayment speeds that change with time, and the cash flows of pieces of collateral (see "The collateral" in lisp_cmo_manual.md)
 (lazy-load "prepayment_speed.lsp"

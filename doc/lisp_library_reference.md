@@ -81,6 +81,8 @@ that use all this are described in
   - [The risk of your holdings](#the-risk-of-your-holdings)
   - [Factor exposures](#factor-exposures)
   - [Backtests](#backtests)
+- [Taxes](#taxes)
+  - [Income taxes in New York City](#income-taxes-in-new-york-city)
 
 ## Where things are
 
@@ -7114,3 +7116,37 @@ so Schwab's prices leave nothing out:
 (plot-backtests (list held (covered-call-backtest prices "BRK.B"))
                 :names '("buy and hold" "selling calls 5% up each month"))
 ```
+
+## Taxes
+
+### Income taxes in New York City
+
+`lib/income_tax.lsp` figures the 2026 income taxes of someone who lives in New York City: federal, New York State, and New York
+City. Its arguments are regular income (everything taxed at the ordinary rates: wages, interest, short-term gains), long-term
+capital gains (less any losses), and whether the person is married (filing jointly) or single. The amounts are whole dollars.
+
+```lisp
+(nyc-income-taxes 250000 40000 #f)     ; => (("federal" . 54540) ("state" . 19317) ("city" . 10169))
+(nyc-income-tax-details 250000 40000 #f)
+```
+
+`nyc-income-tax-details` is a table of every step, from income to each tax. How each tax is figured:
+
+- **New York State.** Income less the state's standard deduction ($8,000 single, $16,050 married) is taxed at the state's rates,
+  3.9% to 10.9%, where capital gains are ordinary income. Above an income of $107,650 the state **takes back the benefit of its
+  lower brackets**, a step at a time, each step coming in over $50,000 of income; once it is all in, all of taxable income is taxed
+  at the rate of the bracket it reaches. Above $25 million, all of it is at 10.9%. In the example, $282,000 of taxable income is
+  taxed at 6.85%: $19,317.
+- **New York City.** The same taxable income, at the city's rates (3.078% to 3.876%), less the school tax credit.
+- **Federal.** Income less the larger of the standard deduction ($16,100 single, $32,200 married) and the state and city income
+  taxes (the **SALT deduction**, at most $40,400, less 30% of income above $505,000, but not below $10,000) is taxable income.
+  Its regular-income part is taxed at the ordinary rates (10% to 37%), and the capital gains, on top of it, at 0%, 15% or 20%.
+  Then the net investment income tax (3.8% of the gains above an income of $200,000, or $250,000 married) and the alternative
+  minimum tax, if any. Since the federal tax depends on the state and city taxes, they are figured first.
+
+Left out: credits other than the city's school tax credit, itemized deductions other than the state and city income taxes
+(mortgage interest, gifts, property taxes), the 0.9% additional Medicare tax on wages, dividends, and carried-over losses. New
+York's tax table, which is used for incomes under $65,000, can differ from its rate schedule by a few dollars.
+
+To try different incomes in a notebook, `(define-form tax-form nyc-income-taxes)` and then `(tax-form)` make a form with a box for
+each argument (see "A form for a function" in the language reference).

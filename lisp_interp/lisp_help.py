@@ -171,6 +171,40 @@ def definition_in(forms, name):
     return None
 
 
+def parameters_in(forms, name):
+    """The parameter list of the function called name among the forms of a Lisp file, from its (define (name ...) ...);
+    None if it has none there."""
+    for form in forms:
+        if not (isinstance(form, Pair) and isinstance(form.cdr, Pair)):
+            continue
+        head, second = form.car, form.cdr.car
+        if head == Symbol("define") and isinstance(second, Pair) and second.car == Symbol(name):
+            return second.cdr
+    return None
+
+
+def function_parameters(f):
+    """(function-parameters f) -- the parameters of the function f, as its definition writes them: (a b &key (c 1)). For a
+    library function that is not loaded yet, they are read from the library's file, which is not loaded. A builtin's are
+    not known: that is an error."""
+    if isinstance(f, GenericFunction):
+        return f.parameters
+    if not isinstance(f, (Procedure, Macro)):
+        raise LispError("function-parameters: expected a function written in Lisp, not %s (a builtin's parameters are "
+                        "not known)" % _brief(f))
+    text = docstring(f.body) if isinstance(f, Procedure) else None
+    stand_in = STAND_IN_DOCSTRING.match(text) if text else None
+    if stand_in is None:
+        return _param_spec_from(f.params, f.rest_param, f.keyword_specs, f.optional_specs)
+    from lisp_builtins import find_lisp_file
+    file, name = stand_in.group(1), stand_in.group(2)
+    _, forms = library_file(find_lisp_file(file))
+    parameters = parameters_in(forms, name)
+    if parameters is None:
+        raise LispError("function-parameters: %s is not defined by (define (%s ...) ...) in %s" % (name, name, file))
+    return parameters
+
+
 def struct_documentation(text, forms, name, file):
     """If name is one of the functions that a defstruct in the file makes (make-point, point-x, point-x-set!, point?, copy-point), what
     it does, and the defstruct and the comment lines under it in the file's text; otherwise None. (A slot that the struct includes from
@@ -314,5 +348,6 @@ def make_help_builtins(env, out):
     return {
         "documentation": lisp_documentation,
         "apropos": lisp_apropos,
+        "function-parameters": function_parameters,
         "%show-help": show_help,
     }

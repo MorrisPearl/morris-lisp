@@ -1147,6 +1147,39 @@ one of names (unless allow-other-keys)."
      ,@(map (lambda (name) (lazy-load--stub file name)) names)
      ',names))
 
+; (define-form form-name function-name [field ...])
+; Defines a function, form-name, of no arguments, that makes a form for
+; calling the function function-name in a notebook: a box for each of its
+; parameters, a button, and below them what it prints and then what it
+; returns when the button is pressed (function-form in lib/widgets.lsp
+; makes the form). A cell whose
+; value is the form shows it:
+;
+;   (define-form tax-form nyc-income-taxes)
+;   (tax-form)
+;
+; The kind of each box comes from the parameter: a name that ends in ? is
+; a check box, and others are numbers (see "A form for a function" in
+; widgets.lsp). A field, (name kind label default [options]) as
+; widget-actions has them, takes the place of the box for the parameter
+; of that name:
+;
+;   (define-form tax-form nyc-income-taxes
+;     (regular-income number "Wages and interest" 200000)
+;     (married? checkbox "Married, filing jointly" #t))
+;
+; It is a macro so that the form knows the function's name, to show above
+; the boxes, and so that the function is looked up when the form is made,
+; not when it is defined: it can be defined (or changed) afterward.
+(defmacro define-form (form-name function-name . fields)
+  (unless (and (symbol? form-name) (symbol? function-name))
+    (error "define-form: expected (define-form form-name function-name [field ...]), with two names, not"
+           form-name function-name))
+  `(define (,form-name)
+     ,(format "A form for calling {}: a box for each of its parameters, and its result when the button is pressed."
+              function-name)
+     (function-form ,function-name ,(symbol->string function-name) ',fields)))
+
 ; (help name)
 ; Shows the documentation of name: a function, a macro, a special form, or a
 ; variable -- how it is called, and what it does (see lisp_help.py for where

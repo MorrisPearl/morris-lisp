@@ -1058,6 +1058,10 @@ class ScriptedFrontend:
         self.cells = {}
         self.widgets = []       # (comm id, model name, description), in the order made
         self.outputs = {}       # comm id -> the text of that Output widget
+        # The Output widgets capturing what the kernel writes, the innermost last: a `with out:` in the kernel sets out's
+        # msg_id, and JupyterLab then puts the text written into the last Output widget to have set one (see process).
+        self.capturing = []
+        self.captured = {}      # comm id -> the text that went into that Output widget while it was capturing
 
     def close(self):
         self.kc.stop_channels()
@@ -1091,9 +1095,17 @@ class ScriptedFrontend:
                 if "outputs" in state:
                     self.outputs[content["comm_id"]] = "".join(
                         o.get("text", "") for o in state["outputs"] if o.get("output_type") == "stream")
+                if "msg_id" in state:                      # an Output widget starts (or stops) capturing
+                    if content["comm_id"] in self.capturing:
+                        self.capturing.remove(content["comm_id"])
+                    if state["msg_id"]:
+                        self.capturing.append(content["comm_id"])
             elif cell is not None:
                 if kind == "stream":
                     cell.streams.append(content["text"])
+                    if self.capturing:
+                        where = self.capturing[-1]
+                        self.captured[where] = self.captured.get(where, "") + content["text"]
                 elif kind == "execute_result":
                     cell.results.append(content["data"]["text/plain"])
                 elif kind == "error":

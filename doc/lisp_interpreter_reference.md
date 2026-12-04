@@ -3021,12 +3021,16 @@ Case conversion.
 (string-downcase "HI")         ; => "hi"
 ```
 
-#### `(string->symbol s)`, `(symbol->string sym)`
-Convert between a string and a symbol.
+#### `(string->symbol s)`, `(symbol->string sym)`, `(string->keyword s)`
+Convert between a string and a symbol. `string->keyword` makes the
+keyword of a name, with or without its colon: for a call whose keyword
+arguments are known only when the program runs, made with `apply`.
 
 ```lisp
 (string->symbol "foo")         ; => foo
 (symbol->string 'foo)          ; => "foo"
+(string->keyword "rate")       ; => :rate
+(apply f (list 1 (string->keyword "rate") 0.05))     ; (f 1 :rate 0.05)
 ```
 
 #### `(string c1 c2 ...)`
@@ -5389,6 +5393,42 @@ To make the choice of a row of a table start it, put the panel under the grid an
 `widget-tag` and `widget-set-tag!` (below) are how a panel finds its fields: any Lisp value can be attached to a widget this way.
 `notebooks/widgets_example.ipynb` has a worked example, a grid of tranches with a panel for what to do with the one clicked.
 
+#### A form for a function: `define-form`
+`(define-form form-name function-name [field ...])` defines a function, `form-name`, that makes a **form** for calling
+`function-name`: a box for each of its parameters, a **Calculate** button, and under them what the function prints and what
+it returns when the button is pressed. A cell whose value is the form shows it:
+
+```lisp
+(define-form tax-form nyc-income-taxes)
+(tax-form)
+```
+
+The boxes come from the function's parameters (`function-parameters`), and are labeled with their names (hyphens as spaces):
+
+| The parameter | Its box |
+|---|---|
+| a name that ends in `?` | a check box, not checked |
+| any other with no default | a number, 0 |
+| an `&optional` or `&key` parameter | a check box, a whole number, a number, or a line of text, as its default is; a default that is an expression is worked out first, and if it is something else (or can't be worked out, as when it names a library's variable before the library is loaded), the parameter is left out and the function uses its own default |
+| an `&rest` parameter | left out |
+
+A field, `(name kind label default [options])` as `widget-actions` has them, takes the place of the box for the parameter of that
+name, to give it a label, a default, or another kind:
+
+```lisp
+(define-form tax-form nyc-income-taxes
+  (regular-income number "Wages and interest" 200000)
+  (married? checkbox "Married, filing jointly" #t))
+```
+
+Under the button are two places for output. The first has what the function prints or shows as it runs (`display`, `print`,
+`display-table`, a chart), and the report of an error in it. The second, under it, has what the function returns: a table if it
+is a table or an association list (a list of `(name . value)`, as `nyc-income-taxes` returns), otherwise as `display` shows it,
+and nothing if it returns `'()` (a function that only prints). So the result starts on a line of its own even when what the
+function printed doesn't end with a newline. The function is looked up each time the form
+is made, so it can be defined, or changed, after the form. `(function-form f "name" [fields] [:button "Calculate"])` makes the
+form itself, the widget, for a function that has no name.
+
 #### Attaching a value to a widget
 `(widget-set-tag! w value)` attaches any Lisp value to a widget, and `(widget-tag w)` gives it back (`'()` if there is none). The
 notebook doesn't see it; it is for a function that is given the widget to find what it needs.
@@ -6060,6 +6100,15 @@ The text that `help` shows, as a string, or `#f` if there is none. `name` is a s
 (define (square x) "The square of x." (* x x))
 (documentation 'square)            ; the string that (help square) shows
 (documentation 'no-such-name)      ; => #f
+```
+
+#### `(function-parameters f)`
+The parameters of the function `f`, as its definition writes them. For a library function that is not loaded yet, they are read
+from its library's file, which is not loaded. A builtin's parameters are not known: that is an error. `define-form` uses it.
+
+```lisp
+(define (payment amount &optional (years 30) &key (rate 0.05)) amount)
+(function-parameters payment)      ; => (amount &optional (years 30) &key (rate 0.05))
 ```
 
 #### `(apropos text)`

@@ -218,3 +218,121 @@ adding and changing, say."
     (unless place
       (error (format "widget-actions-select: the panel has no page {}" title)))
     (widget-set! (cadr (widget-actions--tag panel "widget-actions-select")) "selected_index" place)))
+
+; ---------------------------------------------------------------------------
+; A form for a function: a box for each of its parameters, a button, and its result
+; ---------------------------------------------------------------------------
+;
+; (function-form f "name") is a form for calling the function f: a field for each of its parameters, a button, and below
+; them what f returns when the button is pressed. The define-form macro (macros_init.lsp) makes a function that makes one:
+;
+;   (define-form tax-form nyc-income-taxes)
+;   (tax-form)                                  ; in a cell: the form
+;
+; The fields come from f's parameters (function-parameters), each a field spec as widget-actions has them,
+; (name kind label default):
+;
+;   a parameter whose name ends in ?            a check box, not checked
+;   any other parameter with no default         a number, 0
+;   an &optional or &key parameter's default    a check box (#t or #f), a whole number, a number, or a line of text, as the
+;                                               default is; a default that is an expression is worked out, and if it is not
+;                                               one of those (or can't be worked out), the parameter is left out, so f uses
+;                                               its own default
+;   an &rest parameter                          left out
+;
+; A field given to function-form (or define-form) takes the place of the one made for a parameter of the same name, to give
+; it a label, a default, or another kind, such as a drop-down list: (married? dropdown "Filing" "single" ("single" "joint")).
+;
+; Below the button are two places for output. The first is for what the function prints or shows as it runs (display, print,
+; display-table, a chart), and the report of an error in it. The second, under it, is for what the function returns: a table if
+; it is a table, or an association list (a list of (name . value), such as nyc-income-taxes returns); otherwise as display shows
+; it; and nothing if it returns '() (a function that only prints). So the result starts on a line of its own, even when what the
+; function printed doesn't end with a newline.
+
+(define (function-form--label name)
+  "A parameter's name as a label: married-filing? is \"married filing?\"."
+  (string-replace (symbol->string name) "-" " "))
+
+(define (function-form--default-field name default-expression)
+  "The field spec for a parameter with a default, (name kind label default); or #f if the default is not a boolean, number
+or string (or is an expression that can't be worked out)."
+  (let ((default (ignore-errors (eval default-expression)))
+        (label (function-form--label name)))
+    (cond ((boolean? default) (list name 'checkbox label default))
+          ((integer? default) (list name 'integer label default))       ; a whole number stays one: a count, an index
+          ((number? default) (list name 'number label default))
+          ((string? default) (list name 'text label default))
+          (else #f))))
+
+(define (function-form--fields parameters)
+  "The parameters of a function (as function-parameters gives them), as a list of (kind field-spec): kind is required (passed
+in order), optional (passed in order, after the required ones), or key (passed as :name value)."
+  (let ((kind 'required)
+        (fields '()))
+    (while (pair? parameters)
+      (let ((parameter (car parameters)))
+        (cond ((eq? parameter '&optional) (set! kind 'optional))
+              ((eq? parameter '&key) (set! kind 'key))
+              ((eq? parameter '&rest) (set! kind 'rest))
+              ((eq? kind 'rest) #f)                                       ; an &rest parameter: left out
+              ((pair? parameter)                                          ; (name default)
+               (let ((field (function-form--default-field (car parameter) (cadr parameter))))
+                 (when field (push (list kind field) fields))))
+              ((string-ends-with? (symbol->string parameter) "?")
+               (push (list kind (list parameter 'checkbox (function-form--label parameter) #f)) fields))
+              (else
+               (push (list kind (list parameter 'number (function-form--label parameter) 0)) fields))))
+      (set! parameters (cdr parameters)))
+    (reverse fields)))                                                    ; (a dotted (a . rest) leaves out rest)
+
+(define (function-form--arguments fields widgets)
+  "The arguments to call the function with, from what is in the widgets: the values of the required and optional fields in
+order, and then :name value for each key field."
+  (let ((in-order '())
+        (keywords '()))
+    (dolist (field fields)
+      (let* ((name (car (cadr field)))
+             (value (widget-get (cdr (assoc name widgets)) "value")))
+        (if (eq? (car field) 'key)
+            (set! keywords (append keywords (list (string->keyword (symbol->string name)) value)))
+            (set! in-order (append in-order (list value))))))
+    (append in-order keywords)))
+
+(define (function-form--show result)
+  "Shows a result: a table, or an association list as a table, or anything else as display shows it."
+  (cond ((table? result) (display-table result))
+        ((and (pair? result) (every (lambda (item) (and (pair? item) (or (string? (car item)) (symbol? (car item)))))
+                                     result))
+         (display-table (make-table "name" (list->vector (map (lambda (item) (to-string (car item))) result))
+                                    "value" (list->vector (map cdr result)))))
+        (else (display result) (newline))))
+
+(define (function-form function name &optional given-fields &key (button "Calculate"))
+  "A form for calling function: a field for each of its parameters (see \"A form for a function\" in widgets.lsp), a button,
+:button, and below them what the function prints and then what it returns, when the button is pressed. name is the
+function's name, shown above the fields; given-fields is a list of field specs, (name kind label default [options]), that
+take the place of the ones made for those parameters. The form is a widget: a cell whose value it is shows it."
+  (let* ((fields (map (lambda (field)
+                        (let ((given (assoc (car (cadr field)) given-fields)))
+                          (if given (list (car field) given) field)))
+                      (function-form--fields (function-parameters function))))
+         (widgets (map (lambda (field) (widget--field (cadr field))) fields))
+         (printed (widget-output))          ; what the function prints as it runs, and an error's report
+         (result (widget-output))           ; what it returns
+         (go (widget-button button
+                            (lambda ()
+                              (widget-clear printed)
+                              (widget-clear result)
+                              (let ((value (apply function (function-form--arguments fields widgets))))
+                                (unless (null? value)
+                                  (widget-capture result (lambda () (function-form--show value))))))
+                            :output printed :button-style "primary")))
+    (dolist (given given-fields)
+      (unless (assoc (car given) widgets)
+        (error (format "function-form: {} has no parameter {} (its parameters are {})"
+                       name (car given) (function-parameters function)))))
+    (widget-column (make-widget "HTML" :value (string-append "<b>" name "</b>"))
+                   (make-widget "VBox" :children (map cdr widgets))
+                   go
+                   printed
+                   result)))

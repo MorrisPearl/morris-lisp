@@ -711,6 +711,114 @@ class TestWidgetsInAKernel(unittest.TestCase):
         again = fe.run("(widget-get slider \"value\")")             # (and the kernel is still working)
         self.assertEqual(again.results, ["7"])
 
+    def test_a_form_shows_what_its_function_prints_and_then_what_it_returns(self):
+        cell = self.fe.run('''
+          (define (noisy n) (display "working on ") (display n) (* 2 n))
+          (define-form noisy-form noisy (n integer "n" 21))
+          (noisy-form)''')
+        self.assertEqual(cell.errors, [])
+        self.fe.process(0.3)
+        printed, result = [w[0] for w in self.fe.widgets if w[1] == "OutputModel"][-2:]      # (the form's two)
+        self.fe.captured.clear()
+        self.click(self.fe.buttons("Calculate")[0])
+        self.assertEqual(self.fe.captured.get(printed), "working on 21")    # what it printed, in the first place
+        self.assertEqual(self.fe.captured.get(result), "42\n")             # and the result in its own, below
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(ipywidgets is None, "ipywidgets is needed")
+class TestFunctionForm(LispTestCase):
+    """define-form and function-form: a box for each parameter of a function, a button, and the function's result."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_lisp('(load "widgets.lsp") (lazy-load "income_tax.lsp" nyc-income-taxes)')   # (as autoloads.lsp has it)
+        self.run_lisp('''
+            (define (loan amount fixed? &optional (years 30) &key (rate 0.05) (lender "bank") (dates (list 1 2)) . more)
+              "Records its arguments."
+              (list amount fixed? years rate lender))
+            (define-form loan-form loan)''')
+
+    def form(self, src="(loan-form)"):
+        form = self.run_lisp(src)
+        heading, boxes, button, printed, result = form.children
+        return heading, list(boxes.children), button
+
+    def press(self, button):
+        self.out.clear()
+        button.click()
+        return self.printed()
+
+    def test_the_parameters_function_parameters_gives(self):
+        self.assertShows("(function-parameters loan)",
+                         '(amount fixed? &optional (years 30) &key (rate 0.05) (lender "bank") (dates (list 1 2)))')
+        self.assertShows("(function-parameters nyc-income-taxes)", "(regular-income capital-gains married?)")  # not loaded
+        self.assertShows("(function-parameters (lambda (a . more) a))", "(a . more)")
+        self.assertLispError("(function-parameters car)", "a builtin's parameters are not known")
+
+    def test_a_box_for_each_parameter_of_the_kind_its_name_or_default_says(self):
+        heading, boxes, button = self.form()
+        self.assertEqual(heading.value, "<b>loan</b>")
+        self.assertEqual([box.description for box in boxes], ["amount", "fixed?", "years", "rate", "lender"])
+        self.assertEqual([type(box).__name__ for box in boxes], ["FloatText", "Checkbox", "IntText", "FloatText", "Text"])
+        self.assertEqual([box.value for box in boxes], [0, False, 30, 0.05, "bank"])
+        self.assertEqual(button.description, "Calculate")
+
+    def test_the_button_calls_the_function_with_what_is_in_the_boxes(self):
+        heading, boxes, button = self.form()
+        boxes[0].value = 200000
+        boxes[1].value = True
+        boxes[3].value = 0.06
+        self.assertEqual(self.press(button), '(200000.0 #t 30 0.06 "bank")\n')
+
+    def test_a_field_given_takes_the_place_of_the_one_made(self):
+        self.run_lisp('(define-form loan-form-2 loan (lender dropdown "Lender" "credit union" ("bank" "credit union")))')
+        heading, boxes, button = self.form("(loan-form-2)")
+        self.assertEqual((type(boxes[4]).__name__, boxes[4].value), ("Dropdown", "credit union"))
+        self.assertIn('"credit union"', self.press(button))
+        self.run_lisp("(define-form wrong loan (lendr text \"x\" \"y\"))")
+        self.assertLispError("(wrong)", "loan has no parameter lendr")
+
+    def test_an_association_list_or_a_table_is_shown_as_a_table(self):
+        self.run_lisp("(define-form tax-form nyc-income-taxes)")
+        heading, boxes, button = self.form("(tax-form)")
+        self.assertEqual([box.description for box in boxes], ["regular income", "capital gains", "married?"])
+        boxes[0].value = 250000
+        boxes[1].value = 40000
+        shown = self.press(button)
+        for name in ("federal", "state", "city", "19317"):
+            self.assertIn(name, shown)
+
+    def test_what_the_function_prints_comes_first_and_the_result_has_a_place_of_its_own(self):
+        self.run_lisp('''
+            (define (noisy n)
+              (display "working on ") (display n)                ; no newline at the end
+              (display-table (make-table "n" (vector n)))
+              (* 2 n))
+            (define (quiet n) (display "only printed") (newline))
+            (define-form noisy-form noisy)
+            (define-form quiet-form quiet)''')
+        form = self.run_lisp("(noisy-form)")
+        heading, boxes, button, printed, result = form.children
+        self.assertIsInstance(printed, ipywidgets.Output)
+        self.assertIsInstance(result, ipywidgets.Output)
+        boxes.children[0].value = 21
+        shown = self.press(button)
+        self.assertTrue(shown.startswith("working on 21.0"), shown)
+        self.assertTrue(shown.endswith("42.0\n"), shown)                   # the result, after what was printed
+        heading, boxes, button, printed, result = self.run_lisp("(quiet-form)").children
+        self.assertEqual(self.press(button), "only printed\n")            # it returned '(): nothing more is shown
+
+    def test_an_error_in_the_function_is_reported_under_the_button(self):
+        self.run_lisp('(define (broken n) (display "started") (error "boom")) (define-form broken-form broken)')
+        heading, boxes, button, printed, result = self.run_lisp("(broken-form)").children
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.press(button)
+        self.assertIn("Error: boom", out.getvalue())
+
+    def test_define_form_wants_two_names(self):
+        self.assertLispError('(define-form "f" loan)', "with two names")

@@ -1526,6 +1526,7 @@ STRING_BUILTINS = {
     "string-upcase": lambda s: LispString(s.upper()),
     "string-downcase": lambda s: LispString(s.lower()),
     "string->symbol": lambda s: Symbol(s),
+    "string->keyword": lambda s: Keyword(s if s.startswith(":") else ":" + s),   # "b" or ":b" -> :b
     "symbol->string": lambda s: LispString(str(s)),
     "string": lambda *chars: LispString("".join(chars)),
     "string-search": string_search,
