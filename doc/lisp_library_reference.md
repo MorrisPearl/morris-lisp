@@ -66,6 +66,7 @@ that use all this are described in
   - [Linear programming](#linear-programming)
   - [Stratification tables](#stratification-tables)
   - [Hand-drawn charts](#hand-drawn-charts)
+  - [Vega charts](#vega-charts)
 - [Games](#games)
   - [Backgammon](#backgammon)
 - [Investments](#investments)
@@ -4971,6 +4972,36 @@ draw the same picture again), `:width` and `:height` (600 and 400), and
 when there are too many to fit). The saved file can be inserted into a Google Slide. The font is
 fetched from Google Fonts when the picture is shown; without a connection a
 cursive font stands in.
+
+### Vega charts
+
+(In `lib/vega.lsp`.) `vega-plot` draws a [Vega](https://vega.github.io/vega/)
+or [Vega-Lite](https://vega.github.io/vega-lite/) specification in a notebook,
+with its interactivity working: tooltips, selections, zooming and panning, and
+the signals (Vega) or params (Vega-Lite) that the specification defines, such
+as sliders and drop-down lists. The specification is Lisp data that is the
+same as its JSON (an object is a hash table, an array a list: see
+`parse-json`), or a string of JSON, so a `.vg` or `.json` file can be drawn
+as it is.
+
+<!-- not run by the tests: it needs a notebook and a connection to the internet -->
+```lisp
+(vega-plot (read-text-file "chart.vg"))
+(vega-plot (parse-json "{\"data\": {\"values\": [{\"a\": 1, \"b\": 3}, {\"a\": 2, \"b\": 5}]},
+                        \"mark\": \"line\",
+                        \"encoding\": {\"x\": {\"field\": \"a\"}, \"y\": {\"field\": \"b\"}}}"))
+(vega-plot spec :signals '(("cutoff" 50)))   ; start the signal cutoff at 50
+```
+
+The chart is drawn by the vega-embed JavaScript library, which the notebook's
+browser loads from the internet, in a frame of its own so that the notebook's
+styles do not change it. Keys: `:signals`, a list of `(name value)` that start
+signals at values other than the specification's; `:frame-height`, the
+frame's height in pixels until the chart is drawn (450; then the frame is made
+as tall as the chart and its controls). `vega-html` takes the same arguments
+and gives the HTML as a string, to save with `write-text-file`. On the
+console, where nothing can be drawn, `vega-plot` writes the specification's
+JSON.
 
 ## Games
 

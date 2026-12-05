@@ -368,6 +368,9 @@
 ; A simple chart that looks hand drawn, as an SVG string (see "Hand-drawn charts" in lisp_library_reference.md)
 (lazy-load "hand_drawn_chart.lsp" hand-drawn-chart)
 
+; Vega and Vega-Lite specifications drawn in a notebook, signals working (see "Vega charts" in lisp_library_reference.md)
+(lazy-load "vega.lsp" vega-plot vega-html)
+
 ; Backgammon: the rules (lib/backgammon.lsp) and a neural network that learns to play by playing itself, as TD-Gammon did,
 ; with the play against it (see "Backgammon" in lisp_library_reference.md)
 (lazy-load "backgammon.lsp"
