@@ -44,11 +44,15 @@ wrangler login
 wrangler d1 execute finance --remote --file=schema.sql
 ```
 
-**3. Load the data you already have** (optional, but then only the newest week has to be fetched). It is about a million rows.
+**3. Load the data you already have** (optional, but then only the newest week has to be fetched). It is about a million rows and takes some minutes.
+The first command makes a file of SQL from the Mac's database, leaving out the transaction lines D1 does not accept and letting the tables that step 2
+made stay as they are; the second sends it to Cloudflare.
 
 ```bash
-sqlite3 ../../data/financial_data.db .dump > /tmp/financial_data.sql
-wrangler d1 import finance --remote --file=/tmp/financial_data.sql
+sqlite3 ../../data/financial_data.db .dump | grep -v -E '^(BEGIN TRANSACTION;|COMMIT;|PRAGMA foreign_keys=OFF;)$' | sed 's/^CREATE TABLE /CREATE TABLE IF NOT EXISTS /; s/^CREATE INDEX /CREATE INDEX IF NOT EXISTS /' > /tmp/financial_data.sql
+```
+```bash
+wrangler d1 execute finance --remote --file=/tmp/financial_data.sql
 ```
 
 **4. Set the three secrets.** Each command asks you to type the value, and nothing is written to a file. `ADMIN_PASSWORD` is the password of the page
