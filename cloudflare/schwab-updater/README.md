@@ -32,11 +32,10 @@ npm install --global wrangler
 wrangler login
 ```
 
-**1. The database.** Make it, put the id it prints in `wrangler.toml` (`database_id`), and make the tables:
+**1. The database.** The D1 database `finance` (id in `wrangler.toml`) already exists and is empty. Make the tables:
 
 ```bash
-wrangler d1 create financial-data
-wrangler d1 execute financial-data --remote --file=schema.sql
+wrangler d1 execute finance --remote --file=schema.sql
 ```
 
 To start from the data you have (so that only the newest week has to be fetched) rather than from nothing, load `financial_data.db` first. That is about a
@@ -44,7 +43,7 @@ million rows, so it needs the paid plan, or several days of the free one:
 
 ```bash
 sqlite3 ../../data/financial_data.db .dump > /tmp/financial_data.sql
-wrangler d1 import financial-data --remote --file=/tmp/financial_data.sql
+wrangler d1 import finance --remote --file=/tmp/financial_data.sql
 ```
 
 Without it the updater starts with an empty `ticker_industry`, which has to be filled in, and has nothing to ask about.
