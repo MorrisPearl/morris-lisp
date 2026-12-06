@@ -94,6 +94,16 @@ describe("bringing the database up to date", () => {
     assert.deepEqual(rows("SELECT value FROM time_series WHERE instrument = 'treasury-par' AND term = '10Y' AND date = '2026-12-04'"), [{ value: 5.01 }]);
   });
 
+  test("the Treasury's file missing is an error, except in the first days of January", async () => {
+    market.behavior.failWith = (url) => (url.includes("treasury") ? 404 : null);
+    await assert.rejects(updateSource(env, source("Treasury"), TODAY), /the Treasury answered HTTP 404/);
+    market.behavior.failWith = (url) => (url.includes("2027") ? 404 : null);        // (only the new year's file is not there yet)
+    db.sqlite.prepare("DELETE FROM time_series WHERE instrument = 'treasury-par'").run();
+    db.sqlite.prepare("INSERT INTO time_series VALUES ('2026-12-31', 'treasury-par', '10Y', 5.0)").run();
+    assert.match(await updateSource(env, source("Treasury"), "2027-01-04"), /^0 yields/);
+    await assert.rejects(updateSource(env, source("Treasury"), "2027-02-04"), /HTTP 404/);
+  });
+
   test("SOFR and FRED", async () => {
     assert.match(await updateSource(env, source("SOFR"), TODAY), /\d+ rates from 2026-11-17/);
     assert.deepEqual(rows("SELECT date, term, value FROM time_series WHERE instrument = 'sofr-average' AND term = '30D' ORDER BY date"),

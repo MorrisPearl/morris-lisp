@@ -3,6 +3,9 @@
 import { TREASURY_ARCHIVE_URL, TREASURY_FIRST_YEAR, TREASURY_LAST_YEAR_IN_ARCHIVE } from "../config.js";
 import { getText, numberOrNull, replaceSeries, startDay } from "./series.js";
 
+const EARLY_JANUARY = "01-10";
+const USER_AGENT = "schwab-updater (a personal market-data updater)";
+
 // The Treasury's heading for each maturity (in lower case), and the term it is stored as.
 const TERMS = [
   ["1 mo", "1M"], ["1.5 month", "1.5M"], ["2 mo", "2M"], ["3 mo", "3M"], ["4 mo", "4M"], ["6 mo", "6M"], ["1 yr", "1Y"], ["2 yr", "2Y"],
@@ -59,15 +62,20 @@ export function parseTreasuryCsv(text, from, to) {
   return rows;
 }
 
+/** Whether a missing file for this year is expected: the Treasury has none until its first business day, so in the first days of January it is no error. */
+function fileNotThereYet(today) {
+  return today.slice(5) <= EARLY_JANUARY;
+}
+
 export async function updateTreasury(env, today) {
   const from = await startDay(env.DB, "treasury-par", today);
   const thisYear = Number(today.slice(0, 4));
   const rows = [];
   for (let year = Math.max(Number(from.slice(0, 4)), TREASURY_FIRST_YEAR); year <= thisYear; year++) {
     try {
-      rows.push(...parseTreasuryCsv(await getText(treasuryUrl(year), {}, "the Treasury"), from, today));
+      rows.push(...parseTreasuryCsv(await getText(treasuryUrl(year), { headers: { "User-Agent": USER_AGENT, Accept: "text/csv,*/*" } }, "the Treasury"), from, today));
     } catch (error) {
-      if (!(year === thisYear && error.status === 404)) throw error;     // (this year's file is not there until its first business day)
+      if (!(year === thisYear && error.status === 404 && fileNotThereYet(today))) throw error;
     }
   }
   const written = await replaceSeries(env.DB, "treasury-par", from, rows);
