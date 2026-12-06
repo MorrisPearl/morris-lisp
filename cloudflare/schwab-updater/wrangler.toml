@@ -1,0 +1,22 @@
+name = "schwab-updater"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# Every minute: if some stocks are behind, ask Schwab about as many as a run has room for. When nothing is behind, a run costs a few database reads.
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "financial-data"
+database_id = "FILL-IN-WITH-THE-ID-FROM-wrangler-d1-create"
+
+[vars]
+# How many requests to Schwab one run makes. The free plan allows 50 in a run, and a run needs one for renewing the access token. With the paid plan
+# this can be much larger (a few hundred is about as many as Schwab's limit of 120 requests a minute allows to be useful).
+SCHWAB_CALLS_PER_RUN = "45"
+# The address Schwab sends you back to after you sign in, exactly as registered for the app at developer.schwab.com. Left out, it is this Worker's
+# own address followed by /schwab/callback.
+# CALLBACK_URL = "https://schwab-updater.YOUR-NAME.workers.dev/schwab/callback"
+
+# The secrets are not here. Set them with `wrangler secret put NAME`: SCHWAB_CLIENT_ID, SCHWAB_CLIENT_SECRET, ADMIN_PASSWORD.

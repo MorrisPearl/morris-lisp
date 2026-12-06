@@ -1,0 +1,79 @@
+// The two pages: the password, and the page that says how the updates stand and has the buttons.
+
+import { MARKET_TIME_ZONE, MILLISECONDS_PER_SECOND, SECONDS_PER_DAY, WARN_WHEN_DAYS_LEFT } from "./config.js";
+
+const STYLE = `
+  :root { color-scheme: light dark; --good: #1a7f37; --warn: #9a6700; --bad: #cf222e; --line: #8884; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 0 auto; padding: 1rem 16px 3rem; }
+  h1 { font-size: 1.4rem; } h2 { font-size: 1.1rem; margin-top: 2rem; }
+  .box { border: 1px solid var(--line); border-radius: 8px; padding: 0.75rem 1rem; margin: 0.75rem 0; }
+  .good { border-left: 6px solid var(--good); } .warn { border-left: 6px solid var(--warn); } .bad { border-left: 6px solid var(--bad); }
+  button, .button { font: inherit; padding: 0.5rem 1rem; border-radius: 6px; border: 1px solid var(--line); background: Canvas; color: CanvasText;
+                    cursor: pointer; text-decoration: none; display: inline-block; }
+  .primary { background: #0969da; color: white; border-color: #0969da; }
+  table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid var(--line); }
+  .small { font-size: 0.85rem; opacity: 0.8; } input { font: inherit; padding: 0.4rem; }
+  form { display: inline; }
+`;
+
+function escapeHtml(text) {
+  return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+function layout(title, body) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body>${body}</body></html>`;
+}
+
+function atMarketTime(seconds) {
+  return new Date(seconds * MILLISECONDS_PER_SECOND).toLocaleString("en-US", { timeZone: MARKET_TIME_ZONE, dateStyle: "medium", timeStyle: "short" });
+}
+
+export function loginPage(message = "") {
+  return layout("Schwab updater", `
+    <h1>Schwab updater</h1>
+    ${message ? `<p class="box bad">${escapeHtml(message)}</p>` : ""}
+    <form method="post" action="/login">
+      <p><label>Password <input type="password" name="password" autofocus required></label> <button class="primary">Log in</button></p>
+    </form>`);
+}
+
+function signInBox(signIn, nowSeconds) {
+  const button = `<a class="button primary" href="/schwab/start">Sign in to Schwab</a>`;
+  if (signIn.state === "none") {
+    return `<div class="box bad"><strong>Not signed in to Schwab.</strong> The updates cannot run until you sign in.<p>${button}</p></div>`;
+  }
+  if (signIn.state === "expired") {
+    return `<div class="box bad"><strong>The Schwab sign-in ran out</strong> on ${atMarketTime(signIn.expires)}. The updates are waiting.<p>${button}</p></div>`;
+  }
+  const daysLeft = (signIn.expires - nowSeconds) / SECONDS_PER_DAY;
+  const style = daysLeft < WARN_WHEN_DAYS_LEFT ? "warn" : "good";
+  return `<div class="box ${style}"><strong>Signed in to Schwab</strong> until ${atMarketTime(signIn.expires)} (${daysLeft.toFixed(1)} days left).
+    Signing in again starts another 7 days.<p>${button}</p></div>`;
+}
+
+function pricesRow(label, progress) {
+  const behind = progress.stocks - progress.asked;
+  const state = behind === 0 ? "up to date" : `${behind.toLocaleString("en-US")} of ${progress.stocks.toLocaleString("en-US")} stocks behind`;
+  return `<tr><td>${label}</td><td>through ${escapeHtml(progress.last)}</td><td>${state}</td></tr>`;
+}
+
+export function statusPage(summary, nowSeconds, flash = "") {
+  const runs = summary.runs.map((run) =>
+    `<tr><td class="small">${escapeHtml(atMarketTime(Date.parse(run.started) / MILLISECONDS_PER_SECOND))}</td><td>${escapeHtml(run.what)}</td><td>${escapeHtml(run.result)}</td></tr>`).join("");
+  return layout("Schwab updater", `
+    <h1>Schwab updater</h1>
+    ${flash ? `<p class="box">${escapeHtml(flash)}</p>` : ""}
+    ${signInBox(summary.signIn, nowSeconds)}
+    <h2>The data</h2>
+    <table>
+      ${pricesRow("Weekly prices", summary.prices.weekly)}
+      ${pricesRow("Monthly prices", summary.prices.monthly)}
+      <tr><td>Dividends</td><td colspan="2">${summary.dividendsDay ? "asked for on " + escapeHtml(summary.dividendsDay) : "not yet"}</td></tr>
+    </table>
+    <p><form method="post" action="/run"><button>Run an update now</button></form>
+       <span class="small">A run asks Schwab about as many stocks as it has room for; one runs every minute by itself.</span></p>
+    <h2>Recent runs</h2>
+    ${runs ? `<table>${runs}</table>` : "<p class=\"small\">None yet.</p>"}
+    <p class="small"><form method="post" action="/logout"><button>Log out</button></form></p>`);
+}
