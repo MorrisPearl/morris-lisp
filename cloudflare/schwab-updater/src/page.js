@@ -71,9 +71,9 @@ export function statusPage(summary, nowSeconds, flash = "") {
       ${pricesRow("Monthly prices", summary.prices.monthly)}
       <tr><td>Dividends</td><td colspan="2">${summary.dividendsDay ? "asked for on " + escapeHtml(summary.dividendsDay) : "not yet"}</td></tr>
     </table>
-    <p><form method="post" action="/run"><button>Run an update now</button></form>
-       <span class="small">A run asks Schwab about as many stocks as it has room for; one runs every minute by itself.</span></p>
-    <h2>Recent runs</h2>
+    <p><form method="post" action="/run"><button>Start an update now</button></form>
+       <span class="small">An update also starts by itself every morning. It asks Schwab about the stocks that are behind, a few at a time.</span></p>
+    <h2>Recent updates</h2>
     ${runs ? `<table>${runs}</table>` : "<p class=\"small\">None yet.</p>"}
     <p class="small"><form method="post" action="/logout"><button>Log out</button></form></p>`);
 }

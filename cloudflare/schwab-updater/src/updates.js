@@ -2,14 +2,14 @@
 // shape (weekly_prices, weekly_prices_asked, monthly_prices, monthly_prices_asked, stock_dividends, stock_dividend_history), and a stock is "behind" in the
 // same way: it has not been asked for the last whole week (or month) yet.
 //
-// A run is one go of the Worker, which Cloudflare limits to some requests to Schwab (DEFAULT_CALLS_PER_RUN on the free plan). So a run asks for as many
-// stocks as fit, saves them, and stops; the next run, a minute later, takes the next ones. When every stock has been asked, a run does nothing.
+// A batch is a few requests to Schwab, spaced out because Schwab limits how fast it can be asked. A batch asks for as many stocks as fit, saves them, and
+// stops; daily.js, which goes on from batch to batch, takes the next ones. When every stock has been asked, a batch does nothing.
 
 import {
-  CONCURRENT_CALLS, DEFAULT_CALLS_PER_RUN, DIVIDEND_BATCH, FREQUENCIES, MILLISECONDS_PER_SECOND, TABLE_OF, YEARS_OF_PRICES,
+  CONCURRENT_CALLS, DEFAULT_CALLS_PER_BATCH, DIVIDEND_BATCH, FREQUENCIES, MILLISECONDS_PER_SECOND, SECONDS_BETWEEN_CALLS, TABLE_OF, YEARS_OF_PRICES,
 } from "./config.js";
 import { dayOfMilliseconds, endOfPeriod, firstPeriod, lastWholePeriod, marketToday, milliseconds } from "./dates.js";
-import { SchwabHttpError, SignInError, accessToken, needsRenewal, schwabGet, signInStatus } from "./schwab.js";
+import { SchwabHttpError, SignInError, accessToken, schwabGet, signInStatus } from "./schwab.js";
 import { acquireLock, getSetting, noteRun, recentRuns, releaseLock, setSetting } from "./store.js";
 
 const DIVIDENDS_DAY_SETTING = "dividends_day";
@@ -29,17 +29,27 @@ export function marketDataSymbol(symbol) {
   return /^[A-Z]+\.[A-Z]+$/.test(symbol) ? symbol.replace(".", "/") : symbol;
 }
 
-function callsPerRun(env) {
-  return Number(env.SCHWAB_CALLS_PER_RUN) || DEFAULT_CALLS_PER_RUN;
+function callsPerBatch(env) {
+  return Number(env.SCHWAB_CALLS_PER_BATCH) || DEFAULT_CALLS_PER_BATCH;
 }
 
-/** Calls work on each of the items, a few at a time. The results are in the items' order. */
-async function inParallel(items, work) {
+/** How long to leave between one request to Schwab and the next (in milliseconds). "0" in SCHWAB_SECONDS_BETWEEN_CALLS means no wait (for the tests). */
+function pause(env) {
+  const seconds = env.SCHWAB_SECONDS_BETWEEN_CALLS === undefined ? SECONDS_BETWEEN_CALLS : Number(env.SCHWAB_SECONDS_BETWEEN_CALLS);
+  return seconds * MILLISECONDS_PER_SECOND;
+}
+
+/** Calls work on each of the items, a few at a time, starting them no faster than one every `spacing` milliseconds. The results are in the items' order. */
+async function inParallel(items, spacing, work) {
   const results = new Array(items.length);
   let next = 0;
+  let nextStart = 0;
   async function worker() {
     while (next < items.length) {
       const index = next++;
+      const wait = nextStart - Date.now();
+      nextStart = Math.max(nextStart, Date.now()) + spacing;
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
       results[index] = await work(items[index]);
     }
   }
@@ -121,13 +131,14 @@ function priceStatements(db, job, answer) {
   return statements;
 }
 
-/** Asks Schwab for the stocks (jobs) and saves what it says. Returns a line on how it went. */
+/** Asks Schwab for the stocks (jobs) and saves what it says. Returns {saved, text}: how many stocks it saved, and a line on how it went.
+ *  tooMany is set if Schwab said it was asked too fast, and the batch stopped early. */
 async function updatePrices(env, token, jobs) {
-  let stopped = null;      // the problem that stopped the run, if one did
+  let stopped = null;      // the problem that stopped the batch, if one did
   let retryLater = 0;
   const statements = [];
   let saved = 0;
-  await inParallel(jobs, async (job) => {
+  await inParallel(jobs, pause(env), async (job) => {
     if (stopped) return;
     const answer = await askForPrices(token, job.frequency, job.ticker, job.first, job.last);
     if (answer.problem === "stop" || answer.problem === "sign-in") {
@@ -144,7 +155,7 @@ async function updatePrices(env, token, jobs) {
   const parts = [`${saved} saved`];
   if (retryLater > 0) parts.push(`${retryLater} to try again`);
   if (stopped) parts.push("Schwab said too many requests, so it stopped early");
-  return parts.join(", ");
+  return { saved, tooMany: Boolean(stopped), text: parts.join(", ") };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
@@ -176,10 +187,10 @@ async function updateDividends(env, token, today) {
   const tickers = stocks.results.map((row) => row.ticker);
   const batches = [];
   for (let start = 0; start < tickers.length; start += DIVIDEND_BATCH) batches.push(tickers.slice(start, start + DIVIDEND_BATCH));
-  if (batches.length > callsPerRun(env) - 1) {
-    throw new Error(`the dividends take ${batches.length} requests to Schwab, more than a run's ${callsPerRun(env)}: raise SCHWAB_CALLS_PER_RUN`);
+  if (batches.length > callsPerBatch(env) - 1) {
+    throw new Error(`the dividends take ${batches.length} requests to Schwab, more than a batch's ${callsPerBatch(env)}: raise SCHWAB_CALLS_PER_BATCH`);
   }
-  const found = await inParallel(batches, (batch) => askForDividends(token, batch));
+  const found = await inParallel(batches, pause(env), (batch) => askForDividends(token, batch));
   const facts = found.flat();
   const statements = [env.DB.prepare("DELETE FROM stock_dividends")];
   for (let start = 0; start < facts.length; start += DIVIDEND_ROWS_PER_STATEMENT) {
@@ -192,7 +203,7 @@ async function updateDividends(env, token, today) {
   await env.DB.batch(statements);
   await setSetting(env.DB, DIVIDENDS_DAY_SETTING, today);
   const paying = facts.filter(([, dividend]) => dividend > 0).length;
-  return `${facts.length} stocks, ${paying} paying a dividend`;
+  return { saved: facts.length, text: `${facts.length} stocks, ${paying} paying a dividend` };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
@@ -219,43 +230,48 @@ async function noteProblem(db, started, text) {
   await noteRun(db, started, "problem", text);
 }
 
-async function doRun(env, now) {
+async function doBatch(env, now) {
   const nowSeconds = Math.floor(now.getTime() / MILLISECONDS_PER_SECOND);
   const today = marketToday(now);
-  const room = callsPerRun(env) - 1;       // (one request is kept for renewing the access token)
+  const room = callsPerBatch(env) - 1;       // (one request is kept for renewing the access token)
   const dividendsDue = (await getSetting(env.DB, DIVIDENDS_DAY_SETTING)) !== today;
   const jobs = dividendsDue ? [] : await priceJobs(env, today, room);
-  if (!dividendsDue && jobs.length === 0) return { what: "nothing", result: "up to date" };
+  if (!dividendsDue && jobs.length === 0) return { what: "nothing", result: "up to date", saved: 0 };
 
   const signIn = await signInStatus(env, nowSeconds);
   if (signIn.state !== "ok") throw new SignInError(signIn.state === "none" ? "not signed in to Schwab" : "the Schwab sign-in has run out");
   const token = await accessToken(env, nowSeconds);
 
-  if (dividendsDue) return { what: "dividends", result: await updateDividends(env, token, today) };
+  if (dividendsDue) {
+    const { saved, text } = await updateDividends(env, token, today);
+    return { what: "dividends", result: text, saved };
+  }
   const what = [...new Set(jobs.map((job) => job.frequency))].join(" and ") + " prices";
-  return { what, result: await updatePrices(env, token, jobs) };
+  const { saved, tooMany, text } = await updatePrices(env, token, jobs);
+  return { what, result: text, saved, tooMany };
 }
 
-/** One run: asks Schwab for as many of the stocks that are behind as the run has room for, and saves them. Returns {what, result}.
- *  A run that has nothing to do writes nothing down; one that does, or that failed, is in the log on the page. */
-export async function runUpdates(env, now = new Date()) {
+/** One batch: asks Schwab for as many of the stocks that are behind as the batch has room for, and saves them. Returns {what, result, saved}, where what is
+ *  "dividends", "weekly prices" and so on, "nothing" (up to date, or another batch has the lock: busy is set), or "problem" (the sign-in, say).
+ *  A problem is written in the log, once; what went well is for the caller (daily.js) to write. */
+export async function runBatch(env, now = new Date()) {
   const nowSeconds = Math.floor(now.getTime() / MILLISECONDS_PER_SECOND);
-  const started = now.toISOString();
-  if (!(await acquireLock(env.DB, nowSeconds))) return { what: "nothing", result: "another run is still going" };
+  if (!(await acquireLock(env.DB, nowSeconds))) return { what: "nothing", result: "another batch is still going", saved: 0, busy: true };
   try {
-    const outcome = await doRun(env, now);
-    if (outcome.what !== "nothing") {
-      await noteRun(env.DB, started, outcome.what, outcome.result);
-      await setSetting(env.DB, LAST_PROBLEM_SETTING, "");
-    }
-    return outcome;
+    return await doBatch(env, now);
   } catch (error) {
     const text = error instanceof SignInError ? `sign in again: ${error.message}` : error.message;
-    await noteProblem(env.DB, started, text);
-    return { what: "problem", result: text };
+    await noteProblem(env.DB, now.toISOString(), text);
+    return { what: "problem", result: text, saved: 0 };
   } finally {
     await releaseLock(env.DB);
   }
+}
+
+/** Writes down what a day's update did, and forgets the last problem, so that a problem that comes back is written down again. */
+export async function noteUpdate(db, started, what, result) {
+  await noteRun(db, started, what, result);
+  await setSetting(db, LAST_PROBLEM_SETTING, "");
 }
 
 /** Everything the page shows. */

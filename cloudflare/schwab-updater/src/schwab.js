@@ -143,12 +143,6 @@ export async function accessToken(env, nowSeconds) {
   return renewed.access_token;
 }
 
-/** Whether the access token is still good, without renewing it (a renewal is a request to Schwab, and counts toward a run's limit). */
-export async function needsRenewal(env, nowSeconds) {
-  const tokens = await loadTokens(env);
-  return !tokens || nowSeconds >= tokens.access_expires;
-}
-
 // --- asking for data ---
 
 /** The answer (as JSON) to a request for information. */

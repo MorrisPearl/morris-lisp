@@ -7,7 +7,8 @@ import { addMonths, endOfPeriod, firstPeriod, lastWholePeriod, marketToday, peri
 import { makeWorker } from "../src/index.js";
 import { decrypt, encrypt, signInStatus } from "../src/schwab.js";
 import { isLoggedIn, loginCookie, passwordIsRight } from "../src/session.js";
-import { runUpdates } from "../src/updates.js";
+import { runDay } from "../src/daily.js";
+import { runBatch } from "../src/updates.js";
 import { fakeD1, fakeSchwab } from "./fakes.js";
 
 const SATURDAY = new Date("2026-12-05T15:00:00Z");           // 10:00 in New York; the last whole week began on Monday 2026-11-23
@@ -29,33 +30,44 @@ function makeEnv(extra = {}) {
     db.sqlite.prepare("INSERT INTO ticker_industry VALUES (?, 'Industry')").run(ticker);
   }
   clockNow = SATURDAY;
-  env = { DB: db, SCHWAB_CLIENT_ID: "the-id", SCHWAB_CLIENT_SECRET: "the-secret", ADMIN_PASSWORD: "the-password", SCHWAB_CALLS_PER_RUN: "6", ...extra };
+  const started = [];
+  const updater = { started, async create({ id }) {
+    if (started.includes(id)) throw new Error("an instance with that id already exists");
+    started.push(id);
+  } };
+  env = {
+    DB: db, UPDATER: updater, SCHWAB_CLIENT_ID: "the-id", SCHWAB_CLIENT_SECRET: "the-secret", ADMIN_PASSWORD: "the-password",
+    SCHWAB_CALLS_PER_BATCH: "6", SCHWAB_SECONDS_BETWEEN_CALLS: "0", ...extra,
+  };
 }
 
-/** What a Worker is given to run work after its answer: this keeps the work, so that a test can wait for it. */
-function makeContext() {
-  const pending = [];
-  return { waitUntil: (promise) => pending.push(promise), settled: () => Promise.all(pending) };
+/** A Workflow's step, which does the work once and keeps what it says (as JSON), and notes how long it was told to sleep. */
+function makeStep() {
+  const sleeps = [];
+  return {
+    sleeps,
+    do: async (name, work) => JSON.parse(JSON.stringify((await work()) ?? null)),
+    sleep: async (name) => { sleeps.push(name); },
+  };
 }
 
 /** Signs in as the page does: the password, then Schwab's callback. Returns the cookie. */
 async function signIn(now = SATURDAY) {
   clockNow = now;
   const cookie = (await loginCookie(env, now.getTime())).split(";")[0];
-  const context = makeContext();
-  await worker.fetch(new Request("https://updater.example/schwab/start", { headers: { Cookie: cookie } }), env, context);
-  const answer = await worker.fetch(new Request("https://updater.example/schwab/callback?code=good-code%40&session=x", { headers: { Cookie: cookie } }), env, context);
+  await worker.fetch(new Request("https://updater.example/schwab/start", { headers: { Cookie: cookie } }), env);
+  const answer = await worker.fetch(new Request("https://updater.example/schwab/callback?code=good-code%40&session=x", { headers: { Cookie: cookie } }), env);
   assert.equal(answer.headers.get("Location"), "/?signed-in=1");
-  await context.settled();       // (the first run, started by signing in)
   return cookie;
 }
 
+/** Runs batches, as a day's update does, until there is nothing left; returns how many did something. */
 async function runUntilDone(now, limit = 30) {
-  let runs = 0;
-  while ((await runUpdates(env, now)).what !== "nothing") {
-    assert.ok(++runs < limit, "it never finished");
+  let batches = 0;
+  while ((await runBatch(env, now)).what !== "nothing") {
+    assert.ok(++batches < limit, "it never finished");
   }
-  return runs;
+  return batches;
 }
 
 const count = (sql, ...params) => db.sqlite.prepare(sql).get(...params).n;
@@ -107,8 +119,7 @@ describe("signing in", () => {
   beforeEach(() => makeEnv());
 
   test("the page wants the password; Schwab's code is kept, encrypted; a stranger's code is not", async () => {
-    const context = makeContext();
-    const without = await worker.fetch(new Request("https://updater.example/"), env, context);
+    const without = await worker.fetch(new Request("https://updater.example/"), env);
     assert.equal(without.status, 401);
     assert.match(await without.text(), /Password/);
 
@@ -116,25 +127,24 @@ describe("signing in", () => {
     const asked = (path) => new Request("https://updater.example" + path, { headers: { Cookie: cookie } });
 
     // a code that arrives without the sign-in having been started here is refused
-    const stranger = await worker.fetch(asked("/schwab/callback?code=good-code%40"), env, context);
+    const stranger = await worker.fetch(asked("/schwab/callback?code=good-code%40"), env);
     assert.match(await stranger.text(), /not started here/);
     assert.equal((await signInStatus(env, clockNow.getTime() / SECONDS)).state, "none");
 
-    const start = await worker.fetch(asked("/schwab/start"), env, context);
+    const start = await worker.fetch(asked("/schwab/start"), env);
     const authorize = new URL(start.headers.get("Location"));
     assert.equal(authorize.origin + authorize.pathname, "https://api.schwabapi.com/v1/oauth/authorize");
     assert.equal(authorize.searchParams.get("client_id"), "the-id");
     assert.equal(authorize.searchParams.get("redirect_uri"), "https://updater.example/schwab/callback");
 
-    await worker.fetch(asked("/schwab/callback?code=good-code%40&session=x"), env, context);
-    await context.settled();
+    await worker.fetch(asked("/schwab/callback?code=good-code%40&session=x"), env);
     const status = await signInStatus(env, clockNow.getTime() / SECONDS);
     assert.equal(status.state, "ok");
     assert.ok(Math.abs(status.expires - (clockNow.getTime() / SECONDS + 7 * 24 * 3600)) < 5);
     const saved = db.sqlite.prepare("SELECT value FROM cloud_settings WHERE key = 'schwab_tokens'").get().value;
     assert.ok(!saved.includes("the-refresh-token") && !saved.includes("access-"));
     // the sign-in is good for one callback only
-    const again = await worker.fetch(asked("/schwab/callback?code=good-code%40"), env, context);
+    const again = await worker.fetch(asked("/schwab/callback?code=good-code%40"), env);
     assert.match(await again.text(), /not started here/);
   });
 });
@@ -145,7 +155,7 @@ describe("the updates", () => {
   test("everything gets asked for, a few stocks at a time, and nothing more once it has", async () => {
     await signIn();
     const runs = await runUntilDone(SATURDAY);
-    assert.equal(runs, 2, "ten stocks to ask for (five weekly and five monthly), five to a run");
+    assert.equal(runs, 3, "the dividends, then five weekly prices and five monthly ones, five to a batch");
 
     // dividends
     assert.equal(count("SELECT COUNT(*) AS n FROM stock_dividends"), 5);       // (not the Canadian one)
@@ -173,10 +183,9 @@ describe("the updates", () => {
 
     // no run asked for more than it has room for, and the page says it is up to date
     assert.ok(schwab.requests.length <= (runs + 2) * 6, "it asked too often");
-    assert.equal((await runUpdates(env, SATURDAY)).what, "nothing");
-    const status = await (await worker.fetch(new Request("https://updater.example/status.json", { headers: { Cookie: (await loginCookie(env, clockNow.getTime())).split(";")[0] } }), env, {})).json();
+    assert.equal((await runBatch(env, SATURDAY)).what, "nothing");
+    const status = await (await worker.fetch(new Request("https://updater.example/status.json", { headers: { Cookie: (await loginCookie(env, clockNow.getTime())).split(";")[0] } }), env)).json();
     assert.equal(status.prices.weekly.asked, status.prices.weekly.stocks);
-    assert.ok(status.runs.length > 0);
   });
 
   test("a week later only the new week is written", async () => {
@@ -197,13 +206,13 @@ describe("the updates", () => {
   });
 
   test("without a sign-in, or when it has run out, it says so once and waits", async () => {
-    assert.match((await runUpdates(env, SATURDAY)).result, /not signed in/);
-    await runUpdates(env, SATURDAY);
+    assert.match((await runBatch(env, SATURDAY)).result, /not signed in/);
+    await runBatch(env, SATURDAY);
     assert.equal(count("SELECT COUNT(*) AS n FROM cloud_runs"), 1, "the same problem is written down once");
 
     await signIn();
     await runUntilDone(SATURDAY);
-    const expired = await runUpdates(env, NINE_DAYS_LATER);
+    const expired = await runBatch(env, NINE_DAYS_LATER);
     assert.equal(expired.what, "problem");
     assert.match(expired.result, /sign in again/);
     assert.equal(count("SELECT COUNT(*) AS n FROM stock_dividends"), 5, "what it had is still there");
@@ -211,9 +220,10 @@ describe("the updates", () => {
 
   test("when Schwab says too many requests, the run stops and a later one finishes", async () => {
     await signIn();
+    assert.equal((await runBatch(env, SATURDAY)).what, "dividends");
     let asked = 0;
     schwab.behavior.failWith = (_, path) => (path.endsWith("pricehistory") && ++asked === 3 ? 429 : null);
-    const first = await runUpdates(env, SATURDAY);
+    const first = await runBatch(env, SATURDAY);
     assert.equal(first.what, "weekly prices");
     assert.match(first.result, /too many requests/);
     assert.ok(count("SELECT COUNT(*) AS n FROM weekly_prices_asked") < 5, "it stopped early");
@@ -226,6 +236,64 @@ describe("the updates", () => {
   test("a run that is going keeps another out", async () => {
     await signIn();
     db.sqlite.prepare("INSERT OR REPLACE INTO cloud_settings VALUES ('lock', ?)").run(String(Math.floor(SATURDAY.getTime() / SECONDS) + 100));
-    assert.equal((await runUpdates(env, SATURDAY)).result, "another run is still going");
+    const busy = await runBatch(env, SATURDAY);
+    assert.equal(busy.busy, true);
+    assert.match(busy.result, /still going/);
+  });
+});
+
+describe("a day's update", () => {
+  beforeEach(() => makeEnv());
+
+  test("the cron trigger starts one update a day, and the page's button another", async () => {
+    await worker.scheduled({}, env);
+    await worker.scheduled({}, env);          // (a trigger that comes twice)
+    assert.deepEqual(env.UPDATER.started, ["daily-2026-12-05"]);
+
+    const cookie = (await loginCookie(env, clockNow.getTime())).split(";")[0];
+    const answer = await worker.fetch(new Request("https://updater.example/run", { method: "POST", headers: { Cookie: cookie } }), env);
+    assert.match(await answer.text(), /update has started/);
+    assert.equal(env.UPDATER.started.length, 2);
+    assert.match(env.UPDATER.started[1], /^manual-/);
+  });
+
+  test("it goes on, batch after batch, until everything is up to date, and writes down one line", async () => {
+    await signIn();
+    const step = makeStep();
+    const day = await runDay(env, step);
+    assert.deepEqual(day.saved, { dividends: 5, "weekly prices": 5, "monthly prices": 5 });
+    assert.equal(day.ended, "up to date");
+    assert.equal(step.sleeps.length, 0);
+    const lines = db.sqlite.prepare("SELECT what, result FROM cloud_runs").all();
+    assert.equal(lines.length, 1);
+    assert.match(lines[0].result, /weekly prices: 5; monthly prices: 5/);
+
+    const again = await runDay(env, makeStep());      // (the next morning, with nothing new: no line)
+    assert.equal(again.ended, "up to date");
+    assert.equal(count("SELECT COUNT(*) AS n FROM cloud_runs"), 1);
+  });
+
+  test("it waits when Schwab says too many requests, and then finishes", async () => {
+    await signIn();
+    let asked = 0;
+    schwab.behavior.failWith = (_, path) => (path.endsWith("pricehistory") && ++asked === 3 ? 429 : null);
+    const step = makeStep();
+    const day = await runDay(env, step);
+    assert.ok(step.sleeps.some((name) => name.startsWith("slow down")));
+    assert.equal(day.ended, "up to date");
+    assert.equal(count("SELECT COUNT(*) AS n FROM monthly_prices_asked"), 5);
+  });
+
+  test("it stops, and says why once, when the sign-in is needed; and it gives up on a Schwab that answers nothing", async () => {
+    const day = await runDay(env, makeStep());
+    assert.match(day.ended, /sign in again/);
+    assert.equal(count("SELECT COUNT(*) AS n FROM cloud_runs"), 1);
+
+    await signIn();
+    await runBatch(env, SATURDAY);                                       // (the dividends)
+    schwab.behavior.failWith = (_, path) => (path.endsWith("pricehistory") ? 500 : null);
+    const stuck = await runDay(env, makeStep());
+    assert.match(stuck.ended, /gave nothing/);
+    assert.equal(count("SELECT COUNT(*) AS n FROM weekly_prices_asked"), 0, "nothing was saved for a stock Schwab failed on");
   });
 });

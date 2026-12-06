@@ -1,10 +1,20 @@
 name = "schwab-updater"
-main = "src/index.js"
+main = "src/worker.js"
 compatibility_date = "2026-11-01"
 
-# Every minute: if some stocks are behind, ask Schwab about as many as a run has room for. When nothing is behind, a run costs a few database reads.
+# Every morning (11:00 UTC, which is 6 or 7 in New York), start the day's update. The update is a Workflow, so it can take as long as it needs: Schwab can
+# be asked only about 120 times a minute, and a week's prices for 4,685 stocks are 4,685 requests, which is over 40 minutes.
 [triggers]
-crons = ["* * * * *"]
+crons = ["0 11 * * *"]
+
+[[workflows]]
+name = "schwab-updater-update"
+binding = "UPDATER"
+class_name = "UpdateWorkflow"
+
+# A Workflow instance may make 10,000 requests (to Schwab and to the database) by default, and a first fill of everything needs a few more.
+[limits]
+subrequests = 50000
 
 [[d1_databases]]
 binding = "DB"
@@ -12,9 +22,9 @@ database_name = "finance"
 database_id = "cf713936-ae81-4b62-8c76-b7251c245d3b"
 
 [vars]
-# How many requests to Schwab one run makes. The free plan allows 50 in a run, and a run needs one for renewing the access token. With the paid plan
-# this can be much larger (a few hundred is about as many as Schwab's limit of 120 requests a minute allows to be useful).
-SCHWAB_CALLS_PER_RUN = "45"
+# How many requests to Schwab one batch (one step of the update) makes, and how many seconds are left between requests. 100 requests at 0.6 seconds is a minute.
+SCHWAB_CALLS_PER_BATCH = "100"
+SCHWAB_SECONDS_BETWEEN_CALLS = "0.6"
 # The address Schwab sends you back to after you sign in, exactly as registered for the app at developer.schwab.com. Left out, it is this Worker's
 # own address followed by /schwab/callback.
 # CALLBACK_URL = "https://schwab-updater.YOUR-NAME.workers.dev/schwab/callback"
