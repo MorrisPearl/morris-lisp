@@ -132,7 +132,7 @@ describe("signing in", () => {
 
     // a code that arrives without the sign-in having been started here is refused
     const stranger = await worker.fetch(asked("/schwab/callback?code=good-code%40"), env);
-    assert.match(await stranger.text(), /not started here/);
+    assert.match(await stranger.text(), /not started on the page/);
     assert.equal((await signInStatus(env, clockNow.getTime() / SECONDS)).state, "none");
 
     const start = await worker.fetch(asked("/schwab/start"), env);
@@ -149,7 +149,7 @@ describe("signing in", () => {
     assert.ok(!saved.includes("the-refresh-token") && !saved.includes("access-"));
     // the sign-in is good for one callback only
     const again = await worker.fetch(asked("/schwab/callback?code=good-code%40"), env);
-    assert.match(await again.text(), /not started here/);
+    assert.match(await again.text(), /not started on the page/);
   });
 });
 
