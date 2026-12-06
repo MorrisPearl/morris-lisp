@@ -8,7 +8,7 @@
 //   GET  /status.json      what the page shows, as data
 
 import { LOGIN_PENDING_SECONDS, MILLISECONDS_PER_SECOND } from "./config.js";
-import { loginPage, statusPage } from "./page.js";
+import { loginPage, messagePage, statusPage } from "./page.js";
 import { authorizeUrl, signInWithCode } from "./schwab.js";
 import { isLoggedIn, loginCookie, logoutCookie, passwordIsRight } from "./session.js";
 import { getSetting, setSetting } from "./store.js";
@@ -57,23 +57,24 @@ async function startSignIn(env, request, clock) {
   return redirect(authorizeUrl(env, callbackUrl(env, request)));
 }
 
+/** Where Schwab sends you back. It may come without the page's cookie (the sign-in goes through several windows), so it does not ask for one: only a sign-in
+ *  started here, by you, in the last few minutes, is accepted, and only once. */
 async function finishSignIn(env, request, clock) {
   const params = new URL(request.url).searchParams;
   const nowSeconds = Math.floor(clock().getTime() / MILLISECONDS_PER_SECOND);
-  // (Only a sign-in that was started on this page a moment ago is accepted, so that nobody can send you here with a code of their own.)
   const pendingUntil = Number(await getSetting(env.DB, PENDING_LOGIN_SETTING));
   await setSetting(env.DB, PENDING_LOGIN_SETTING, "0");
-  if (!(pendingUntil >= nowSeconds)) return showStatus(env, clock, "That sign-in was not started here, or took too long. Start it again.");
-  if (params.get("error")) return showStatus(env, clock, `Schwab did not sign you in: ${params.get("error_description") || params.get("error")}`);
+  if (!(pendingUntil >= nowSeconds)) return html(messagePage("That sign-in was not started on the page, or took too long. Start it again from the page."), 400);
+  if (params.get("error")) return html(messagePage(`Schwab did not sign you in: ${params.get("error_description") || params.get("error")}`), 400);
   const code = params.get("code");
-  if (!code) return showStatus(env, clock, "Schwab did not send a sign-in code.");
+  if (!code) return html(messagePage("Schwab did not send a sign-in code."), 400);
   try {
     await signInWithCode(env, code, callbackUrl(env, request), nowSeconds);
   } catch (error) {
-    return showStatus(env, clock, `Signing in failed: ${error.message}`);
+    return html(messagePage(`Signing in failed: ${error.message}`), 502);
   }
   await startUpdate(env, uniqueId("sign-in", clock()));        // (start fetching at once)
-  return redirect("/?signed-in=1");
+  return html(messagePage("Signed in to Schwab. The update has started: it asks about the stocks a few at a time, and takes under an hour. Open the page to see how it goes.", true));
 }
 
 async function handle(request, env, clock) {
@@ -85,6 +86,7 @@ async function handle(request, env, clock) {
     if (await passwordIsRight(env, String(form.get("password") || ""))) return redirect("/", { "Set-Cookie": await loginCookie(env, clock().getTime()) });
     return html(loginPage("That is not the password."), 401);
   }
+  if (url.pathname === "/schwab/callback") return finishSignIn(env, request, clock);
   if (!(await isLoggedIn(env, request, clock().getTime()))) return html(loginPage(), 401);
 
   if (post && url.pathname === "/logout") return redirect("/", { "Set-Cookie": logoutCookie() });
@@ -93,9 +95,8 @@ async function handle(request, env, clock) {
     return showStatus(env, clock, started ? "An update has started. It runs by itself, for as long as it takes; reload this page to see how far it is." : "The update could not be started.");
   }
   if (url.pathname === "/schwab/start") return startSignIn(env, request, clock);
-  if (url.pathname === "/schwab/callback") return finishSignIn(env, request, clock);
   if (url.pathname === "/status.json") return Response.json(await summary(env, clock()));
-  if (url.pathname === "/") return showStatus(env, clock, url.searchParams.has("signed-in") ? "Signed in to Schwab. Fetching has started." : "");
+  if (url.pathname === "/") return showStatus(env, clock);
   return html(loginPage("There is nothing at that address."), 404);
 }
 

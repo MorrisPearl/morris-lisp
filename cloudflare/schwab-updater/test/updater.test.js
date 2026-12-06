@@ -61,7 +61,7 @@ async function signIn(now = SATURDAY) {
   const cookie = (await loginCookie(env, now.getTime())).split(";")[0];
   await worker.fetch(new Request("https://updater.example/schwab/start", { headers: { Cookie: cookie } }), env);
   const answer = await worker.fetch(new Request("https://updater.example/schwab/callback?code=good-code%40&session=x", { headers: { Cookie: cookie } }), env);
-  assert.equal(answer.headers.get("Location"), "/?signed-in=1");
+  assert.match(await answer.text(), /Signed in to Schwab/);
   return cookie;
 }
 
@@ -150,6 +150,42 @@ describe("signing in", () => {
     // the sign-in is good for one callback only
     const again = await worker.fetch(asked("/schwab/callback?code=good-code%40"), env);
     assert.match(await again.text(), /not started here/);
+  });
+});
+
+describe("coming back from Schwab without the page's cookie", () => {
+  beforeEach(() => makeEnv());
+
+  test("the sign-in finishes, shows nothing of the data, and starts the update; a code without a sign-in started here is refused", async () => {
+    const withoutStart = await worker.fetch(new Request("https://updater.example/schwab/callback?code=good-code%40"), env);
+    assert.equal(withoutStart.status, 400);
+    assert.equal((await signInStatus(env, clockNow.getTime() / SECONDS)).state, "none");
+
+    const cookie = (await loginCookie(env, clockNow.getTime())).split(";")[0];
+    await worker.fetch(new Request("https://updater.example/schwab/start", { headers: { Cookie: cookie } }), env);
+    const back = await worker.fetch(new Request("https://updater.example/schwab/callback?code=good-code%40&session=x"), env);     // (no cookie)
+    assert.equal(back.status, 200);
+    const text = await back.text();
+    assert.match(text, /Signed in to Schwab/);
+    assert.ok(!text.includes("Weekly prices"), "no data on a page that anyone could get");
+    assert.equal((await signInStatus(env, clockNow.getTime() / SECONDS)).state, "ok");
+    assert.ok(env.UPDATER.started.some((id) => id.startsWith("sign-in-")));
+
+    const again = await worker.fetch(new Request("https://updater.example/schwab/callback?code=good-code%40"), env);
+    assert.equal(again.status, 400, "one sign-in lets one code in");
+  });
+
+  test("Schwab saying no, or a bad code, is shown, and nothing is kept", async () => {
+    const cookie = (await loginCookie(env, clockNow.getTime())).split(";")[0];
+    const start = () => worker.fetch(new Request("https://updater.example/schwab/start", { headers: { Cookie: cookie } }), env);
+    await start();
+    const denied = await worker.fetch(new Request("https://updater.example/schwab/callback?error=access_denied"), env);
+    assert.match(await denied.text(), /did not sign you in: access_denied/);
+    await start();
+    const bad = await worker.fetch(new Request("https://updater.example/schwab/callback?code=wrong"), env);
+    assert.equal(bad.status, 502);
+    assert.match(await bad.text(), /Signing in failed/);
+    assert.equal((await signInStatus(env, clockNow.getTime() / SECONDS)).state, "none");
   });
 });
 

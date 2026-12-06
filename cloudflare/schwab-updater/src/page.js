@@ -29,6 +29,14 @@ function atMarketTime(seconds) {
   return new Date(seconds * MILLISECONDS_PER_SECOND).toLocaleString("en-US", { timeZone: MARKET_TIME_ZONE, dateStyle: "medium", timeStyle: "short" });
 }
 
+/** A page with a sentence and a way back: what Schwab's return gets, which may come without the page's cookie, so it shows nothing of the data. */
+export function messagePage(text, good = false) {
+  return layout("Schwab updater", `
+    <h1>Schwab updater</h1>
+    <p class="box ${good ? "good" : "bad"}">${escapeHtml(text)}</p>
+    <p><a class="button" href="/">Open the page</a></p>`);
+}
+
 export function loginPage(message = "") {
   return layout("Schwab updater", `
     <h1>Schwab updater</h1>
