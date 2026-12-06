@@ -1,25 +1,43 @@
-// A day's update: batches, one after another, until every stock is up to date, Schwab has to be waited for, or the sign-in is needed.
+// A day's update: first the market sources that need no sign-in (FINRA, the Treasury, the New York Fed, FRED), then the stocks from Schwab, in batches, one
+// after another, until every stock is up to date, Schwab has to be waited for, or the sign-in is needed.
 //
 // It is written for a Cloudflare Workflow (workflow.js), whose steps are remembered, so that an update that is stopped partway (Cloudflare moving the Worker, say)
 // goes on from the last step done, and whose steps may take as long as they like. `step` is the Workflow's: step.do(name, work) runs work once and keeps
 // its answer, and step.sleep(name, duration) waits. The tests give it a stand-in.
 
 import { BUSY_TRIES, MAX_BATCHES_PER_DAY, STUCK_BATCHES, WAIT_WHEN_BUSY, WAIT_WHEN_TOO_MANY } from "./config.js";
-import { noteUpdate, runBatch } from "./updates.js";
+import { marketToday } from "./dates.js";
+import { MARKET_SOURCES, updateSource } from "./market.js";
+import { clearProblem, noteUpdate, runBatch } from "./updates.js";
 
-/** Runs batches until there is nothing left to do. Returns {batches, saved: {"weekly prices": 4685, ...}, ended: why it stopped}. */
-export async function runDay(env, step) {
-  const started = await step.do("start", async () => new Date().toISOString());
+/** Brings each market source up to date, a step each, so that one that fails (after the Workflow has tried it again a few times) does not stop the others.
+ *  Returns a line on each. */
+async function runMarket(env, step, today) {
+  const lines = [];
+  for (const source of MARKET_SOURCES) {
+    try {
+      lines.push(`${source.name}: ${await step.do(`market: ${source.name}`, async () => updateSource(env, source, today))}`);
+    } catch (error) {
+      lines.push(`${source.name} FAILED: ${error.message}`);
+    }
+  }
+  return lines;
+}
+
+/** Runs the market sources, then stock batches until there is nothing left to do. `clock` gives the time (the tests set it). Returns {batches, market: [a line for each source], saved: {"weekly
+ *  prices": 4685, ...}, ended: why the stocks stopped}. */
+export async function runDay(env, step, clock = () => new Date()) {
+  const started = await step.do("start", async () => clock().toISOString());
+  const market = await runMarket(env, step, marketToday(new Date(started)));
   const saved = {};
   let batches = 0;
   let busyTries = 0;
   let stuck = 0;
   let ended = "up to date";
-  let problemWritten = false;      // (a problem is written in the log by the batch that met it)
 
   while (batches < MAX_BATCHES_PER_DAY) {
     batches++;
-    const batch = await step.do(`batch ${batches}`, async () => runBatch(env, new Date()));
+    const batch = await step.do(`batch ${batches}`, async () => runBatch(env, clock()));
     if (batch.busy) {
       if (++busyTries > BUSY_TRIES) {
         ended = "another update would not let go";
@@ -31,7 +49,6 @@ export async function runDay(env, step) {
     if (batch.what === "nothing") break;
     if (batch.what === "problem") {
       ended = batch.result;
-      problemWritten = true;
       break;
     }
     saved[batch.what] = (saved[batch.what] || 0) + batch.saved;
@@ -44,11 +61,11 @@ export async function runDay(env, step) {
   }
   if (batches >= MAX_BATCHES_PER_DAY) ended = "too many batches for one day";
 
-  const parts = Object.entries(saved).map(([what, count]) => `${what}: ${count.toLocaleString("en-US")}`);
-  if (parts.length > 0 || (ended !== "up to date" && !problemWritten)) {
-    await step.do("write it down", async () => {
-      await noteUpdate(env.DB, started, "daily update", `${parts.join("; ") || "nothing saved"} (${ended})`);
-    });
-  }
-  return { batches, saved, ended };
+  const stocks = Object.entries(saved).map(([what, count]) => `${what}: ${count.toLocaleString("en-US")}`);
+  const line = [...market, ...stocks, `stocks: ${ended}`].join("; ");
+  await step.do("write it down", async () => {
+    await noteUpdate(env.DB, started, "daily update", line);
+    if (ended === "up to date") await clearProblem(env.DB);
+  });
+  return { batches, market, saved, ended };
 }

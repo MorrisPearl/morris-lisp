@@ -9,7 +9,7 @@ import { decrypt, encrypt, signInStatus } from "../src/schwab.js";
 import { isLoggedIn, loginCookie, passwordIsRight } from "../src/session.js";
 import { runDay } from "../src/daily.js";
 import { runBatch } from "../src/updates.js";
-import { fakeD1, fakeSchwab } from "./fakes.js";
+import { fakeD1, fakeMarket, fakeSchwab } from "./fakes.js";
 
 const SATURDAY = new Date("2026-12-05T15:00:00Z");           // 10:00 in New York; the last whole week began on Monday 2026-11-23
 const A_WEEK_LATER = new Date("2026-12-12T15:00:00Z");
@@ -20,15 +20,19 @@ let clockNow = SATURDAY;
 const worker = makeWorker(() => clockNow);
 let db;
 let schwab;
+let market;
 let env;
 
 function makeEnv(extra = {}) {
   db = fakeD1();
   schwab = fakeSchwab();
-  globalThis.fetch = schwab.fetch;
+  market = fakeMarket();
+  globalThis.fetch = (url, options) => (String(url).startsWith("https://api.schwabapi.com") ? schwab.fetch(url, options) : market.fetch(url, options));
   for (const ticker of ["T01", "T02", "T03", "BRK.B", "NOPRICES", "CAN.TO"]) {
     db.sqlite.prepare("INSERT INTO ticker_industry VALUES (?, 'Industry')").run(ticker);
   }
+  // what the market sources already have, so that they ask only for the last few days
+  db.sqlite.prepare("INSERT INTO time_series VALUES ('2026-12-01', 'treasury-par', '10Y', 5.06), ('2026-12-01', 'sofr', 'ON', 4.02), ('2026-11-26', 'freddie-mac-mortgage-rate', '30Y', 7.1)").run();
   clockNow = SATURDAY;
   const started = [];
   const updater = { started, async create({ id }) {
@@ -260,17 +264,19 @@ describe("a day's update", () => {
   test("it goes on, batch after batch, until everything is up to date, and writes down one line", async () => {
     await signIn();
     const step = makeStep();
-    const day = await runDay(env, step);
+    const day = await runDay(env, step, () => clockNow);
     assert.deepEqual(day.saved, { dividends: 5, "weekly prices": 5, "monthly prices": 5 });
     assert.equal(day.ended, "up to date");
     assert.equal(step.sleeps.length, 0);
     const lines = db.sqlite.prepare("SELECT what, result FROM cloud_runs").all();
     assert.equal(lines.length, 1);
     assert.match(lines[0].result, /weekly prices: 5; monthly prices: 5/);
+    assert.match(lines[0].result, /Treasury par yields: \d+ yields/);
+    assert.match(lines[0].result, /TBA prices \(FINRA\): skipped: set FINRA_CLIENT_ID and FINRA_CLIENT_SECRET/);
 
-    const again = await runDay(env, makeStep());      // (the next morning, with nothing new: no line)
+    const again = await runDay(env, makeStep(), () => clockNow);      // (the next morning, with nothing new: a line of its own)
     assert.equal(again.ended, "up to date");
-    assert.equal(count("SELECT COUNT(*) AS n FROM cloud_runs"), 1);
+    assert.equal(count("SELECT COUNT(*) AS n FROM cloud_runs"), 2);
   });
 
   test("it waits when Schwab says too many requests, and then finishes", async () => {
@@ -278,21 +284,23 @@ describe("a day's update", () => {
     let asked = 0;
     schwab.behavior.failWith = (_, path) => (path.endsWith("pricehistory") && ++asked === 3 ? 429 : null);
     const step = makeStep();
-    const day = await runDay(env, step);
+    const day = await runDay(env, step, () => clockNow);
     assert.ok(step.sleeps.some((name) => name.startsWith("slow down")));
     assert.equal(day.ended, "up to date");
     assert.equal(count("SELECT COUNT(*) AS n FROM monthly_prices_asked"), 5);
   });
 
   test("it stops, and says why once, when the sign-in is needed; and it gives up on a Schwab that answers nothing", async () => {
-    const day = await runDay(env, makeStep());
+    const day = await runDay(env, makeStep(), () => clockNow);
     assert.match(day.ended, /sign in again/);
-    assert.equal(count("SELECT COUNT(*) AS n FROM cloud_runs"), 1);
+    assert.equal(count("SELECT COUNT(*) AS n FROM cloud_runs WHERE what = 'problem'"), 1, "the problem is written down once");
+    await runDay(env, makeStep(), () => clockNow);
+    assert.equal(count("SELECT COUNT(*) AS n FROM cloud_runs WHERE what = 'problem'"), 1, "and not again");
 
     await signIn();
     await runBatch(env, SATURDAY);                                       // (the dividends)
     schwab.behavior.failWith = (_, path) => (path.endsWith("pricehistory") ? 500 : null);
-    const stuck = await runDay(env, makeStep());
+    const stuck = await runDay(env, makeStep(), () => clockNow);
     assert.match(stuck.ended, /gave nothing/);
     assert.equal(count("SELECT COUNT(*) AS n FROM weekly_prices_asked"), 0, "nothing was saved for a stock Schwab failed on");
   });

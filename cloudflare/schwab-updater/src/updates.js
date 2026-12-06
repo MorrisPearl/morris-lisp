@@ -268,9 +268,12 @@ export async function runBatch(env, now = new Date()) {
   }
 }
 
-/** Writes down what a day's update did, and forgets the last problem, so that a problem that comes back is written down again. */
 export async function noteUpdate(db, started, what, result) {
   await noteRun(db, started, what, result);
+}
+
+/** Forgets the last problem, so that a problem that comes back is written down again. */
+export async function clearProblem(db) {
   await setSetting(db, LAST_PROBLEM_SETTING, "");
 }
 

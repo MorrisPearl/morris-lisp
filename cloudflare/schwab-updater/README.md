@@ -4,7 +4,10 @@ A small Cloudflare Worker with two jobs:
 
 1. **A page you sign in from, anywhere.** Open it, enter its password, click *Sign in to Schwab*, and sign in on Schwab's own page. The Worker keeps the
    tokens (encrypted) in the database. A Schwab sign-in lasts 7 days, so do this at least once a week.
-2. **An update every morning** (11:00 UTC, 6 or 7 in New York). It asks Schwab about the stocks that are behind and saves the answers in the database:
+2. **An update every morning** (11:00 UTC, 6 or 7 in New York). First the market data that needs no Schwab sign-in, each source from its own last day (as
+   `financial-data-update` does on the Mac): the TBA prices from FINRA (`tba_prices`), the Treasury's par yields, SOFR and its averages from the New York Fed,
+   and Freddie Mac's mortgage rates from FRED (all `time_series`), and the current coupons worked out from the TBA prices. A source that fails does not stop
+   the others, and the log says which failed. Then it asks Schwab about the stocks that are behind and saves the answers in the database:
    the weekly and monthly prices (`weekly_prices`, `monthly_prices` and their `_asked` tables) and the dividends (`stock_dividends`,
    `stock_dividend_history`). These are the same tables, with the same meaning, that `stock-prices-update` and `stock-dividends-update`
    (`lisp_interp/lib/industry_returns.lsp`) make on the Mac. A morning with nothing behind does nothing.
@@ -55,14 +58,24 @@ sqlite3 ../../data/financial_data.db .dump | grep -v -E '^(BEGIN TRANSACTION;|CO
 wrangler d1 execute finance --remote --file=/tmp/financial_data.sql
 ```
 
-**4. Set the three secrets.** Each command asks you to type the value, and nothing is written to a file. `ADMIN_PASSWORD` is the password of the page
-(make one up, long); the other two are Schwab's.
+**4. Set the secrets.** Six of them. `ADMIN_PASSWORD` is the password of the page (make one up, long; it is not in the credentials file). The other five
+are keys you already have in the credentials file of the Lisp interpreter (`credentials.json`). Do not upload that file: it has many more keys than this needs.
+`set-secrets.sh` takes the five from it, one at a time, straight into Cloudflare, without showing them:
 
 ```bash
-wrangler secret put SCHWAB_CLIENT_ID
-wrangler secret put SCHWAB_CLIENT_SECRET
 wrangler secret put ADMIN_PASSWORD
 ```
+```bash
+./set-secrets.sh /path/to/credentials.json
+```
+
+| Secret | What for | The credentials file's entry |
+|---|---|---|
+| `SCHWAB_CLIENT_ID`, `SCHWAB_CLIENT_SECRET` | signing in to Schwab | `Schwab_Client_ID`, `Schwab_Client_Secret` |
+| `FINRA_CLIENT_ID`, `FINRA_CLIENT_SECRET` | the TBA prices | `finra_client_id`, `finra_client_secret` |
+| `FRED_API_KEY` | Freddie Mac's mortgage rates | `fred_api_key` |
+
+A source whose secrets are not set is skipped, and the log says which.
 
 **5. Deploy.** It prints the page's address, `https://schwab-updater.YOUR-NAME.workers.dev`.
 
@@ -97,7 +110,8 @@ to see how far it is. After that, one starts every morning; sign in again once a
 ## Trying it without Cloudflare
 
 `npm test` (Node 22 or later) runs the tests against a fake Schwab and a stand-in for D1 made of Node's own SQLite. They cover the password and cookie, the
-sign-in (including a code nobody here asked for), the encrypted tokens, a full fill of dividends and weekly and monthly prices batch by batch, the
+sign-in (including a code nobody here asked for), the encrypted tokens, the market sources (read from the shapes their real answers have, and the current-coupon SQL
+checked against the Mac's own values), a full fill of dividends and weekly and monthly prices batch by batch, the
 one-row-a-stock update a week later, a day's update as a Workflow (waiting when Schwab says "too many requests", stopping when the sign-in has run out or
 Schwab answers nothing), and two batches at once. The Workflow itself (`src/workflow.js`) is too small to test without Cloudflare; its logic is in `src/daily.js`.
 
@@ -110,6 +124,8 @@ Schwab answers nothing), and two batches at once. The Workflow itself (`src/work
 | `src/workflow.js`, `src/daily.js` | the day's update: batches until nothing is behind |
 | `src/updates.js` | which stocks are behind, asking Schwab, saving the answers |
 | `src/schwab.js` | signing in, the encrypted tokens, asking Schwab |
+| `src/market.js`, `src/sources/` | FINRA, the Treasury, the New York Fed, FRED, and the current coupons |
+| `set-secrets.sh` | gives the Worker its keys from the credentials file |
 | `src/session.js` | the password and its cookie |
 | `src/dates.js` | weeks and months, as the Lisp library has them |
 | `src/store.js` | settings, the lock, the log |

@@ -12,6 +12,16 @@ CREATE TABLE IF NOT EXISTS stock_dividends (ticker TEXT PRIMARY KEY, annual_divi
 CREATE TABLE IF NOT EXISTS stock_dividend_history (ticker TEXT, ex_date TEXT, payment REAL, annual_dividend REAL, payments_per_year INTEGER,
                                                    first_seen TEXT, last_seen TEXT, PRIMARY KEY (ticker, ex_date));
 
+-- The market data (financial_data.lsp, finra_database.lsp). time_series has a row for each day, instrument and term; tba_prices one for each day, product,
+-- agency, settlement and coupon that had trades.
+CREATE TABLE IF NOT EXISTS time_series (date TEXT, instrument TEXT, term TEXT, value REAL, PRIMARY KEY (date, instrument, term));
+CREATE INDEX IF NOT EXISTS time_series_by_instrument ON time_series (instrument, term, date);
+CREATE TABLE IF NOT EXISTS tba_prices (
+  date TEXT, product TEXT, agency TEXT, settlement TEXT, settlement_month TEXT, coupon TEXT, coupon_rate REAL,
+  average_price REAL, weighted_average_price REAL, bottom_5_average_price REAL, quartile_2_price REAL, quartile_3_price REAL,
+  quartile_4_price REAL, top_5_average_price REAL, standard_deviation REAL, volume_thousands REAL, trades REAL,
+  PRIMARY KEY (date, product, agency, settlement, coupon));
+
 -- The updater's own: its settings (the Schwab tokens, encrypted; a lock; the day the dividends were last asked for) and a log of what it did.
 -- cloud_settings holds the key to your Schwab account. Nothing that serves this database to other programs should ever show it.
 CREATE TABLE IF NOT EXISTS cloud_settings (key TEXT PRIMARY KEY, value TEXT);

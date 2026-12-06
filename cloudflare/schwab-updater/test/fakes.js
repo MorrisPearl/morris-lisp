@@ -101,3 +101,84 @@ export function fakeSchwab({ clientId = "the-id", clientSecret = "the-secret" } 
   }
   return { fetch: fetchFake, requests, behavior };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// The market sources: the Treasury, the New York Fed, FRED and FINRA, with the shapes of their real answers
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+
+export const TREASURY_CSV = `Date,"1 Mo","1.5 Month","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"
+12/04/2026,4.28,4.30,4.34,4.34,4.44,4.51,4.67,4.79,4.81,4.85,4.91,5.01,5.42,5.37
+12/03/2026,4.29,4.30,4.35,4.34,4.45,4.52,4.71,4.86,4.89,4.92,4.99,5.08,5.47,5.42
+12/02/2026,4.29,4.31,4.30,4.33,4.45,4.52,4.72,4.86,4.88,4.91,4.98,5.07,5.46,5.42
+11/20/2026,4.30,,,4.30,,4.50,4.60,4.70,4.80,4.90,5.00,5.10,5.40,5.30
+`;
+
+const SOFR = { refRates: [
+  { effectiveDate: "2026-12-03", type: "SOFR", percentRate: 3.93, percentPercentile1: 3.86, volumeInBillions: 3298, revisionIndicator: "" },
+  { effectiveDate: "2026-12-02", type: "SOFR", percentRate: 3.99, volumeInBillions: 3310, revisionIndicator: "" },
+] };
+const SOFR_AVERAGES = { refRates: [
+  { effectiveDate: "2026-12-04", type: "SOFRAI", average30day: 3.93536, average90day: 3.88915, average180day: 3.78526, index: 1.26979852, revisionIndicator: "" },
+  { effectiveDate: "2026-12-03", type: "SOFRAI", average30day: 3.9367, average90day: 3.886, average180day: 3.78356, index: 1.26965992, revisionIndicator: "" },
+] };
+const FRED = {
+  MORTGAGE30US: { observations: [{ date: "2026-11-26", value: "7.10" }, { date: "2026-12-03", value: "7.21" }, { date: "2026-12-10", value: "." }] },
+  MORTGAGE15US: { observations: [{ date: "2026-12-03", value: "6.50" }] },
+};
+
+const STATISTIC_NAMES = ["Average Price", "Weighted Avg. Price", "Avg. Price Bottom 5 Trades", "2nd Quartile Price", "3rd Quartile Price", "4th Quartile Price",
+                         "Avg. Price Top 5 Trades", "Standard Deviation", "Volume of Trades (000's)", "Number of Trades"];
+
+/** FINRA's records for a row of the table: one for each statistic. `row` has the day, product ("SINGLE FAMILY 30Y"), agency, settlement, coupon, the
+ *  weighted average price, and the number of trades; the other statistics are made up. */
+export function finraRecords({ date, product, agency, settlement, coupon, price, trades }) {
+  const values = [price - 0.1, price, price - 0.3, price - 0.2, price, price + 0.2, price + 0.3, 0.4, trades * 1000, trades];
+  return STATISTIC_NAMES.map((categoryCode, index) => ({
+    reportDate: date, pricingTableName: `AGENCY PASS-THRU (TBA, STIP, $ ROLLS) - ${product}`, agencyCode: agency, settlementCode: settlement,
+    couponRateCode: coupon, categoryCode, valueAmount: String(values[index]),
+  }));
+}
+
+export const FINRA_ROWS = [];
+for (const date of ["2026-12-03", "2026-12-04"]) {
+  const base = { date, product: "SINGLE FAMILY 30Y", agency: "UMBS", settlement: "January Settlement" };
+  FINRA_ROWS.push({ ...base, coupon: "5", price: 97, trades: 0 });                  // (a coupon that did not trade)
+  FINRA_ROWS.push({ ...base, coupon: "5.5", price: 99, trades: 100 });
+  FINRA_ROWS.push({ ...base, coupon: "6", price: 101, trades: 100 });
+  FINRA_ROWS.push({ ...base, coupon: "> 6", price: 103, trades: 10 });
+  FINRA_ROWS.push({ ...base, settlement: "February Settlement", coupon: "5.5", price: 98, trades: 5 });   // (a month with few trades: not the one used)
+  FINRA_ROWS.push({ ...base, settlement: "February Settlement", coupon: "6", price: 100.5, trades: 5 });
+}
+
+/** A fake of the four sources. `requests` collects the addresses; `failWith(url)` may give a status to fail with. */
+export function fakeMarket() {
+  const requests = [];
+  const behavior = { failWith: () => null };
+  async function fetchFake(url, options = {}) {
+    const address = new URL(url);
+    requests.push({ url: String(url), method: options.method || "GET", body: options.body });
+    const failure = behavior.failWith(String(url));
+    if (failure) return new Response("failed on purpose", { status: failure });
+    if (address.hostname === "home.treasury.gov") {
+      return address.pathname.endsWith("par-yield-curve-rates-2026.csv") ? new Response(TREASURY_CSV) : new Response("not found", { status: 404 });
+    }
+    if (address.hostname === "markets.newyorkfed.org") {
+      return Response.json(address.pathname.includes("/sofrai/") ? SOFR_AVERAGES : SOFR);
+    }
+    if (address.hostname === "api.stlouisfed.org") {
+      if (address.searchParams.get("api_key") !== "the-fred-key") return Response.json({ error_message: "Bad Request. The value for variable api_key is not registered." }, { status: 400 });
+      return Response.json(FRED[address.searchParams.get("series_id")]);
+    }
+    if (address.hostname === "ews.fip.finra.org") {
+      return options.headers.Authorization === "Basic " + btoa("finra-id:finra-secret") ? Response.json({ access_token: "finra-token" }) : new Response("no", { status: 401 });
+    }
+    if (address.hostname === "api.finra.org") {
+      const request = JSON.parse(options.body);
+      const range = request.dateRangeFilters[0];
+      const records = FINRA_ROWS.filter((row) => row.date >= range.startDate && row.date <= range.endDate).flatMap(finraRecords);
+      return Response.json(records.slice(request.offset, request.offset + request.limit));
+    }
+    return new Response("not found", { status: 404 });
+  }
+  return { fetch: fetchFake, requests, behavior };
+}

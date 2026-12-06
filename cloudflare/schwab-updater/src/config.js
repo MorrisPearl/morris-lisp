@@ -27,6 +27,20 @@ export const BUSY_TRIES = 10;
 export const WAIT_WHEN_TOO_MANY = "2 minutes";   // Schwab said too many requests
 export const STUCK_BATCHES = 3;             // batches in a row that save nothing, after which the update gives up until tomorrow
 
+// The market data (not Schwab's): where each source is, and how far back before its last day an update starts again (a source corrects a number now and then).
+export const SERIES_MARGIN_DAYS = 14;       // for the series in time_series
+export const TBA_MARGIN_DAYS = 7;           // for the TBA prices
+export const FIRST_RUN_YEARS = 10;          // how far back a source with nothing in the database starts
+export const TREASURY_ARCHIVE_URL = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rate-archives/";
+export const TREASURY_FIRST_YEAR = 1990;
+export const TREASURY_LAST_YEAR_IN_ARCHIVE = 2023;   // the years 1990 to 2023 are one file; each year after has its own
+export const NYFED_RATES_URL = "https://markets.newyorkfed.org/api/rates";
+export const FRED_URL = "https://api.stlouisfed.org/fred/series/observations";
+export const FINRA_API_URL = "https://api.finra.org";
+export const FINRA_TOKEN_URL = "https://ews.fip.finra.org/fip/rest/ews/oauth2/access_token?grant_type=client_credentials";
+export const FINRA_PAGE_SIZE = 5000;        // the most records FINRA sends in one answer
+export const ROWS_PER_STATEMENT = 300;      // how many rows one INSERT of a batch carries (a statement may be only 100 KB long)
+
 export const DAYS_IN_WEEK = 7;
 export const MONDAY = 1;
 export const MILLISECONDS_PER_SECOND = 1000;
