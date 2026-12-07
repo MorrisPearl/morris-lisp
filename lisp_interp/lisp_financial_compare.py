@@ -961,9 +961,9 @@ def compare_companies(credentials_path, companies, *options):
         raise LispError('%s: with :peers the share prices are the database\'s (the default) or Alpha Vantage\'s (:prices '
                         '#t): the peers are not known until they are chosen, so you cannot give a price for each' % who)
     # the database: it has the industries the peers are chosen from, and the prices unless they are given or from Alpha Vantage
-    database = peers_module.locate_database(options.get("database"))
+    database = peers_module.locate_database(options.get("database"), credentials_path)
     if database is None and (peers is not None or source == "database" or options.get("database") is not None):
-        database = peers_module.find_database(options.get("database"), who)             # (an error that says where it looked)
+        database = peers_module.find_database(options.get("database"), who, credentials_path)        # (an error that says where it looked)
     stocks = peers_module.load_stocks(database, who) if database and (peers is not None or source in ("auto", "database")) else {}
     if peers is not None:
         columns, notes = choose_peers(credentials_path, tickers[0], peers, kind, period, stocks, database,

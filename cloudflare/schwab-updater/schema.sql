@@ -12,6 +12,10 @@ CREATE TABLE IF NOT EXISTS stock_dividends (ticker TEXT PRIMARY KEY, annual_divi
 CREATE TABLE IF NOT EXISTS stock_dividend_history (ticker TEXT, ex_date TEXT, payment REAL, annual_dividend REAL, payments_per_year INTEGER,
                                                    first_seen TEXT, last_seen TEXT, PRIMARY KEY (ticker, ex_date));
 
+-- Each stock's return over a year, its market capitalization and its dividend (industry_returns.lsp describes it; the updater asks for it once a week).
+CREATE TABLE IF NOT EXISTS stock_returns (ticker TEXT PRIMARY KEY, year_end TEXT, start_date TEXT, end_date TEXT, start_price REAL, end_price REAL,
+                                          dividend REAL, market_cap REAL, return REAL, note TEXT);
+
 -- The market data (financial_data.lsp, finra_database.lsp). time_series has a row for each day, instrument and term; tba_prices one for each day, product,
 -- agency, settlement and coupon that had trades.
 CREATE TABLE IF NOT EXISTS time_series (date TEXT, instrument TEXT, term TEXT, value REAL, PRIMARY KEY (date, instrument, term));

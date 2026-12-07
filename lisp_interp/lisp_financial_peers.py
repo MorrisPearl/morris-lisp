@@ -30,6 +30,8 @@ import math
 import os
 import sqlite3
 
+import lisp_cloud_database
+from lisp_cloud_database import LispCloudDatabase
 from lisp_core import LispError, keyword_options
 from lisp_data_common import text_list
 from lisp_tables import column_vector, make_table_value
@@ -63,12 +65,24 @@ def database_folders():
     return [os.getcwd(), os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")]
 
 
-def locate_database(given=None):
-    """The path of the database, or None if there isn't one: the path given, or the first folder of database_folders
-    that has financial_data.db."""
+def locate_database(given=None, credentials_path=None):
+    """The database, or None if there isn't one: the one given (the database on Cloudflare, or the path of a file), or
+    else the database on Cloudflare if use-cloud-database chose it (or the credentials file, if one is given, names it),
+    or else the first folder of database_folders that has financial_data.db."""
+    if isinstance(given, LispCloudDatabase):
+        return given
     if given is not None:
         path = os.path.abspath(os.path.expanduser(str(given)))
         return path if os.path.isfile(path) else None
+    if lisp_cloud_database.default_database is not None:
+        return lisp_cloud_database.default_database
+    if credentials_path is not None:
+        try:
+            cloud = lisp_cloud_database.database_from(credentials_path, "", needed=False)
+        except LispError:
+            cloud = None                    # (no credentials file, or none that says: the files are looked for)
+        if cloud is not None:
+            return cloud
     for folder in database_folders():
         path = os.path.abspath(os.path.join(folder, DATABASE_NAME))
         if os.path.isfile(path):
@@ -76,35 +90,53 @@ def locate_database(given=None):
     return None
 
 
-def find_database(given, who):
-    """The database's path, or an error that says where it looked."""
-    path = locate_database(given)
-    if path is None:
+def find_database(given, who, credentials_path=None):
+    """The database, or an error that says where it looked."""
+    database = locate_database(given, credentials_path)
+    if database is None:
         raise LispError("%s: %s" % (who, "there is no database file %s" % given if given is not None else
                                     "no %s in the current folder or the repository's data folder: give :database, the path "
-                                    "of the database that has the tables ticker_industry and stock_returns" % DATABASE_NAME))
-    return path
+                                    "of the database that has the tables ticker_industry and stock_returns (or the database "
+                                    "on Cloudflare, (cloud-database creds), which (use-cloud-database creds) makes the "
+                                    "default)" % DATABASE_NAME))
+    return database
 
 
-def load_stocks(path, who):
-    """Every stock of ticker_industry, as {normal ticker: Stock}, with what stock_returns has for it. Without that table
-    (the stocks' returns have not been got yet: stock-returns-update) the stocks have no market capitalization."""
+def read_tables(database, who):
+    """The rows of ticker_industry (ticker, industry) and of stock_returns (ticker, market cap, last price, its day,
+    dividend) of the database: a file's path, or the database on Cloudflare. Without stock_returns (the stocks' returns
+    have not been got yet: stock-returns-update) there are no rows of it, and the stocks have no market capitalization."""
+    if isinstance(database, LispCloudDatabase):
+        industries = list(lisp_cloud_database.run(database, "SELECT ticker, industry FROM ticker_industry"))
+        try:
+            returns = list(lisp_cloud_database.run(database, "SELECT ticker, market_cap, end_price, end_date, dividend FROM stock_returns"))
+        except LispError as problem:
+            if "no such table" not in str(problem):
+                raise
+            returns = []                    # (the stocks' returns have not been got yet)
+        return industries, returns
     try:
-        connection = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+        connection = sqlite3.connect("file:%s?mode=ro" % database, uri=True)
     except sqlite3.Error as problem:
-        raise LispError("%s: can't open %s: %s" % (who, path, problem))
+        raise LispError("%s: can't open %s: %s" % (who, database, problem))
     try:
         try:
             industries = connection.execute("SELECT ticker, industry FROM ticker_industry").fetchall()
         except sqlite3.OperationalError:
-            raise LispError("%s: %s has no table ticker_industry (ticker, industry)" % (who, path))
+            raise LispError("%s: %s has no table ticker_industry (ticker, industry)" % (who, database))
         try:
-            facts = {str(row[0]): row[1:] for row in connection.execute(
-                "SELECT ticker, market_cap, end_price, end_date, dividend FROM stock_returns").fetchall()}
+            returns = connection.execute("SELECT ticker, market_cap, end_price, end_date, dividend FROM stock_returns").fetchall()
         except sqlite3.OperationalError:
-            facts = {}                      # (the stocks' returns have not been got yet)
+            returns = []                    # (the stocks' returns have not been got yet)
     finally:
         connection.close()
+    return industries, returns
+
+
+def load_stocks(database, who):
+    """Every stock of ticker_industry, as {normal ticker: Stock}, with what stock_returns has for it."""
+    industries, returns = read_tables(database, who)
+    facts = {str(row[0]): row[1:] for row in returns}
     # (joined here, not by SQL: ticker_industry's tickers have a numeric affinity, so SQLite cannot use stock_returns's
     # index on them, and the join takes a second)
     rows = [(str(ticker), industry) + tuple(facts.get(str(ticker), (None, None, None, None))) for ticker, industry in industries]

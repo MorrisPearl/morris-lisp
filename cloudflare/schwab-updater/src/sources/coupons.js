@@ -1,6 +1,7 @@
 // The current coupon of an agency's TBAs on a day: the coupon at which the price is 100, worked out from the TBA prices. The same SQL as current-coupon-sql
 // (financial_data.lsp), which says how it is worked out; the instruments are current-coupon-UMBS, -GNMA and so on, with the terms 30Y and 15Y.
 
+import { bumpVersion } from "../store.js";
 import { startDay } from "./series.js";
 
 const CURRENT_COUPON_SQL = `
@@ -52,6 +53,7 @@ export async function updateCurrentCoupons(env, today) {
     await env.DB.batch([
       env.DB.prepare("DELETE FROM time_series WHERE instrument LIKE 'current-coupon-%' AND date >= ?1").bind(from),
       env.DB.prepare(`INSERT OR REPLACE INTO time_series (date, instrument, term, value) ${CURRENT_COUPON_SQL}`).bind(from),
+      bumpVersion(env.DB),
     ]);
   }
   return `${found.results.length} coupons from ${from}`;

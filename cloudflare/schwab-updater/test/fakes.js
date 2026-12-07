@@ -9,13 +9,15 @@ const SCHEMA = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
 const MILLISECONDS_PER_HOUR = 60 * 60 * 1000;
 const CANDLE_HOUR_UTC = 5;      // Schwab's candles are at midnight in New York, which is 5 or 4 in the morning in UTC
 
-/** D1's way of asking (prepare, bind, run, all, first, batch) over a SQLite database. `log` collects the SQL of every statement run. */
-export function fakeD1() {
-  const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(SCHEMA);
+/** D1's way of asking (prepare, bind, run, all, first, raw, batch) over a SQLite database (in memory, or the file at `path`, which is not given the tables
+ *  of schema.sql). `log` collects the SQL of every statement run. */
+export function fakeD1(path) {
+  const sqlite = new DatabaseSync(path || ":memory:");
+  if (!path) sqlite.exec(SCHEMA);
   const log = [];
   function statement(sql) {
     return {
+      sql,
       params: [],
       bind(...params) {
         this.params = params;
@@ -24,6 +26,14 @@ export function fakeD1() {
       async all() {
         log.push({ sql, params: this.params });
         return { results: sqlite.prepare(sql).all(...this.params) };
+      },
+      /** The rows as arrays; with {columnNames: true}, the names of the columns first (even if there are no rows, as D1 gives them). */
+      async raw({ columnNames = false } = {}) {
+        log.push({ sql, params: this.params });
+        const prepared = sqlite.prepare(sql);
+        prepared.setReturnArrays(true);
+        const rows = prepared.all(...this.params);
+        return columnNames ? [prepared.columns().map((column) => column.name), ...rows] : rows;
       },
       async first() {
         log.push({ sql, params: this.params });
@@ -39,11 +49,13 @@ export function fakeD1() {
     sqlite,
     log,
     prepare: statement,
-    async batch(statements) {      // (all or nothing, as D1's is)
+    async batch(statements) {      // (all or nothing, as D1's is; a result for each statement)
       sqlite.exec("BEGIN");
       try {
-        for (const one of statements) await one.run();
+        const results = [];
+        for (const one of statements) results.push(/^\s*(SELECT|WITH)/i.test(one.sql) ? await one.all() : await one.run());
         sqlite.exec("COMMIT");
+        return results;
       } catch (error) {
         sqlite.exec("ROLLBACK");
         throw error;
@@ -53,12 +65,26 @@ export function fakeD1() {
 }
 
 function dividendFor(ticker) {
-  return ticker.startsWith("T0") ? { dividendAmount: 1.2, dividendFreq: 4, dividendDate: "2027-01-05T00:00:00.000+00:00" } : { dividendAmount: 0, dividendFreq: 0 };
+  const facts = ticker.startsWith("T0") ? { dividendAmount: 1.2, dividendFreq: 4, dividendDate: "2027-01-05T00:00:00.000+00:00" } : { dividendAmount: 0, dividendFreq: 0 };
+  return { ...facts, marketCap: 1e6 * ticker.length };
 }
 
-/** The candles Schwab would give for the dates asked: one at the start of each week or month. */
+const MILLISECONDS_PER_DAY = 24 * MILLISECONDS_PER_HOUR;
+const SATURDAY_NUMBER = 6;
+const SUNDAY_NUMBER = 0;
+
+/** The candles Schwab would give for the dates asked: one at the start of each week or month, or one for each weekday. */
 function candles(ticker, frequency, startMs, endMs) {
   const rows = [];
+  if (frequency === "daily") {
+    for (let day = startMs; day <= endMs; day += MILLISECONDS_PER_DAY) {
+      const weekday = new Date(day).getUTCDay();
+      if (weekday === SATURDAY_NUMBER || weekday === SUNDAY_NUMBER) continue;
+      const datetime = day + CANDLE_HOUR_UTC * MILLISECONDS_PER_HOUR;
+      rows.push({ datetime, close: 100 + (ticker.charCodeAt(0) % 10) + (datetime / 1e10) % 7, open: 1, high: 1, low: 1, volume: 1 });
+    }
+    return rows;
+  }
   let day = periodOf(frequency, dayOfMilliseconds(startMs));
   if (Date.parse(day + "T00:00:00Z") < startMs) day = frequency === "weekly" ? addDays(day, 7) : addMonths(day, 1);
   for (; Date.parse(day + "T00:00:00Z") <= endMs; day = frequency === "weekly" ? addDays(day, 7) : addMonths(day, 1)) {

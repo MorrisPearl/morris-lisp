@@ -1,6 +1,6 @@
 # Schwab updater
 
-A small Cloudflare Worker with two jobs:
+A small Cloudflare Worker with three jobs:
 
 1. **A page you sign in from, anywhere.** Open it, enter its password, click *Sign in to Schwab*, and sign in on Schwab's own page. The Worker keeps the
    tokens (encrypted) in the database. A Schwab sign-in lasts 7 days, so do this at least once a week.
@@ -9,10 +9,32 @@ A small Cloudflare Worker with two jobs:
    and Freddie Mac's mortgage rates from FRED (all `time_series`), and the current coupons worked out from the TBA prices. A source that fails does not stop
    the others, and the log says which failed. Then it asks Schwab about the stocks that are behind and saves the answers in the database:
    the weekly and monthly prices (`weekly_prices`, `monthly_prices` and their `_asked` tables) and the dividends (`stock_dividends`,
-   `stock_dividend_history`). These are the same tables, with the same meaning, that `stock-prices-update` and `stock-dividends-update`
-   (`lisp_interp/lib/industry_returns.lsp`) make on the Mac. A morning with nothing behind does nothing.
+   `stock_dividend_history`), and, once a week, each stock's return over the last year with its market cap and dividend (`stock_returns`, for the year that
+   ends on the last day of the last whole week). These are the same tables, with the same meaning, that `stock-prices-update`, `stock-dividends-update`
+   and `stock-returns-update` (`lisp_interp/lib/industry_returns.lsp`) make on the Mac. A morning with nothing behind does nothing.
+3. **The database, read-only, for the Lisp programs** (`/api/...`, below), with a key of its own, so that they can read it from any computer.
 
 It does not touch accounts, positions or orders: it asks only for `/marketdata/v1/pricehistory` and `/marketdata/v1/instruments`.
+
+## Reading the database: the API
+
+The Lisp interpreter reads the database through `(cloud-database creds)` (`lisp_interp/lisp_cloud_database.py`), and then everything that takes the path
+of a database file takes it. It talks to three addresses of the Worker, with `Authorization: Bearer <DATABASE_KEY>`; nothing else of the Worker takes that key,
+and the page's password does not open them.
+
+| Address | What |
+|---|---|
+| `GET /api/ping` | `{"ok": true, "version": "17"}`: is the key right, and which version of the data this is |
+| `GET /api/tables` | the tables and their columns |
+| `POST /api/query` | `{"sql": "SELECT ...", "params": [...], "offset": 0}` gives `{"columns", "rows", "next", "version"}` |
+
+`/api/query` runs one statement, `SELECT` or `WITH ... SELECT` or `VALUES`, and nothing that writes (`src/readonly.js` reads the SQL, ignoring what is in
+quotes and comments, and refuses any statement but one, any word that writes, and anything that names a table beginning with `cloud_`: `cloud_settings`
+holds the Schwab sign-in). It answers a page at a time, about 300,000 values a page (a Worker cannot hold a table of a million rows): `next` is the offset
+to ask for the next page with, or `null`. Each row is a JSON list that SQLite itself made (`json_array`), so a `REAL` that is a whole number is still
+`100.0`, and the client can tell it from an `INTEGER`. Every write of the updater also adds one to the setting `data_version`, in the same transaction, and
+every page says which version it is of: a client that sees the same version on every page knows that the pages are of one state of the data, and asks again
+if not (the client does).
 
 ## How the update goes
 
@@ -77,6 +99,15 @@ wrangler secret put ADMIN_PASSWORD
 
 A source whose secrets are not set is skipped, and the log says which.
 
+The API has its own key, `DATABASE_KEY`, which the Lisp programs send. Make it, give it to the Worker, and write it into the credentials file (as
+`financial_database_key`, with the Worker's address as `financial_database_url`), without showing it, with:
+
+```bash
+./set-database-key.sh /path/to/credentials.json https://schwab-updater.YOUR-NAME.workers.dev
+```
+
+Run it again for a new key. Until the Worker has a key, the API answers "no key yet".
+
 **5. Deploy.** It prints the page's address, `https://schwab-updater.YOUR-NAME.workers.dev`.
 
 ```bash
@@ -102,8 +133,10 @@ to see how far it is. After that, one starts every morning; sign in again once a
   Mac's job alone, or use the Mac's login only when you want to trade.
 * **The Mac's own job** (`financial_data_job`) also updates `financial_data.db` on the Mac. Until the Mac's database is replaced by the one in D1, the two
   are separate copies.
-* **`cloud_settings` holds the key to your Schwab account** (encrypted, with a key made from `SCHWAB_CLIENT_SECRET`). Whatever later serves this database
-  to other programs must never show that table.
+* **`cloud_settings` holds the key to your Schwab account** (encrypted, with a key made from `SCHWAB_CLIENT_SECRET`). The API never serves it, nor
+  `cloud_runs`; anything else that ever serves this database to other programs must not either.
+* **The returns** are the biggest job of a week (about as many requests to Schwab as the weekly prices), so on a Monday the update takes two hours or so,
+  and the stocks' returns come last, after the prices. Their year ends on the last day of the last whole week, so every stock has the same year.
 * The page shows the log of recent updates. `GET /status.json` gives the same as data.
 * To change the time of the morning update, change `crons` in `wrangler.toml` (it is in UTC) and deploy again.
 
@@ -112,8 +145,10 @@ to see how far it is. After that, one starts every morning; sign in again once a
 `npm test` (Node 22 or later) runs the tests against a fake Schwab and a stand-in for D1 made of Node's own SQLite. They cover the password and cookie, the
 sign-in (including a code nobody here asked for), the encrypted tokens, the market sources (read from the shapes their real answers have, and the current-coupon SQL
 checked against the Mac's own values), a full fill of dividends and weekly and monthly prices batch by batch, the
-one-row-a-stock update a week later, a day's update as a Workflow (waiting when Schwab says "too many requests", stopping when the sign-in has run out or
-Schwab answers nothing), and two batches at once. The Workflow itself (`src/workflow.js`) is too small to test without Cloudflare; its logic is in `src/daily.js`.
+one-row-a-stock update a week later, each stock's return over a year (and again the week after), a day's update as a Workflow (waiting when Schwab says "too many requests", stopping when the sign-in has run out or
+Schwab answers nothing), and two batches at once; and, in `test/api.test.js`, the API: the key, what a statement may be (every kind of writing and every
+way found of hiding one, refused), the answer a page at a time, and the version. `test/serve.js` runs the Worker's API on a port of this computer, from a SQLite
+file, and the Lisp interpreter's own tests (`lisp_interp/tests/test_cloud_database.py`) read it through the real client. The Workflow itself (`src/workflow.js`) is too small to test without Cloudflare; its logic is in `src/daily.js`.
 
 ## The files
 
@@ -125,6 +160,10 @@ Schwab answers nothing), and two batches at once. The Workflow itself (`src/work
 | `src/updates.js` | which stocks are behind, asking Schwab, saving the answers |
 | `src/schwab.js` | signing in, the encrypted tokens, asking Schwab |
 | `src/market.js`, `src/sources/` | FINRA, the Treasury, the New York Fed, FRED, and the current coupons |
+| `src/returns.js` | each stock's return over a year, with its market cap and dividend |
+| `src/api.js`, `src/readonly.js` | the read-only API, and the check that a statement only reads |
+| `src/shared.js` | what the jobs that ask Schwab share: pacing, the kinds of error |
+| `set-database-key.sh` | makes the API's key, gives it to the Worker and the credentials file |
 | `set-secrets.sh` | gives the Worker its keys from the credentials file |
 | `src/session.js` | the password and its cookie |
 | `src/dates.js` | weeks and months, as the Lisp library has them |

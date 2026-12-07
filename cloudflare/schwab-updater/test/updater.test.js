@@ -1,4 +1,4 @@
-// Run with: node --test      (Node 22 or later: the fake database is Node's own SQLite)
+// Run with: npm test      (Node 22 or later: the fake database is Node's own SQLite)
 
 import assert from "node:assert/strict";
 import { beforeEach, describe, test } from "node:test";
@@ -195,7 +195,7 @@ describe("the updates", () => {
   test("everything gets asked for, a few stocks at a time, and nothing more once it has", async () => {
     await signIn();
     const runs = await runUntilDone(SATURDAY);
-    assert.equal(runs, 3, "the dividends, then five weekly prices and five monthly ones, five to a batch");
+    assert.equal(runs, 5, "the dividends, then five weekly prices and five monthly ones, five to a batch, then the returns of four stocks and of one");
 
     // dividends
     assert.equal(count("SELECT COUNT(*) AS n FROM stock_dividends"), 5);       // (not the Canadian one)
@@ -217,6 +217,22 @@ describe("the updates", () => {
     assert.equal(weekly.n, 158);                                          // (the same as the Mac's database has for each stock)
     assert.equal(count("SELECT COUNT(*) AS n FROM monthly_prices WHERE ticker = 'T01'"), 25);
 
+    // each stock's return over the year that ends on the last day of the last whole week: the Mac's formula, Schwab's market cap and dividend
+    assert.equal(count("SELECT COUNT(*) AS n FROM stock_returns"), 5);
+    assert.equal(count("SELECT COUNT(*) AS n FROM stock_returns WHERE year_end = '2026-11-29'"), 5);
+    const returns = db.sqlite.prepare("SELECT * FROM stock_returns WHERE ticker = 'T01'").get();
+    assert.equal(returns.start_date, "2025-12-01");                        // (the first weekday of the year, a Monday)
+    assert.equal(returns.end_date, "2026-11-27");
+    assert.equal(returns.dividend, 1.2);
+    assert.equal(returns.market_cap, 3e6);
+    assert.ok(Math.abs(returns.return - (returns.end_price - returns.start_price + 1.2) / returns.start_price) < 1e-12);
+    assert.equal(returns.note, "");
+    const none = db.sqlite.prepare("SELECT * FROM stock_returns WHERE ticker = 'NOPRICES'").get();
+    assert.equal(none.return, null);
+    assert.equal(none.note, "Schwab has no prices for it");
+    assert.equal(none.market_cap, 8e6);
+    assert.equal(count("SELECT COUNT(*) AS n FROM stock_returns WHERE ticker = 'CAN.TO'"), 0);
+
     // the class-of-shares symbol, as Schwab's market data wants it; and the stock that is not asked for at all
     const symbols = schwab.requests.filter((r) => r.path.endsWith("pricehistory")).map((r) => r.params.symbol);
     assert.ok(symbols.includes("BRK/B") && !symbols.includes("BRK.B") && !symbols.some((s) => s.includes("CAN")));
@@ -226,6 +242,28 @@ describe("the updates", () => {
     assert.equal((await runBatch(env, SATURDAY)).what, "nothing");
     const status = await (await worker.fetch(new Request("https://updater.example/status.json", { headers: { Cookie: (await loginCookie(env, clockNow.getTime())).split(";")[0] } }), env)).json();
     assert.equal(status.prices.weekly.asked, status.prices.weekly.stocks);
+    assert.deepEqual(status.returns, { end: "2026-11-29", stocks: 5, asked: 5 });
+  });
+
+  test("each write to the data adds one to the data version, in the same transaction", async () => {
+    await signIn();
+    const version = () => Number(db.sqlite.prepare("SELECT value FROM cloud_settings WHERE key = 'data_version'").get()?.value || 0);
+    assert.equal(version(), 0);
+    await runBatch(env, SATURDAY);                                        // (the dividends)
+    assert.equal(version(), 1);
+    await runUntilDone(SATURDAY);
+    assert.equal(version(), 1 + 4, "a weekly and a monthly batch, and two batches of returns");
+    await runBatch(env, SATURDAY);                                        // (nothing to do)
+    assert.equal(version(), 5);
+  });
+
+  test("a week later the returns are made again, for the new year", async () => {
+    await signIn();
+    await runUntilDone(SATURDAY);
+    await signIn(A_WEEK_LATER);
+    await runUntilDone(A_WEEK_LATER);
+    assert.equal(count("SELECT COUNT(*) AS n FROM stock_returns"), 5, "a row for each stock, replaced");
+    assert.equal(count("SELECT COUNT(*) AS n FROM stock_returns WHERE year_end = '2026-12-06'"), 5);
   });
 
   test("a week later only the new week is written", async () => {
@@ -301,12 +339,12 @@ describe("a day's update", () => {
     await signIn();
     const step = makeStep();
     const day = await runDay(env, step, () => clockNow);
-    assert.deepEqual(day.saved, { dividends: 5, "weekly prices": 5, "monthly prices": 5 });
+    assert.deepEqual(day.saved, { dividends: 5, "weekly prices": 5, "monthly prices": 5, "stock returns": 5 });
     assert.equal(day.ended, "up to date");
     assert.equal(step.sleeps.length, 0);
     const lines = db.sqlite.prepare("SELECT what, result FROM cloud_runs").all();
     assert.equal(lines.length, 1);
-    assert.match(lines[0].result, /weekly prices: 5; monthly prices: 5/);
+    assert.match(lines[0].result, /weekly prices: 5; monthly prices: 5; stock returns: 5/);
     assert.match(lines[0].result, /Treasury par yields: \d+ yields/);
     assert.match(lines[0].result, /TBA prices \(FINRA\): skipped: set FINRA_CLIENT_ID and FINRA_CLIENT_SECRET/);
 

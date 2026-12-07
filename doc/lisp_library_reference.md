@@ -47,6 +47,7 @@ that use all this are described in
   - [Schwab (your accounts)](#schwab-your-accounts)
   - [FINRA (agency MBS and TBA prices)](#finra-agency-mbs-and-tba-prices)
   - [A database of market history](#a-database-of-market-history)
+  - [The database on Cloudflare](#the-database-on-cloudflare)
   - [Do industries separate returns?](#do-industries-separate-returns)
   - [Alpha Vantage (dividends, prices, analysts' estimates)](#alpha-vantage-dividends-prices-analysts-estimates)
   - [A parser framework](#a-parser-framework)
@@ -1360,6 +1361,11 @@ are two ways to get a query's results, matching two different needs:
 
 `sqlite-write-table` goes the other way, saving a table as a SQLite table.
 
+`sqlite-open` also takes the database of market history that is kept on Cloudflare,
+`(cloud-database creds)` (see "The database on Cloudflare", below), where it takes the path of a
+file. That database only reads: `sqlite-query` and `sqlite-execute` with a `SELECT` work as they do
+on a file, and a statement that would write is an error.
+
 Both accept an optional trailing `params` argument — a Lisp list of values
 bound, in order, to `?` placeholders in the SQL text, via SQLite's own
 native parameter binding (not string-building), which is what makes this
@@ -2442,8 +2448,12 @@ next-month settlement, say:
 ### A database of market history
 
 (In `lib/financial_data.lsp`; the TBA part is `lib/finra_database.lsp`.) One SQLite
-file that keeps ten years of market history, to ask questions of and to compare one
-series with another over time (how the mortgage rate follows the 10-year Treasury, say):
+database that keeps ten years of market history, to ask questions of and to compare one
+series with another over time (how the mortgage rate follows the 10-year Treasury, say).
+**It is kept on Cloudflare, and brought up to date there every morning** (see "The database on
+Cloudflare", below): to read it, use `(cloud-database creds)` where these functions take a path.
+The functions that bring a database up to date, described here, work on a file on your own
+computer, if you want a copy of it:
 
 ```lisp
 (financial-data-update creds "/Users/morris/morris_lisp/data/financial_data.db")
@@ -2498,7 +2508,8 @@ about what it found and did, notes each update in the database's `update_runs` t
 `up-to-date`, or a list of `(update result)`, such as `((market updated) (weekly-stock-prices failed))`,
 where a result is `updated`, `already-updated-today` or `failed`. `examples/update_financial_data.lsp` calls
 it; the [data guide](economic_data_guide.md#keeping-the-database-of-market-history-up-to-date)
-says how to have the Mac run that each day.
+says how to have the Mac run that each day, for a copy of the database on the Mac. (The database on Cloudflare
+is kept up to date by the Worker.)
 
 The `time_series` table has a row for each day, instrument and term, with these columns:
 
@@ -2539,12 +2550,70 @@ headed by the instrument and term (`"treasury-par 10Y"`), with `nan` where a ser
 `series` is a list of `(instrument term)`. Weekly and daily series line up by date.
 
 ```lisp
-(define db "/Users/morris/morris_lisp/data/financial_data.db")
+(define db (cloud-database creds))
 (with-sqlite (conn db)
   (define rates (time-series-table conn '(("treasury-par" "10Y") ("current-coupon-UMBS" "30Y")
                                           ("freddie-mac-mortgage-rate" "30Y") ("sofr" "ON"))))
   (display-table (table-tail rates 5)))
 ```
+
+### The database on Cloudflare
+
+(In `lisp_cloud_database.py`; the Worker that keeps it is in `cloudflare/schwab-updater`, and its README
+says how to set it up.) The database of market history is kept on Cloudflare, so that it is the same on every
+computer, and is brought up to date every morning at 6 or 7, New York time, without a computer of yours having to
+be on. The update has the market data that needs no sign-in (the TBA prices, the Treasury's par yields, SOFR,
+Freddie Mac's mortgage rates, the current coupons), and the stocks' weekly and monthly prices, their dividends
+and their returns over the last year (`stock_returns`, once a week), from Schwab, which needs a Schwab sign-in
+at least once a week (the Worker's page, signed in from anywhere). Everything in the sections above and below
+that *reads* the database works on it, in place of the path of a file: `time-series`, `financial-data-summary`,
+`industry-returns`, `periodic-returns`, `return-components`, `rate-changes`, `stock-dividend-history`, and a
+query of your own.
+
+The credentials file has two entries for it, which `set-database-key.sh` (in the Worker's folder) writes:
+
+| Entry | What |
+|---|---|
+| `financial_database_url` | The Worker's address, `https://schwab-updater.your-name.workers.dev` |
+| `financial_database_key` | The key to it (the Worker's secret `DATABASE_KEY`). It is never shown: not in an error message, and not when the database is printed |
+
+```lisp
+(define db (cloud-database creds))
+(with-sqlite (conn db)
+  (display-table (table-tail (time-series conn "treasury-par" "10Y") 3)))
+(display-table (industry-returns db))
+```
+
+#### `(cloud-database creds)`
+The database on Cloudflare, as a value to give where a database path goes: `sqlite-open`, `with-sqlite`, and the
+first argument of the functions above. It reads the two entries of the credentials file `creds`, and does not
+ask anything of Cloudflare until it is used.
+
+#### `(use-cloud-database creds)`
+Makes the database on Cloudflare the one that functions with a `:database` option (`comparable-companies`,
+`compare-companies`) use when they are not given one, in place of a `financial_data.db` in the current folder.
+It returns the database, or `#f` (and changes nothing) if the credentials file does not name one, so it is safe
+in `init.lsp`, where it is. (`compare-companies` also finds the database through the credentials file it is
+given.)
+
+#### `(cloud-database-tables database)`
+What there is to ask about: a table with a row for each column of each table, with its `table`, `column` and `type`.
+
+#### `(cloud-database? x)`
+`#t` for a database from `cloud-database`.
+
+**How it behaves.** A query is sent to the Worker, which checks that it only reads (one `SELECT`, `WITH ... SELECT` or
+`VALUES`, with no word that writes; the Worker's own tables, which hold the Schwab sign-in, are not served) and
+runs it on the database, and the answer comes back a page at a time, which are put together here. A number
+keeps its kind: a `REAL` that happens to be whole (`100.0`) is still a float, and an `INTEGER` an integer, as in a
+file. Some functions that only read first make sure that their tables are there (`CREATE TABLE IF NOT EXISTS`); that
+is skipped, since the Worker has them all. Anything that writes is an error that says so: `financial-data-update`,
+`stock-prices-update`, `stock-returns-update`, `sqlite-write-table`; the Worker does that. A big answer (all of
+`weekly_prices` is 680,000 rows) takes some seconds to a minute to come, so ask for what you need. If the data
+is brought up to date while the pages are coming, the answer is asked for again from the start; a request that fails in
+a way that may pass is tried twice more (an error of kind `network` if it still fails, which `catch-error` with `:only (network)`
+can catch). The answer reflects the last update, not the instant: the market data of yesterday is there from about 6 in
+the morning, New York time.
 
 ### Do industries separate returns?
 
@@ -2555,8 +2624,7 @@ return over the last year from Schwab, and compare how far apart stocks are *wit
 industry with how far apart the industries are *from each other*.
 
 ```lisp
-(define db "/Users/morris/morris_lisp/data/financial_data.db")
-(stock-returns-update creds db)          ; slow, once: 4,800 stocks take about two hours
+(define db (cloud-database creds))       ; the database on Cloudflare, where stock_returns is made again every week
 (display-table (industry-returns db))    ; each industry's return
 (display-table (industry-variation db))  ; within against between
 ```
@@ -2570,7 +2638,8 @@ dividend in the year is only approximated. The weights are Schwab's `marketCap`,
 today's.
 
 #### `(stock-returns-update creds "path/to/financial_data.db" [:end-date d])`
-Asks Schwab for the market cap and dividend of the stocks (400 to a request), and for each
+(The database on Cloudflare has this done every week, for the year ending on the last day of the last whole
+week; this is for a file of your own.) Asks Schwab for the market cap and dividend of the stocks (400 to a request), and for each
 stock's prices for the year ending `:end-date` (today), and keeps them in the table
 `stock_returns`: `ticker`, `year_end`, `start_date`, `end_date`, `start_price`, `end_price`,
 `dividend`, `market_cap`, `return` and `note`. A stock Schwab has no prices for (a delisted

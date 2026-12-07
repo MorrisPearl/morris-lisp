@@ -6,6 +6,10 @@
 ( define api-key "/Users/morris/credentials.json" )
 ( define creds   "/Users/morris/credentials.json" )
 ;
+; The database of market history, which is kept on Cloudflare: the functions that look for it themselves (comparable-companies, compare-companies) use it.
+; (Nothing happens if the credentials file does not say where it is.)
+( use-cloud-database creds )
+;
 ; A small utility for turning a fitted model -- from linear-regression,
 ; logistic-regression, or spline-regression, any kind model-predict
 ; itself accepts -- into an ordinary Lisp function: call it with one

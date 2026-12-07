@@ -85,7 +85,18 @@ Good to know:
 
 ### Keeping the database of market history up to date
 
-`financial-data-update` fills `data/financial_data.db` with TBA prices,
+**The database is kept on Cloudflare.** A small program there (the Worker in `cloudflare/schwab-updater`) brings it
+up to date every morning, at 6 or 7 New York time, with no computer of yours on: the TBA prices, Treasury yields,
+SOFR, the Freddie Mac mortgage rate and the current coupons, and, from Schwab, the stocks' weekly and monthly
+prices, dividends and returns over a year. The only thing it needs from you is a Schwab sign-in at least once a
+week: open the Worker's page from any computer, log in, and press *Sign in to Schwab* (the page says how many days
+the sign-in has left, and the log of what each morning's update did). The Lisp programs read the database from there:
+`(define db (cloud-database creds))` gives it where a database path goes (see "The database on Cloudflare" in the
+[library manual](lisp_library_reference.md#the-database-on-cloudflare)), and `init.lsp` has `(use-cloud-database creds)`
+for the functions that look for the database themselves. The Mac's job below is no longer needed; it keeps a copy of
+the database on this computer up to date, if you want one, and is remove-able as shown at the end of this section.
+
+*The Mac's own job.* `financial-data-update` fills `data/financial_data.db` with TBA prices,
 Treasury yields, SOFR, the Freddie Mac mortgage rate and current coupons
 (see "A database of market history" in the
 [library manual](lisp_library_reference.md#a-database-of-market-history)),

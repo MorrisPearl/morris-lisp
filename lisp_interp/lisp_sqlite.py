@@ -12,6 +12,8 @@ import sqlite3
 
 import numpy as np
 
+import lisp_cloud_database
+from lisp_cloud_database import LispCloudConnection, LispCloudDatabase
 from lisp_core import LispDate, LispError, LispString, LispVector, NIL, Pair, list_to_pairs, pairs_to_list
 from lisp_tables import column_vector
 
@@ -58,7 +60,10 @@ def _sqlite_value_to_lisp(v):
 def sqlite_open_fn(path):
     """(sqlite-open "file.db") -- open a SQLite database file (creating it if
     needed) and return a connection for sqlite-query, sqlite-execute, and
-    sqlite-close."""
+    sqlite-close. Given the database on Cloudflare, (cloud-database creds), it
+    gives a connection to that, which only reads."""
+    if isinstance(path, LispCloudDatabase):
+        return LispCloudConnection(path)
     try:
         return LispSQLiteConnection(path)
     except sqlite3.Error as e:
@@ -68,6 +73,8 @@ def sqlite_open_fn(path):
 def sqlite_close_fn(conn):
     """(sqlite-close conn) -- close a connection opened by sqlite-open.
     Safe to call on an already-closed connection."""
+    if isinstance(conn, LispCloudConnection):
+        return NIL
     if not isinstance(conn, LispSQLiteConnection):
         raise LispError("sqlite-close: not a sqlite connection: %r" % (conn,))
     conn.connection.close()
@@ -93,6 +100,8 @@ def _sqlite_run(conn, sql, params=None):
     sqlite3's own parameter binding, which sends them separately from the SQL
     text, so no value can ever be read as SQL -- unlike pasting values into
     the query string, which is how SQL injection happens."""
+    if isinstance(conn, LispCloudConnection):
+        return lisp_cloud_database.run(conn.database, sql, [] if params is None else [_lisp_value_to_sqlite_param(v) for v in pairs_to_list(params)])
     if not isinstance(conn, LispSQLiteConnection):
         raise LispError("expected a sqlite connection (from sqlite-open), got %r" % (conn,))
     try:
@@ -299,6 +308,8 @@ def sqlite_write_table_fn(conn, table_name, table, mode="create"):
     rows are written in one transaction, so it's fast, and a failure
     leaves the database unchanged."""
     from lisp_tables import table_columns     # imported here: lisp_tables doesn't need SQLite
+    if isinstance(conn, LispCloudConnection):
+        raise LispError("sqlite-write-table: the database on Cloudflare is read-only (its own daily update keeps it up to date)")
     if not isinstance(conn, LispSQLiteConnection):
         raise LispError("sqlite-write-table: not a sqlite connection: %r" % (conn,))
     mode = str(mode).lower()
@@ -337,6 +348,7 @@ BUILTINS = {
     "sqlite-query": sqlite_query_fn,
     "sqlite-execute": sqlite_execute_fn,
     "sqlite-fetch-row": sqlite_fetch_row_fn,
-    "sqlite-connection?": lambda x: isinstance(x, LispSQLiteConnection),
+    "sqlite-connection?": lambda x: isinstance(x, (LispSQLiteConnection, LispCloudConnection)),
+    **lisp_cloud_database.BUILTINS,
     "sqlite-cursor?": lambda x: isinstance(x, LispSQLiteCursor),
 }

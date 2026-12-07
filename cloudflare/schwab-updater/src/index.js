@@ -6,7 +6,9 @@
 //   GET  /schwab/callback  where Schwab sends you back, with a code that is traded for tokens
 //   POST /run              starts an update now (the daily one is started by the cron trigger)
 //   GET  /status.json      what the page shows, as data
+//   /api/ping, /api/tables, /api/query   the database, read-only, for the Lisp programs (api.js; they have their own key, DATABASE_KEY)
 
+import { handleApi } from "./api.js";
 import { LOGIN_PENDING_SECONDS, MILLISECONDS_PER_SECOND } from "./config.js";
 import { loginPage, messagePage, statusPage } from "./page.js";
 import { authorizeUrl, signInWithCode } from "./schwab.js";
@@ -86,6 +88,7 @@ async function handle(request, env, clock) {
     if (await passwordIsRight(env, String(form.get("password") || ""))) return redirect("/", { "Set-Cookie": await loginCookie(env, clock().getTime()) });
     return html(loginPage("That is not the password."), 401);
   }
+  if (url.pathname.startsWith("/api/")) return handleApi(request, env, url);        // (has its own key, not the page's password)
   if (url.pathname === "/schwab/callback") return finishSignIn(env, request, clock);
   if (!(await isLoggedIn(env, request, clock().getTime()))) return html(loginPage(), 401);
 

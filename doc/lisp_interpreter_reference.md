@@ -6903,6 +6903,7 @@ The Python files:
 | `lisp_maps.py` | `census-shapes`, `plot-map`: the Census's boundaries of states, counties, tracts, ZIP code areas, ..., and maps of them with an equal-area projection |
 | `lisp_csv.py` | `load-csv`, `write-columns-csv` |
 | `lisp_sqlite.py` | `sqlite-open`, `sqlite-query`, `sqlite-write-table`, ... |
+| `lisp_cloud_database.py` | `cloud-database`, `use-cloud-database`: the database of market history on Cloudflare, read through `sqlite-open` |
 | `lisp_http.py` | `http-get-json`, `http-get-csv`, ... (downloads from any web API) |
 | `lisp_json.py` | `parse-json`, `json-text`, `read-json-file`, `write-json-file`: JSON read as Lisp data and written from it |
 | `lisp_factors.py` | `fama-french-factors`: the Fama-French factors, from Kenneth French's data library |

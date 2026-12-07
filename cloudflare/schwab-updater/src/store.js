@@ -1,7 +1,7 @@
 // What the Worker keeps in the database besides the stock data: settings (the Schwab tokens, a lock, when the dividends were last asked for) and a log of
 // what each run did. Both tables are made by schema.sql.
 
-import { LOCK_SECONDS, RUNS_KEPT, RUNS_SHOWN } from "./config.js";
+import { DATA_VERSION_SETTING, LOCK_SECONDS, RUNS_KEPT, RUNS_SHOWN } from "./config.js";
 
 export async function getSetting(db, key) {
   const row = await db.prepare("SELECT value FROM cloud_settings WHERE key = ?1").bind(key).first();
@@ -10,6 +10,13 @@ export async function getSetting(db, key) {
 
 export async function setSetting(db, key, value) {
   await db.prepare("INSERT OR REPLACE INTO cloud_settings (key, value) VALUES (?1, ?2)").bind(key, value).run();
+}
+
+/** A statement that says the data has changed: it adds one to the data version. Put it in the batch that writes the data, so that both are saved or neither,
+ *  and a reader of the API who sees the same version before and after knows that nothing was written in between. */
+export function bumpVersion(db) {
+  return db.prepare(`INSERT INTO cloud_settings (key, value) VALUES (?1, '1')
+                       ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).bind(DATA_VERSION_SETTING);
 }
 
 /** Takes the lock if no other run has it (or the one that had it should have finished long ago). Returns whether it was taken. */

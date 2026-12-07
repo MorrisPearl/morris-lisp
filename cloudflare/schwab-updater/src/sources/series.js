@@ -2,6 +2,7 @@
 
 import { FIRST_RUN_YEARS, ROWS_PER_STATEMENT, SERIES_MARGIN_DAYS } from "../config.js";
 import { addDays, addYears } from "../dates.js";
+import { bumpVersion } from "../store.js";
 
 /** The day to ask a source from: the margin before the last day the database has for the instruments that match the pattern (SQL's LIKE), or some years
  *  ago if it has none. */
@@ -21,7 +22,7 @@ export async function replaceSeries(db, instrumentPattern, from, rows) {
          SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]') FROM json_each(?1)`)
       .bind(JSON.stringify(rows.slice(start, start + ROWS_PER_STATEMENT))));
   }
-  await db.batch(statements);
+  await db.batch([...statements, bumpVersion(db)]);
   return rows.length;
 }
 

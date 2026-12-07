@@ -1,4 +1,4 @@
-// The market sources that need no Schwab sign-in. Run with: node --test
+// The market sources that need no Schwab sign-in. Run with: npm test
 
 import assert from "node:assert/strict";
 import { beforeEach, describe, test } from "node:test";

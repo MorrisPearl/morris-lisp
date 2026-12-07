@@ -43,6 +43,7 @@ HOW THE CODE IS ORGANIZED
     lisp_maps.py          census-shapes, plot-map  (maps, from the Census's boundary files)
     lisp_csv.py           load-csv, write-columns-csv
     lisp_sqlite.py        sqlite-open, sqlite-query, sqlite-write-table, ...
+    lisp_cloud_database.py  cloud-database (the database of market history on Cloudflare, read through sqlite-open)
     lisp_http.py          http-get-json, http-get-csv, ... (downloads from any web API)
     lisp_fred.py          fred-table                       (downloads from FRED)
     lisp_nyfed.py         nyfed-rates, nyfed-rate-details  (the New York Fed's SOFR, EFFR, ...)

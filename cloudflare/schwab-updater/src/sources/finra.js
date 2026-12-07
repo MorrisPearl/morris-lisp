@@ -3,6 +3,7 @@
 
 import { FINRA_API_URL, FINRA_PAGE_SIZE, FINRA_TOKEN_URL, FIRST_RUN_YEARS, ROWS_PER_STATEMENT, TBA_MARGIN_DAYS } from "../config.js";
 import { addDays, addMonths, addYears } from "../dates.js";
+import { bumpVersion } from "../store.js";
 import { getText, numberOrNull } from "./series.js";
 
 // FINRA's name for each statistic (in lower case), and the column that holds it, in the order of the table's columns.
@@ -102,7 +103,7 @@ async function updateRange(db, token, from, to) {
     statements.push(db.prepare(`INSERT OR REPLACE INTO tba_prices (${COLUMNS.join(", ")}) SELECT ${picks} FROM json_each(?1)`)
       .bind(JSON.stringify(rows.slice(start, start + ROWS_PER_STATEMENT))));
   }
-  await db.batch(statements);
+  await db.batch([...statements, bumpVersion(db)]);
   return rows.length;
 }
 

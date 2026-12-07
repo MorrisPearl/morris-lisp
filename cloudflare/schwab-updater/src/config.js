@@ -20,6 +20,10 @@ export const DIVIDEND_BATCH = 400;          // how many stocks one request for d
 export const YEARS_OF_PRICES = { weekly: 3, monthly: 2 };
 export const FREQUENCIES = ["weekly", "monthly"];
 
+// Each stock's return over a year (the table stock_returns), asked for again once a week: the year ends on the last day of the last whole week.
+export const RETURNS_YEARS = 1;
+export const RETURNS_ROWS_PER_STATEMENT = 200;   // how many rows one INSERT of a batch carries (a statement may be only 100 KB long)
+
 // How a day's update (a Workflow) goes on from one batch to the next.
 export const MAX_BATCHES_PER_DAY = 400;     // far more than the 100 or so that a whole fresh set of prices takes
 export const WAIT_WHEN_BUSY = "30 seconds"; // another run has the lock
@@ -54,6 +58,15 @@ export const RUNS_KEPT = 500;                                 // how many lines 
 export const RUNS_SHOWN = 12;
 
 export const MARKET_TIME_ZONE = "America/New_York";
+
+// The read-only API that serves the database to the Lisp programs (api.js). Every write to the data bumps the setting DATA_VERSION_SETTING in the same
+// transaction, so that a program that reads a big answer a page at a time can tell that nothing changed in between.
+export const DATA_VERSION_SETTING = "data_version";
+export const API_PAGE_CELLS = 300000;         // the values (rows times columns) one answer carries at most
+export const API_MAX_PARAMETERS = 100;        // D1 binds no more than this many values to a statement
+export const API_MAX_COLUMNS = 100;           // json_array takes no more than this many
+export const API_MAX_SQL_CHARACTERS = 100000; // D1's limit for a statement
+export const API_HIDDEN_PREFIX = "cloud_";    // the tables the updater keeps for itself (the Schwab tokens among them) are never served
 
 // How the dates of Schwab's weekly and monthly prices are put in the database. A period is named by its first day (a Monday, or the first of a month).
 export const TABLE_OF = {

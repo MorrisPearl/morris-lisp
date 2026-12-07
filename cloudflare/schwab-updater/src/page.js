@@ -66,6 +66,12 @@ function pricesRow(label, progress) {
   return `<tr><td>${label}</td><td>through ${escapeHtml(progress.last)}</td><td>${state}</td></tr>`;
 }
 
+function returnsRow(progress) {
+  const behind = progress.stocks - progress.asked;
+  const state = behind === 0 ? "up to date" : `${behind.toLocaleString("en-US")} of ${progress.stocks.toLocaleString("en-US")} stocks behind`;
+  return `<tr><td>Returns over a year</td><td>ending ${escapeHtml(progress.end)}</td><td>${state}</td></tr>`;
+}
+
 export function statusPage(summary, nowSeconds, flash = "") {
   const runs = summary.runs.map((run) =>
     `<tr><td class="small">${escapeHtml(atMarketTime(Date.parse(run.started) / MILLISECONDS_PER_SECOND))}</td><td>${escapeHtml(run.what)}</td><td>${escapeHtml(run.result)}</td></tr>`).join("");
@@ -77,6 +83,7 @@ export function statusPage(summary, nowSeconds, flash = "") {
     <table>
       ${pricesRow("Weekly prices", summary.prices.weekly)}
       ${pricesRow("Monthly prices", summary.prices.monthly)}
+      ${returnsRow(summary.returns)}
       <tr><td>Dividends</td><td colspan="2">${summary.dividendsDay ? "asked for on " + escapeHtml(summary.dividendsDay) : "not yet"}</td></tr>
     </table>
     <p><form method="post" action="/run"><button>Start an update now</button></form>
