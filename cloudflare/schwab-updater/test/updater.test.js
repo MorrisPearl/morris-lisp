@@ -245,6 +245,39 @@ describe("the updates", () => {
     assert.deepEqual(status.returns, { end: "2026-11-29", stocks: 5, asked: 5 });
   });
 
+  test("the page says, for each kind of data, its earliest and latest day and its rows, and how it stands", async () => {
+    await signIn();
+    await runUntilDone(SATURDAY);
+    const cookie = (await loginCookie(env, clockNow.getTime())).split(";")[0];
+    const status = await (await worker.fetch(new Request("https://updater.example/status.json", { headers: { Cookie: cookie } }), env)).json();
+    const kinds = Object.fromEntries(status.coverage.map((kind) => [kind.key, kind]));
+    const direct = db.sqlite.prepare("SELECT MIN(period) AS first, MAX(period) AS last, COUNT(*) AS rows FROM weekly_prices").get();
+    assert.deepEqual({ first: kinds.weekly.first, last: kinds.weekly.last, rows: kinds.weekly.rows }, { ...direct });
+    assert.equal(kinds.weekly.first, "2023-11-20");
+    assert.equal(kinds.weekly.last, "2026-11-23");
+    assert.equal(kinds.monthly.last, "2026-11-01");
+    assert.equal(kinds.returns.last, "2026-11-27");
+    assert.equal(kinds.returns.rows, 5);
+    assert.equal(kinds.dividends.rows, 3);
+    assert.deepEqual({ first: kinds.tba.first, rows: kinds.tba.rows }, { first: null, rows: 0 }, "a kind with nothing yet");
+    assert.deepEqual([kinds["treasury-par"].first, kinds["treasury-par"].last, kinds["treasury-par"].rows], ["2026-12-01", "2026-12-01", 1]);
+    assert.ok(kinds.sofr && kinds["freddie-mac-mortgage-rate"], "each series is a kind of its own");
+
+    const page = await (await worker.fetch(new Request("https://updater.example/", { headers: { Cookie: cookie } }), env)).text();
+    assert.match(page, /<th>Earliest<\/th><th>Latest<\/th>/);
+    assert.match(page, /<td>Weekly prices<\/td><td>2023-11-20<\/td><td>2026-11-23<\/td><td class="number">[\d,]+<\/td>/);
+    assert.match(page, /<td>TBA prices \(FINRA\)<\/td><td>none<\/td><td>none<\/td>/);
+    assert.match(page, /up to date, through 2026-11-23/);
+    assert.match(page, /asked for on 2026-12-05/);
+  });
+
+  test("the lines of a day's update are one to a line on the page", async () => {
+    db.sqlite.prepare("INSERT INTO cloud_runs (started, what, result) VALUES ('2026-12-05T11:00:00Z', 'daily update', 'Treasury par yields: 140 yields from 2026-11-20; SOFR: 49 rates <b>from</b> 2026-11-23')").run();
+    const cookie = (await loginCookie(env, clockNow.getTime())).split(";")[0];
+    const page = await (await worker.fetch(new Request("https://updater.example/", { headers: { Cookie: cookie } }), env)).text();
+    assert.match(page, /Treasury par yields: 140 yields from 2026-11-20<br>SOFR: 49 rates &lt;b&gt;from&lt;\/b&gt; 2026-11-23/);
+  });
+
   test("each write to the data adds one to the data version, in the same transaction", async () => {
     await signIn();
     const version = () => Number(db.sqlite.prepare("SELECT value FROM cloud_settings WHERE key = 'data_version'").get()?.value || 0);

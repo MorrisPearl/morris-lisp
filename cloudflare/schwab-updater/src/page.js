@@ -4,7 +4,7 @@ import { MARKET_TIME_ZONE, MILLISECONDS_PER_SECOND, SECONDS_PER_DAY, WARN_WHEN_D
 
 const STYLE = `
   :root { color-scheme: light dark; --good: #1a7f37; --warn: #9a6700; --bad: #cf222e; --line: #8884; }
-  body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 0 auto; padding: 1rem 16px 3rem; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 56rem; margin: 0 auto; padding: 1rem 16px 3rem; }
   h1 { font-size: 1.4rem; } h2 { font-size: 1.1rem; margin-top: 2rem; }
   .box { border: 1px solid var(--line); border-radius: 8px; padding: 0.75rem 1rem; margin: 0.75rem 0; }
   .good { border-left: 6px solid var(--good); } .warn { border-left: 6px solid var(--warn); } .bad { border-left: 6px solid var(--bad); }
@@ -13,6 +13,7 @@ const STYLE = `
   .primary { background: #0969da; color: white; border-color: #0969da; }
   table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid var(--line); }
   .small { font-size: 0.85rem; opacity: 0.8; } input { font: inherit; padding: 0.4rem; }
+  .number { text-align: right; } td { vertical-align: top; } .scroll { overflow-x: auto; }
   form { display: inline; }
 `;
 
@@ -60,32 +61,45 @@ function signInBox(signIn, nowSeconds) {
     Signing in again starts another 7 days.<p>${button}</p></div>`;
 }
 
-function pricesRow(label, progress) {
-  const behind = progress.stocks - progress.asked;
-  const state = behind === 0 ? "up to date" : `${behind.toLocaleString("en-US")} of ${progress.stocks.toLocaleString("en-US")} stocks behind`;
-  return `<tr><td>${label}</td><td>through ${escapeHtml(progress.last)}</td><td>${state}</td></tr>`;
+function countText(number) {
+  return Number(number).toLocaleString("en-US");
 }
 
-function returnsRow(progress) {
-  const behind = progress.stocks - progress.asked;
-  const state = behind === 0 ? "up to date" : `${behind.toLocaleString("en-US")} of ${progress.stocks.toLocaleString("en-US")} stocks behind`;
-  return `<tr><td>Returns over a year</td><td>ending ${escapeHtml(progress.end)}</td><td>${state}</td></tr>`;
+/** How a kind of data stands, as the page says it: whether the stocks are all up to date, or when it was last asked for; nothing for the market series. */
+function statusOf(key, summary) {
+  const progress = key === "weekly" || key === "monthly" ? summary.prices[key] : key === "returns" ? summary.returns : null;
+  if (progress) {
+    const behind = progress.stocks - progress.asked;
+    const through = key === "returns" ? `the year ending ${progress.end}` : `through ${progress.last}`;
+    return behind === 0 ? `up to date, ${through}` : `${countText(behind)} of ${countText(progress.stocks)} stocks behind (${through})`;
+  }
+  if (key === "dividends") return summary.dividendsDay ? `asked for on ${summary.dividendsDay}` : "not yet asked for";
+  return "";
+}
+
+/** The table of what the database has: for each kind of data, its earliest and latest day, how many rows, and how it stands. */
+function coverageTable(summary) {
+  const rows = summary.coverage.map((kind) => "<tr>" + [
+    `<td>${escapeHtml(kind.name)}</td>`, `<td>${escapeHtml(kind.first ?? "none")}</td>`, `<td>${escapeHtml(kind.last ?? "none")}</td>`,
+    `<td class="number">${countText(kind.rows)}</td>`, `<td class="small">${escapeHtml(statusOf(kind.key, summary))}</td>`,
+  ].join("") + "</tr>").join("");
+  return `<table><tr><th>Data</th><th>Earliest</th><th>Latest</th><th class="number">Rows</th><th>Status</th></tr>${rows}</table>`;
+}
+
+/** The result of an update, a part to a line: "Treasury par yields: 140 yields from 2026-11-20; SOFR ...". */
+function resultLines(result) {
+  return String(result).split("; ").map(escapeHtml).join("<br>");
 }
 
 export function statusPage(summary, nowSeconds, flash = "") {
   const runs = summary.runs.map((run) =>
-    `<tr><td class="small">${escapeHtml(atMarketTime(Date.parse(run.started) / MILLISECONDS_PER_SECOND))}</td><td>${escapeHtml(run.what)}</td><td>${escapeHtml(run.result)}</td></tr>`).join("");
+    `<tr><td class="small">${escapeHtml(atMarketTime(Date.parse(run.started) / MILLISECONDS_PER_SECOND))}</td><td>${escapeHtml(run.what)}</td><td>${resultLines(run.result)}</td></tr>`).join("");
   return layout("Schwab updater", `
     <h1>Schwab updater</h1>
     ${flash ? `<p class="box">${escapeHtml(flash)}</p>` : ""}
     ${signInBox(summary.signIn, nowSeconds)}
-    <h2>The data</h2>
-    <table>
-      ${pricesRow("Weekly prices", summary.prices.weekly)}
-      ${pricesRow("Monthly prices", summary.prices.monthly)}
-      ${returnsRow(summary.returns)}
-      <tr><td>Dividends</td><td colspan="2">${summary.dividendsDay ? "asked for on " + escapeHtml(summary.dividendsDay) : "not yet"}</td></tr>
-    </table>
+    <h2>What the database has</h2>
+    <div class="scroll">${coverageTable(summary)}</div>
     <p><form method="post" action="/run"><button>Start an update now</button></form>
        <span class="small">An update also starts by itself every morning. It asks Schwab about the stocks that are behind, a few at a time.</span></p>
     <h2>Recent updates</h2>

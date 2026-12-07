@@ -137,7 +137,7 @@ to see how far it is. After that, one starts every morning; sign in again once a
   `cloud_runs`; anything else that ever serves this database to other programs must not either.
 * **The returns** are the biggest job of a week (about as many requests to Schwab as the weekly prices), so on a Monday the update takes two hours or so,
   and the stocks' returns come last, after the prices. Their year ends on the last day of the last whole week, so every stock has the same year.
-* The page shows the log of recent updates. `GET /status.json` gives the same as data.
+* The page shows, for each kind of data, its earliest and latest day, its rows and how it stands (`src/coverage.js`), and the log of recent updates, a line to each source. `GET /status.json` gives the same as data.
 * To change the time of the morning update, change `crons` in `wrangler.toml` (it is in UTC) and deploy again.
 
 ## Trying it without Cloudflare
@@ -160,6 +160,7 @@ file, and the Lisp interpreter's own tests (`lisp_interp/tests/test_cloud_databa
 | `src/updates.js` | which stocks are behind, asking Schwab, saving the answers |
 | `src/schwab.js` | signing in, the encrypted tokens, asking Schwab |
 | `src/market.js`, `src/sources/` | FINRA, the Treasury, the New York Fed, FRED, and the current coupons |
+| `src/coverage.js` | what the database has of each kind of data: earliest day, latest day, rows |
 | `src/returns.js` | each stock's return over a year, with its market cap and dividend |
 | `src/api.js`, `src/readonly.js` | the read-only API, and the check that a statement only reads |
 | `src/shared.js` | what the jobs that ask Schwab share: pacing, the kinds of error |

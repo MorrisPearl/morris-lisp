@@ -9,6 +9,7 @@
 
 import { DIVIDEND_BATCH, FREQUENCIES, MILLISECONDS_PER_SECOND, TABLE_OF, YEARS_OF_PRICES } from "./config.js";
 import { dayOfMilliseconds, endOfPeriod, firstPeriod, lastWholePeriod, marketToday, milliseconds } from "./dates.js";
+import { coverage } from "./coverage.js";
 import { returnsEnd, returnsProgress, returnsStocksBehind, updateReturns } from "./returns.js";
 import { SignInError, accessToken, schwabGet, signInStatus } from "./schwab.js";
 import { STOCKS_WHERE, callsPerBatch, inParallel, kindOfError, marketDataSymbol, pause } from "./shared.js";
@@ -249,6 +250,7 @@ export async function summary(env, now = new Date()) {
     prices,
     returns: { end: returnsEnd(today), ...(await returnsProgress(env.DB, returnsEnd(today))) },
     dividendsDay: await getSetting(env.DB, DIVIDENDS_DAY_SETTING),
+    coverage: await coverage(env.DB),
     runs: await recentRuns(env.DB),
   };
 }
