@@ -65,6 +65,11 @@ export function endOfPeriod(frequency, firstDay) {
   return frequency === "weekly" ? addDays(firstDay, DAYS_IN_WEEK - 1) : addDays(addMonths(firstDay, 1), -1);
 }
 
+/** The first day of the period after the one that starts on firstDay. */
+export function nextPeriod(frequency, firstDay) {
+  return addDays(endOfPeriod(frequency, firstDay), 1);
+}
+
 /** The milliseconds since 1970 of the start of a day (UTC), as Schwab's price history takes them. */
 export function milliseconds(day) {
   return toDate(day).getTime();

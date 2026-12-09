@@ -265,9 +265,9 @@ describe("the updates", () => {
 
     const page = await (await worker.fetch(new Request("https://updater.example/", { headers: { Cookie: cookie } }), env)).text();
     assert.match(page, /<th>Earliest<\/th><th>Latest<\/th>/);
-    assert.match(page, /<td>Weekly prices<\/td><td>2023-11-20<\/td><td>2026-11-23<\/td><td class="number">[\d,]+<\/td>/);
+    assert.match(page, /<td>Weekly prices<\/td><td>2023-11-20<\/td><td>2026-11-29<\/td><td class="number">[\d,]+<\/td>/);
     assert.match(page, /<td>TBA prices \(FINRA\)<\/td><td>none<\/td><td>none<\/td>/);
-    assert.match(page, /up to date, through 2026-11-23/);
+    assert.match(page, /up to date \(whole weeks only; the one starting 2026-11-30 is not over\)/);
     assert.match(page, /asked for on 2026-12-05/);
   });
 

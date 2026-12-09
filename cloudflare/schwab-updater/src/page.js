@@ -1,6 +1,7 @@
 // The two pages: the password, and the page that says how the updates stand and has the buttons.
 
 import { MARKET_TIME_ZONE, MILLISECONDS_PER_SECOND, SECONDS_PER_DAY, WARN_WHEN_DAYS_LEFT } from "./config.js";
+import { endOfPeriod, nextPeriod } from "./dates.js";
 
 const STYLE = `
   :root { color-scheme: light dark; --good: #1a7f37; --warn: #9a6700; --bad: #cf222e; --line: #8884; }
@@ -65,22 +66,29 @@ function countText(number) {
   return Number(number).toLocaleString("en-US");
 }
 
-/** How a kind of data stands, as the page says it: whether the stocks are all up to date, or when it was last asked for; nothing for the market series. */
+/** How a kind of data stands, as the page says it: whether the stocks are all up to date, or when it was last asked for; nothing for the market series.
+ *  Prices are kept for whole weeks and months only, so the week or month that is not over yet is not there, and the page says so. */
 function statusOf(key, summary) {
   const progress = key === "weekly" || key === "monthly" ? summary.prices[key] : key === "returns" ? summary.returns : null;
   if (progress) {
     const behind = progress.stocks - progress.asked;
-    const through = key === "returns" ? `the year ending ${progress.end}` : `through ${progress.last}`;
-    return behind === 0 ? `up to date, ${through}` : `${countText(behind)} of ${countText(progress.stocks)} stocks behind (${through})`;
+    const wholePeriods = key === "returns" ? `the year ending ${progress.end}` : `whole ${key === "weekly" ? "weeks" : "months"} only; the one starting ${nextPeriod(key, progress.last)} is not over`;
+    return behind === 0 ? `up to date (${wholePeriods})` : `${countText(behind)} of ${countText(progress.stocks)} stocks behind (${wholePeriods})`;
   }
   if (key === "dividends") return summary.dividendsDay ? `asked for on ${summary.dividendsDay}` : "not yet asked for";
   return "";
 }
 
+/** The last day a kind of data covers: for prices by the week or the month, the last day of the last whole one (a week is named in the table for its Monday). */
+function lastDay(kind) {
+  const isPeriod = kind.key === "weekly" || kind.key === "monthly";
+  return kind.last && isPeriod ? endOfPeriod(kind.key, kind.last) : kind.last;
+}
+
 /** The table of what the database has: for each kind of data, its earliest and latest day, how many rows, and how it stands. */
 function coverageTable(summary) {
   const rows = summary.coverage.map((kind) => "<tr>" + [
-    `<td>${escapeHtml(kind.name)}</td>`, `<td>${escapeHtml(kind.first ?? "none")}</td>`, `<td>${escapeHtml(kind.last ?? "none")}</td>`,
+    `<td>${escapeHtml(kind.name)}</td>`, `<td>${escapeHtml(kind.first ?? "none")}</td>`, `<td>${escapeHtml(lastDay(kind) ?? "none")}</td>`,
     `<td class="number">${countText(kind.rows)}</td>`, `<td class="small">${escapeHtml(statusOf(kind.key, summary))}</td>`,
   ].join("") + "</tr>").join("");
   return `<table><tr><th>Data</th><th>Earliest</th><th>Latest</th><th class="number">Rows</th><th>Status</th></tr>${rows}</table>`;
