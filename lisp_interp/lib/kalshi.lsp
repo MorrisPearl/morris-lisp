@@ -94,10 +94,11 @@ itself)."
   (not (= x x)))
 
 (define (kalshi--number value)
-  "A number from Kalshi, which writes most of them as text (\"0.6900\"): NaN where there is none."
+  "A number from Kalshi, which writes most of them as text (\"0.6900\"): NaN where there is none, or where the text
+isn't a number (some old markets were settled on a word, \"No\", or a range, \"70° to 71°\")."
   (cond ((number? value) value)
         ((or (null? value) (equal? value "")) nan)
-        (else (string->number value))))
+        (else (catch-error (string->number value) (message) nan))))
 
 ; ---------------------------------------------------------------------------
 ; 2. Markets

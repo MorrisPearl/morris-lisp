@@ -159,6 +159,12 @@ class TestMarkets(KalshiTestCase):
         self.assertEqual(self.show('(kalshi--event-day "HIGHNY-21AUG06")'), "2021-08-06")
         self.assertEqual(self.show('(kalshi--event-day "KXFED-SOMETHING")'), "()")
 
+    def test_text_that_isnt_a_number_is_nan(self):
+        self.assertEqual(self.run_lisp('(kalshi--number "0.6900")'), 0.69)
+        self.assertTrue(math.isnan(self.run_lisp('(kalshi--number "No")')))
+        self.assertTrue(math.isnan(self.run_lisp('(kalshi--number "70° to 71°")')))
+        self.assertTrue(math.isnan(self.run_lisp("(kalshi--number '())")))
+
     def test_the_fee_is_largest_at_fifty_cents(self):
         self.assertAlmostEqual(self.run_lisp("(kalshi-fee 0.5)"), 0.0175)
         self.assertAlmostEqual(self.run_lisp("(kalshi-fee 0.1)"), 0.0063)

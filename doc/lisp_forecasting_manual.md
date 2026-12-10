@@ -313,12 +313,22 @@ how the number is given (1 for whole degrees, 0.1 for a figure such as the CPI's
 **Fees.** Kalshi charges a taker 0.07 × price × (1 - price) per contract -- 1.75 cents at 50 cents, less toward either end -- rounded up
 to the cent on each order. An edge here is what is left after the fee.
 
-**The weather.** A forecast of tomorrow's high is off by a couple of degrees, and by how much and which way depends on the place and the
-season: Open-Meteo's forecasts for Central Park, in the autumn of 2026, ran about two degrees low. So the chance of each range is worked out
-as `empirical-bins` does it: the forecast plus each error of the same forecasts on the days before (by default, the last 90) is one of the
-numbers it may turn out to be, each as likely as the others. The forecasts are [Open-Meteo](https://open-meteo.com)'s (free, no key), for
-the weather station the market is settled on; what the numbers turned out to be are the markets' own settled values. The stations of the
-series of daily highs and lows of 20 cities are in `weather-stations`.
+**The weather.** A forecast of tomorrow's high is off by a couple of degrees, and by how much and which way depends on the place, the
+season, and the forecast: Open-Meteo's single best forecast for Central Park, in the autumn of 2026, ran about two degrees low. Nine
+weather models' forecasts are combined (`weather-models`): the United States' GFS, its National Blend of Models, and its HRRR (for the
+next two days), Europe's ECMWF, Germany's ICON, Canada's GEM, Japan's JMA, France's ARPEGE, and the UK Met Office's. Each was made its own
+way, so their errors are partly their own, and an average of them is nearer than any one. Each model is corrected by its **bias** -- how
+far off it was on average on the days before (by default, the last 90) -- and given a **weight** of one over the variance of its errors
+once the bias is taken out, so a model whose errors are steady counts for more. The combined forecast is the weighted average of the
+corrected ones, and the chance of each range is worked out as `empirical-bins` does it: the combined forecast plus each error it made on
+the days before is one of the numbers it may turn out to be, each as likely as the others. Over the year to December 2026 in Central Park,
+the combined forecast made the day before missed by 2.5 degrees, as a rule (the root of the mean square), and Open-Meteo's single best
+model by 3.5.
+
+The forecasts are [Open-Meteo](https://open-meteo.com)'s (free, no key), for the weather station the market is settled on; what the
+numbers turned out to be are the markets' own settled values. The stations of the series of daily highs and lows of 20 cities are in
+`weather-stations`. Forecasts of the past are always ones made a day ahead: Open-Meteo also keeps the latest forecast of each hour, but
+for the afternoon that is a run made after the morning, with hindsight a trader in the morning didn't have.
 
 **On the day itself, the market knows more.** By the afternoon, the day's high so far has been seen, and the market's prices follow it; a
 forecast made in the morning doesn't. So compare tomorrow's markets, not today's.
@@ -330,27 +340,36 @@ last couple of months). `kalshi-market-list` gives the same as a list of `kalshi
 settled market Kalshi keeps (back to 2021 for New York's highs), from its historical records too. `(kalshi-get path [parameters])` is
 any request of Kalshi's API (https://docs.kalshi.com), as `http-get-json` would make it.
 
-#### `(kalshi-weather-compare series [:day d :days 90 :lead l])`
-The markets of a day (tomorrow, unless `:day` says) beside the chances the forecast gives them: a table of `ticker`, `range`, `yes-bid`,
+#### `(weather-model-weights series [:day d :days 90 :lead 1 :models m])`
+How the models are combined for a day (tomorrow, unless `:day` says): a table of each model's latest forecast of the day, its `bias` and
+the `spread` of its errors (their standard deviation once the bias is taken out) on the `:days` days before, its `corrected` forecast,
+and its `weight %`; and a last row, `combined`, with the combined forecast and the spread of its errors. `(weather-model-forecasts
+series day)` is each model's latest forecast of a day, and `(weather-model-history series start end)` the forecasts each made a day
+ahead, as hash tables. `:models` is `weather-models`, a list of some of them, or `weather-single-model` (Open-Meteo's own pick of the
+best one); `weather-forecast`, `weather-forecast-history`, and `weather-forecast-errors` are that one model's.
+
+#### `(kalshi-weather-compare series [:day d :days 90 :lead l :models m])`
+The markets of a day (tomorrow, unless `:day` says) beside the chances the forecasts give them: a table of `ticker`, `range`, `yes-bid`,
 `yes-ask`, `chance %`, `buy yes edge %` (the chance less the ask and the fee), and `buy no edge %` (the bid less the chance and the fee:
-buying no at one less the bid is selling yes at the bid). Positive is in your favor. It shows first the forecast and how far the
-forecasts of the last `:days` days were off. `:lead` is how many days ahead the forecasts are: 1 for a day after today (the default for
+buying no at one less the bid is selling yes at the bid). Positive is in your favor. It shows first the combined forecast and how far
+it was off on the last `:days` days. `:lead` is how many days ahead the forecasts are: 1 for a day after today (the default for
 one), 0 for today.
 
 <!-- not run by the tests: it reads Kalshi's and Open-Meteo's prices and forecasts of today -->
 ```lisp
 (kalshi-markets "KXHIGHNY")
-(weather-forecast-errors "KXHIGHNY" :days 30)        ; how far off the forecasts were, day by day
+(weather-model-weights "KXHIGHNY")                   ; tomorrow's forecasts, and how they are combined
 (kalshi-weather-compare "KXHIGHNY")                  ; tomorrow's markets
 ```
 
-#### `(kalshi-weather-backtest series :from d :to d [:lead 1 :hour 12 :days 90 :edge 0.03])`
+#### `(kalshi-weather-backtest series :from d :to d [:lead 1 :hour 12 :days 90 :edge 0.03 :models m])`
 What trading on those chances would have made, on each day from `:from` to `:to`: for each day, the markets' bids and asks at `:hour`
 (local standard time) `:lead` days before it -- noon the day before, by default -- from Kalshi's hourly prices; the chances from the
-forecast of the day made `:lead` days ahead and the errors of the forecasts of the `:days` days before (those settled by then); and a trade
+models' combined forecast of the day, made a day ahead, and the errors it made on the `:days` days before (those settled by then); and a
+trade
 of one contract on each market whose edge after the fee is more than `:edge` (3 cents). A `weather-backtest` struct, whose
-`weather-backtest-summary` (displayed too) has the days, the markets priced, the **Brier scores** of the forecast's chances and of the
-market's (the middle of its bid and ask), the trades, how many won, and the profit; `weather-backtest-trades` has each trade (day, ticker,
+`weather-backtest-summary` (displayed too) has the days, the markets priced, the **Brier scores** of the forecast's chances, of the
+market's (the middle of its bid and ask), and of the average of the two, the trades, how many won, and the profit; `weather-backtest-trades` has each trade (day, ticker,
 range, side, price, chance, outcome, profit), and `weather-backtest-markets` every market priced. Kalshi answers a few requests a second
 and refuses more (they are tried again, after a wait), so a year of days takes a quarter of an hour the first time; the prices are kept for
 30 days, so it is quick again after that.
@@ -361,25 +380,36 @@ and refuses more (they are tried again, after a wait), so a year of days takes a
 (weather-backtest-trades test)
 ```
 
-The Brier scores say which chances were better, the forecast's or the market's; only if the forecast's are better is there anything to
-trade on, and then the profit says whether it is enough to pay the fees and the spread.
+The Brier scores say which chances were better, the forecast's or the market's. The average of the two is the telling one: it is better
+than the market's alone only if the forecast knows something the market doesn't. Then the profit says whether that is enough to pay the
+fees and the spread.
 
-**What it showed** (run on December 10, 2026, for the year from December 1, 2025; one contract a trade):
+**What it showed** (run on December 10, 2026, for the year from December 1, 2025; one contract a trade, bought at noon the day before
+when the edge after the fee was more than 3 cents):
 
-| Series, when decided | Days | Brier: forecast | Brier: market | Trades | Profit | A trade |
+| Series | Brier: forecast | Brier: market | Brier: half and half | Trades | Profit | A trade |
 |---|---|---|---|---|---|---|
-| New York, noon the day before, edge 3 cents | 373 | 0.153 | 0.118 | 1,390 | -$13.35 | -1.0 cents |
-| New York, noon the day before, edge 10 cents | 373 | 0.153 | 0.118 | 825 | -$8.80 | -1.1 cents |
-| New York, 9 am the same day | 373 | 0.200 | 0.131 | 1,485 | -$27.90 | -1.9 cents |
-| Chicago, noon the day before, edge 3 cents | 373 | 0.145 | 0.121 | 1,541 | +$1.49 | 0.0 cents |
+| New York | 0.133 | 0.118 | 0.121 | 1,182 | +$0.69 | 0.1 cents |
+| Chicago | 0.125 | 0.121 | 0.120 | 1,268 | +$36.82 | 2.9 cents |
+| Austin | 0.126 | 0.117 | 0.117 | 1,200 | +$18.05 | 1.5 cents |
+| Denver | 0.120 | 0.116 | 0.114 | 1,294 | +$28.22 | 2.2 cents |
+| Philadelphia | 0.124 | 0.118 | 0.118 | 1,101 | +$6.31 | 0.6 cents |
+| Miami | 0.116 | 0.108 | 0.109 | 920 | +$7.14 | 0.8 cents |
+| Los Angeles | 0.127 | 0.115 | 0.117 | 1,203 | -$12.37 | -1.0 cents |
+| All seven | | | | 8,168 | +$84.86 | 1.0 cent |
 
-The market's chances were better than the forecast's every time, and the trades lost or broke even. Its traders use more than one
-model's forecast -- the ensembles, which run a model many times from slightly different starts, and the forecasts corrected for each
-station -- and by the morning of the day they have the night's observations. A first version of this test, which used Open-Meteo's
-latest forecast of each hour, made 7.5 cents a trade on the same day's markets; that forecast had been made later than 9 am, with
-hindsight, which is why the history of forecasts now never uses it. To find an edge, the forecast's Brier score has to beat the market's
-first: by using the ensembles, or by starting from the market's chances and moving them only where a forecast says something the market
-may not have seen.
+The market's own chances were better than the forecast's everywhere, but in Chicago and Denver the average of the two was better still,
+and in Austin and Philadelphia as good: there the models know a little the market doesn't. The trades made money in six cities of seven,
+about a cent a contract in all. New York and Chicago were looked at first, and the settings (noon the day before, 90 days, 3 cents) were
+chosen before any city's results; the other five cities were a test of them. A cent a contract is small, and within the luck of a year: the markets of a day
+move together, so the 8,168 trades are fewer independent ones than they look. Kalshi rounds its fee up to the cent on each order, which
+on an order of one contract costs about half a cent more than the fee counted here, and an order of more than the few hundred contracts
+offered at the best price pays more.
+
+With one model (`:models weather-single-model`), the same test lost: in New York, a Brier score of 0.153 against the market's 0.118, and
+1,390 trades that lost $13.35; on the same day's markets, at 9 am, $27.90 (with the nine models, $19.75). On the day itself the market
+has seen the night's and the morning's temperatures, and a forecast made the day before can't keep up. A first version of this test,
+which used Open-Meteo's latest forecast of each hour, made 7.5 cents a trade on the same day's markets: that forecast had hindsight.
 
 ## Where the numbers come from
 
