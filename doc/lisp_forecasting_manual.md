@@ -396,7 +396,7 @@ than the market's alone only if the forecast knows something the market doesn't.
 fees and the spread.
 
 **What it showed** (run on December 10, 2026, for the year from December 1, 2025; one contract a trade, bought at noon the day before
-when the edge after the fee was more than 3 cents):
+when the edge after the fee was more than 3 cents, with the fee not yet rounded up and no limit on what could be bought):
 
 | Series | Brier: forecast | Brier: market | Brier: half and half | Trades | Profit | A trade |
 |---|---|---|---|---|---|---|
@@ -416,6 +416,26 @@ chosen before any city's results; the other five cities were a test of them. A c
 move together, so the 8,168 trades are fewer independent ones than they look. Kalshi rounds its fee up to the cent on each order, which
 on an order of one contract costs about half a cent more than the fee counted here, and an order of more than the few hundred contracts
 offered at the best price pays more.
+
+**As Kalshi would charge it, and fill it.** With the fee rounded up to the cent on each order, and each order filled only as far as the
+contracts traded in the hour before, the same markets and chances (`weather-backtest-again`) gave, a contract:
+
+| Series | Orders of 1 | Orders of 10 | Orders of 100 |
+|---|---|---|---|
+| New York | -0.8 cents | -0.5 cents | -1.9 cents |
+| Chicago | 2.9 cents | 3.3 cents | 3.4 cents |
+| Austin | 2.6 cents | 2.7 cents | 2.5 cents |
+| Denver | 1.4 cents | 1.8 cents | 1.7 cents |
+| Philadelphia | -0.5 cents | -0.5 cents | -0.7 cents |
+| Miami | 0.6 cents | 0.8 cents | 1.0 cents |
+| Los Angeles | -1.4 cents | -1.1 cents | -0.7 cents |
+| All seven | +$45.69 on 6,592 contracts | +$576.57 on 62,795 | +$2,389.32 on 398,552 |
+
+The fee rounded up on an order of one contract leaves fewer trades worth making (6,592 of the 8,168), and about the same cents a
+contract; orders of ten pay the fee almost as charged on a hundred. Orders of a hundred were filled, as far as the hour's trading
+allows, to 398,552 contracts in the year -- about 1,100 a day across the seven cities -- for $2,389: a little over half a cent a contract.
+Four cities stayed ahead at every size and three behind, the same three as before. That is the size of the opportunity, if it is one:
+a few thousand dollars a year, and the hour's trading is a generous guide to what could have been bought at the best price.
 
 With one model (`:models weather-single-model`), the same test lost: in New York, a Brier score of 0.153 against the market's 0.118, and
 1,390 trades that lost $13.35; on the same day's markets, at 9 am, $27.90 (with the nine models, $19.75). On the day itself the market
