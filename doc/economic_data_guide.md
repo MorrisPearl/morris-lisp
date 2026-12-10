@@ -396,12 +396,14 @@ deposits. Functions: `fdic-find-bank`, `fdic-balance-sheet`,
 **Schwab**, a brokerage: what's in your accounts, quotes, and years of
 daily prices for any stock or ETF. It needs your account and a sign-in
 each week. Functions: `schwab-positions`, `schwab-accounts`,
-`schwab-quotes`, `schwab-price-history`.
+`schwab-quotes`, `schwab-quote-details`, `schwab-price-history`.
 
 **FINRA**, which oversees brokers and collects every trade in bonds
 through TRACE. It gives what agency mortgage-backed securities traded at
-each day, from the next morning. It needs a free account. Functions:
-`finra-tba-prices`, `finra-mbs-prices`, `finra-arm-prices`, `finra-get`;
+each day, from the next morning, and how the corporate bond market as a
+whole moved each day (but not the prices of single corporate bonds). It
+needs a free account. Functions: `finra-tba-prices`, `finra-mbs-prices`,
+`finra-arm-prices`, `finra-corporate-market`, `finra-get`, `finra-datasets`;
 and `finra-tba-update`, which keeps a SQLite database of the TBA prices
 since 2016 up to date.
 

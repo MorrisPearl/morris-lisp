@@ -6919,7 +6919,7 @@ The Python files:
 | `lisp_bea.py` | `bea-series`, `bea-nipa`, `bea-regional`, `bea-get`, ...: the national and regional accounts from the Bureau of Economic Analysis |
 | `lisp_tastytrade.py` | `tastytrade-get`, `tastytrade-quotes`, `tastytrade-option-chain`, ... (data from tastytrade; read only) |
 | `lisp_alpha_vantage.py` | `alpha-vantage-dividends`, `alpha-vantage-price`, `alpha-vantage-estimates`: a stock's dividends, its latest price, and analysts' estimates, from Alpha Vantage, through `lisp_http.py` |
-| `lisp_finra.py` | `finra-tba-prices`, `finra-mbs-prices`, `finra-arm-prices`, `finra-get`: agency MBS prices reported to FINRA's TRACE; `finra-short-interest`: the shares of a stock sold short |
+| `lisp_finra.py` | `finra-tba-prices`, `finra-mbs-prices`, `finra-arm-prices`, `finra-get`, `finra-datasets`: agency MBS prices reported to FINRA's TRACE, and FINRA's other datasets; `finra-corporate-market`: the corporate bond market each day; `finra-short-interest`: the shares of a stock sold short |
 | `lisp_sec_insiders.py` | `sec-insider-trades`: what a company's officers, directors, and large owners bought and sold (Form 4) |
 | `lisp_google.py` | `google-login`, `google-sheet`: tables sent to a new Google spreadsheet |
 | `lisp_financial_model.py` | `three-statement-model`: a company's three statements from the SEC, forecast by formulas, in a new Google spreadsheet |

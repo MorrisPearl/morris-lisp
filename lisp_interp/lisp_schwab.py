@@ -59,6 +59,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+import zoneinfo
 
 from lisp_core import (
     Keyword, LispDate, LispError, LispHashTable, LispString, LispVector, NIL, Pair, date_argument, keyword_options,
@@ -530,6 +531,70 @@ def schwab_quotes(credentials_path, symbols):
         rows.append((symbol, found.get("reference", {}).get("description", ""))
                     + tuple(number(quote.get(field)) for _, field in QUOTE_FIELDS))
     return table_from_tuples(rows, ["symbol", "description"] + [name for name, _ in QUOTE_FIELDS])
+
+
+MARKET_TIME_ZONE = zoneinfo.ZoneInfo("America/New_York")
+MARKET_OPENS = datetime.time(9, 30)
+MARKET_CLOSES = datetime.time(16, 0)
+SATURDAY = 5                            # (datetime's weekday: Monday is 0)
+MILLISECONDS_PER_SECOND = 1000
+QUOTES_AT_ONCE = 100                    # how many symbols are asked for in one request
+
+
+def quoted_in_market_hours(quote):
+    """Whether a Schwab quote's bid and ask are real ones: quoted while the market was open (9:30 to 4, New York time,
+    on a weekday), with shares bid and offered. Outside those hours they are placeholders -- 0.0001 and 2,000 over the
+    counter, a dollar or more either side of the price on Nasdaq -- that say nothing of the spread."""
+    milliseconds = quote.get("quoteTime")
+    if not isinstance(milliseconds, (int, float)) or not quote.get("bidSize") or not quote.get("askSize"):
+        return False
+    when = datetime.datetime.fromtimestamp(milliseconds / MILLISECONDS_PER_SECOND, MARKET_TIME_ZONE)
+    return when.weekday() < SATURDAY and MARKET_OPENS <= when.time() < MARKET_CLOSES
+
+
+def schwab_day(text):
+    """A day from Schwab's answer ("2026-12-01T00:00:00Z"), or None."""
+    return text[:10] if isinstance(text, str) and len(text) >= 10 else None
+
+
+QUOTE_DETAIL_COLUMNS = ["symbol", "description", "asset-type", "last", "bid", "ask", "average-volume", "shares",
+                        "payments-a-year", "paid-a-year", "ex-date", "pay-date", "next-ex-date", "next-pay-date"]
+
+
+def schwab_quote_details(credentials_path, symbols):
+    """(schwab-quote-details creds symbols) -- quotes with what Schwab knows of each security besides its price: a
+    table of symbol, description, asset-type (Schwab's: "COE" a common stock, "PRF" a preferred stock or a note listed
+    as one, "ETF", ...), last, bid and ask (NaN outside market hours, when Schwab's are placeholders), average-volume
+    (shares a day, over 10 days), shares (outstanding), payments-a-year and paid-a-year (the dividend or interest a
+    year, in dollars a share), ex-date and pay-date (of the latest payment declared, which may be still to come) and
+    next-ex-date and next-pay-date (of the one after it): one who buys on or after an ex-date doesn't get that
+    payment. A note listed on an exchange (a "baby bond") is one of Schwab's "PRF"s, and its description has its
+    maturity: "FORD MOTOR CO 6.2% ... 06/01/2059 PFD Callable". A symbol Schwab doesn't know is left out."""
+    who = "schwab-quote-details"
+    wanted = text_list(symbols, who, "the symbols")
+    rows = []
+    for start in range(0, len(wanted), QUOTES_AT_ONCE):
+        asked = wanted[start:start + QUOTES_AT_ONCE]
+        answer = api_get(credentials_path, "/marketdata/v1/quotes", who,
+                         {"symbols": ",".join(market_data_symbol(s) for s in asked),
+                          "fields": "quote,reference,fundamental"}) or {}
+        for symbol in asked:
+            found = answer.get(market_data_symbol(symbol)) or answer.get(market_data_symbol(symbol).upper())
+            if not found:
+                continue
+            quote, fundamental = found.get("quote") or {}, found.get("fundamental") or {}
+            live = quoted_in_market_hours(quote)
+            last = first_number(quote, "lastPrice", "mark", "closePrice")
+            rows.append((symbol, str((found.get("reference") or {}).get("description") or ""),
+                         str(found.get("assetSubType") or found.get("assetMainType") or ""),
+                         last if last and last > 0 else float("nan"),
+                         number(quote.get("bidPrice")) if live else float("nan"),
+                         number(quote.get("askPrice")) if live else float("nan"),
+                         number(fundamental.get("avg10DaysVolume")), number(fundamental.get("sharesOutstanding")),
+                         number(fundamental.get("divFreq")), number(fundamental.get("divAmount")),
+                         schwab_day(fundamental.get("divExDate")), schwab_day(fundamental.get("divPayDate")),
+                         schwab_day(fundamental.get("nextDivExDate")), schwab_day(fundamental.get("nextDivPayDate"))))
+    return table_from_tuples(rows, QUOTE_DETAIL_COLUMNS)
 
 
 def first_number(answer, *names):
@@ -1108,6 +1173,7 @@ BUILTINS = {
     "schwab-accounts": schwab_accounts,
     "schwab-positions": schwab_positions,
     "schwab-quotes": schwab_quotes,
+    "schwab-quote-details": schwab_quote_details,
     "schwab-price-history": schwab_price_history,
     "schwab-orders": schwab_orders,
     "schwab-transactions": schwab_transactions,

@@ -73,7 +73,7 @@ HOW THE CODE IS ORGANIZED
     lisp_financial_quality.py the Quality and Risk tab (leverage, quality of earnings, Altman Z'', Piotroski F-score)
     lisp_schwab.py        schwab-*  (your Schwab accounts: positions, quotes, prices, orders, transactions)
     lisp_alpha_vantage.py alpha-vantage-dividends, alpha-vantage-price, alpha-vantage-estimates  (dividends, the latest price, analysts' estimates)
-    lisp_finra.py         finra-tba-prices, finra-mbs-prices, ...  (agency MBS prices reported to FINRA's TRACE); finra-short-interest
+    lisp_finra.py         finra-tba-prices, finra-mbs-prices, ...  (agency MBS prices reported to FINRA's TRACE); finra-corporate-market, finra-datasets; finra-short-interest
     lisp_backgammon.py    backgammon-bearoff-chance  (the exact chance of winning a backgammon end game)
     lisp_baseball.py      transition-counts, simulate-games, ...  (baseball as a chain of states, from Retrosheet)
     lisp_investment_paths.py  daily-returns, adjust-returns, dividend-schedule, bootstrap-path, option-value

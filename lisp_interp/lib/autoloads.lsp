@@ -410,3 +410,9 @@
   backtest backtest-summary show-backtest plot-backtests backtest-prices
   fixed-weights-rule buy-and-hold-rule moving-average-rule covered-call-backtest
   backtest-result-days backtest-result-investments backtest-result-start-value backtest-result-periods-per-year)
+
+; Baby bonds: notes listed on an exchange in $25 pieces, their yields and spreads (see "Baby bonds" in lisp_library_reference.md)
+(lazy-load "baby_bonds.lsp"
+  baby-bond-list baby-bond-screen baby-bond-screen-row baby-bond-measures baby-bond-payments baby-bond-yield
+  baby-bond-z-spread baby-bond-maturity baby-bond-dollar-volume baby-bond-treasury-curve baby-bond-debt-name?
+  baby-bond-rank baby-bond-kind baby-bond-issuer baby-bond-coupon baby-bond-due baby-bond-schwab-symbol)

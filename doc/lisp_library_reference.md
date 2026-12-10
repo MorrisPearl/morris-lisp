@@ -39,6 +39,7 @@ that use all this are described in
   - [SEC filings: what companies write](#sec-filings-what-companies-write)
   - [FDIC bank data](#fdic-bank-data)
   - [Small banks whose stock trades](#small-banks-whose-stock-trades)
+  - [Baby bonds](#baby-bonds)
   - [Census data](#census-data)
   - [Maps](#maps)
   - [BLS data](#bls-data)
@@ -46,7 +47,7 @@ that use all this are described in
   - [SQLite](#sqlite)
   - [tastytrade (real broker data)](#tastytrade-real-broker-data)
   - [Schwab (your accounts)](#schwab-your-accounts)
-  - [FINRA (agency MBS and TBA prices)](#finra-agency-mbs-and-tba-prices)
+  - [FINRA (bond prices and market data)](#finra-bond-prices-and-market-data)
   - [A database of market history](#a-database-of-market-history)
   - [The database on Cloudflare](#the-database-on-cloudflare)
   - [Do industries separate returns?](#do-industries-separate-returns)
@@ -807,6 +808,75 @@ has a ticker here.)
 (display-table (mutual-banks creds :least-assets 5e8 :states '("MA" "NY" "NJ" "PA")))
 ```
 
+
+### Baby bonds
+
+(In `lib/baby_bonds.lsp`.) "Baby bonds" are notes and debentures a company sells in $25 pieces and lists on
+the New York Stock Exchange or Nasdaq, so that they trade like stocks, mostly among individuals: Ford's 6.20%
+Notes due 2059 are one (`F/PRB` at Schwab). Buy them as stocks, with limit orders: many trade a few hundred
+thousand dollars a day, with wide spreads. An issue is a few hundred million dollars, too small for most
+institutions, so their prices are set by people who look mostly at the coupon, and can be out of line with what
+the same company's other debt pays.
+
+**The list** is Nasdaq's directory of every security listed on a United States exchange (`nasdaqtraded.txt`, no
+key needed), where a baby bond's name says what it is -- "Ford Motor Company 6.20% Notes due June 1, 2059" -- so
+its issuer, coupon, year due, rank, and kind are read from the name. Funds' "term preferred shares due 2028" are
+stock, and are left out. **The prices** are Schwab's (`schwab-quote-details`; sign in with `schwab-login`),
+with the dates of the interest payments, from which the payments still to come are laid out; Schwab's
+description has the exact maturity. Most notes pay every quarter.
+
+**The yields.** A baby bond trades *flat*: its price includes the interest earned since the last payment, and
+falls by the payment on the ex-date. So the yields are of the price as it is, against the payments a buyer
+today would get (the latest one declared only if its ex-date is still to come):
+
+| Measure | What |
+|---|---|
+| `current yield %` | the coupon over the price |
+| `yield to maturity %` | the yield, compounded as often as it pays, that makes the payments to maturity worth the price |
+| `yield if called %` | nearly all may be called at $25, most five years after they were sold, and a company calls a bond when it is worth more than $25. The call dates aren't in the free data, so for one priced above $25 this is the yield if it is called at its next payment: the worst case, and the case for most issues sold more than five years ago. `:calls` gives the first call dates you know |
+| `yield to worst %` | the lower of the two, and `worst date` the date of that case |
+| `spread to worst` | how much more than Treasuries it pays, in basis points: its z-spread (as `bond-z-spread` has it) over the Treasury's curve of today, of the payments to the worst date. Beyond 30 years the curve is flat |
+
+**Rank.** `senior` notes are paid before `subordinated` ones if the company fails, and those before `junior
+subordinated` ones, whose interest the company can usually put off for five or ten years; `senior secured` are a
+utility's mortgage bonds. **Kind**: `reset` and `fixed-to-floating` issues pay their coupon only until a date, and
+then a rate set from Treasury or SOFR rates; their yields here are as if the coupon stayed as it is.
+
+What to look for: issues of the same rank and about the same maturity that pay different amounts -- across
+companies of similar credit, or within one company's own issues -- and, for an issue above $25, the yield to
+worst rather than the coupon.
+
+#### `(baby-bond-list [:cache-hours 12])`
+Every baby bond listed on a United States exchange, from Nasdaq's directory: a table of `ticker` (Schwab's form:
+Nasdaq's `F$B` is `F/PRB`), `issuer`, `name`, `coupon` (a decimal), `due-year`, `rank`, `kind`, and `exchange`
+(Nasdaq's letter: `N` the New York Stock Exchange, `Q` Nasdaq, `P` NYSE Arca).
+
+```lisp
+(define bonds (baby-bond-list))
+(display-table (table-where bonds "rank" "junior subordinated"))
+```
+
+#### `(baby-bond-screen creds [:calls c :least-volume v :ranks r :fixed-only #f])`
+Every baby bond Schwab prices, with its yields and spreads (above), the highest spread to worst first: a table of
+`ticker`, `issuer`, `coupon %`, `maturity`, `rank`, `kind`, `price`, `current yield %`, `yield to maturity %`,
+`yield if called %`, `yield to worst %`, `worst date`, `spread to worst` and `spread to maturity` (basis points),
+`dollar volume a day` (over the last 30 days, from Schwab's daily prices), `bid`, `ask`, and `spread %` (while the
+market is open), `ex-date` (of the latest payment declared), and `name`. `:calls` is an association list of
+ticker and first call date, for those you know; `:least-volume` leaves out those that trade fewer dollars a day;
+`:ranks` keeps those of the ranks listed; `:fixed-only #t` leaves out the reset and fixed-to-floating ones. It
+takes about a minute: Schwab's daily prices are asked for one bond at a time.
+
+```lisp
+(define screen (baby-bond-screen creds :least-volume 250000 :fixed-only #t))
+(display-table (table-select screen '("ticker" "issuer" "maturity" "rank" "price" "yield to worst %"
+                                      "spread to worst" "dollar volume a day")))
+(baby-bond-screen creds :calls '(("OXLCI" . 2027-06-30)))          ; a first call date you know
+```
+
+The parts are functions too: `baby-bond-payments` (the payments a buyer gets, to maturity or a call),
+`baby-bond-yield`, `baby-bond-z-spread`, `baby-bond-measures` (all the yields of one at a price),
+`baby-bond-maturity`, `baby-bond-dollar-volume`, and `baby-bond-rank`, `baby-bond-kind`, `baby-bond-issuer`,
+`baby-bond-coupon`, and `baby-bond-due`, which read a name.
 
 ### Census data
 
@@ -2098,6 +2168,25 @@ Schwab's market data calls it `BRK/B`: `schwab-quotes`,
 `schwab-price-history` and `schwab-option-chain` ask for `BRK/B`, and the
 table says `BRK.B`.
 
+#### `(schwab-quote-details creds symbols)`
+Quotes with what Schwab knows of each security besides its price: a table
+of `symbol`, `description`, `asset-type` (Schwab's: `"COE"` a common
+stock, `"PRF"` a preferred stock or a note listed as one, `"ETF"`, ...),
+`last`, `bid` and `ask`, `average-volume` (shares a day, over 10 days;
+Schwab has 0 for many notes, whose daily volumes are in
+`schwab-price-history`), `shares` (outstanding), `payments-a-year` and
+`paid-a-year` (the dividend or interest a year, dollars a share), and
+`ex-date`, `pay-date`, `next-ex-date`, `next-pay-date`: the latest payment
+declared (which may still be to come) and the one after it. One who buys
+on or after an ex-date doesn't get that payment. The bid and ask are NaN
+outside market hours (9:30 to 4, New York time), when Schwab's are
+placeholders: 0.0001 and 2,000 over the counter, a dollar or more either
+side of the price on Nasdaq. A symbol Schwab doesn't know is left out.
+
+```lisp
+(schwab-quote-details creds '("F/PRB" "AFGB"))   ; two baby bonds: Ford's 6.20% notes and AFG's 5.875% debentures
+```
+
 #### `(schwab-price-history creds symbol [:start-date d :end-date d :frequency f])`
 A stock's, ETF's, or index's prices, as a table of `date`, `open`,
 `high`, `low`, `close`, and `volume`, oldest first, as Schwab gives them.
@@ -2359,7 +2448,7 @@ your account's activity as they happen, over a WebSocket (its address and
 your sign-in for it are in `/trader/v1/userPreference`'s `streamerInfo`).
 That isn't done here: every function asks once and answers once.
 
-### FINRA (agency MBS and TBA prices)
+### FINRA (bond prices and market data)
 
 (In `lisp_finra.py`.) The prices that agency mortgage-backed securities
 traded at each day, from FINRA (https://developer.finra.org), which
@@ -2413,26 +2502,51 @@ the TBA's shows the pay-up for specified pools.
 The prices specified ARM and hybrid pools traded at each day, with a
 `period` column (`5/1`, `7/1`, ...) in place of `coupon`.
 
-#### `(finra-get creds group dataset [:start-date d :end-date d :filters f])`
+#### `(finra-get creds group dataset [:start-date d :end-date d :filters f :date-field name])`
 Any of the datasets of FINRA's API, as a table with a column for each of
-its fields, as FINRA sends them. `group` and `dataset` are FINRA's names,
-from its catalog (https://developer.finra.org/catalog). `:start-date` and
-`:end-date` ask for those report dates (the last week, if only one is
-given); `:filters` is a list of `(field . value)` pairs, and keeps the
-records whose field has that value. The others a Public credential can
-read include, all in the group `"fixedIncomeMarket"`:
-
-| Dataset | What |
-|---|---|
-| `agencyMbsTradingActivity` | How much traded each day: trades, securities, and dollars, for TBAs, specified pools, and CMOs |
-| `agencyCmoPricing` | Agency CMO prices, by deal vintage |
-| `nonAgencyCmoVintagePricing`, `nonAgencyCmoAbsPricing` | Non-agency CMO and ABS prices |
-| `dailyCmbsPricing`, `weeklyCmbsPricing` | CMBS prices, by deal vintage |
-| `collateralizedObligationPricing` | CBO, CDO, and CLO prices, by rating and vintage |
-| `treasuryDailyAggregates`, `treasuryMonthlyAggregates` | How much of each kind of Treasury traded (no prices) |
+its fields, as FINRA sends them. `group` and `dataset` are FINRA's names:
+`finra-datasets` lists those a Public credential can read.
+`:start-date` and `:end-date` ask for those dates (the last week, if only
+one is given) of the dataset's own date field, as `finra-datasets` has it
+(`reportDate` for the prices, `tradeReportDate` for the corporate bond
+market, `settlementDate` for short interest, ...), or of the field
+`:date-field` names; `:filters` is a list of `(field . value)` pairs, and
+keeps the records whose field has that value.
 
 ```lisp
 (finra-get creds "fixedIncomeMarket" "agencyMbsTradingActivity" :filters '(("agencyCode" . "GNMA")))
+(finra-get creds "fixedIncomeMarket" "treasuryDailyAggregates" :start-date "2026-12-01")
+```
+
+#### `(finra-datasets)`
+The datasets of FINRA's API that a free (Public) credential can read, as
+a table of `group`, `name`, `date-field`, and `what`, checked in December
+2026: the prices of agency MBS (TBAs, pools, ARMs, CMOs), CMBS, non-agency
+CMOs and ABS, and CLOs; how much of each traded; the corporate, 144A, and
+agency bond markets each day (`finra-corporate-market`); Treasury trading
+volume; and, in the group `"otcMarket"`, short interest, short sale
+volume, the Reg SHO threshold list, OTC corporate actions, and the shares
+traded off exchanges. The others in FINRA's catalog (the TRACE report
+cards, firm and registration data) are refused to it.
+
+**No prices of single corporate bonds.** TRACE's bond-by-bond prices are
+on finra.org's Market Data Center, not in the API; its corporate bond
+datasets are of the whole market. Bonds listed on an exchange -- the $25
+"baby bonds" -- are priced as stocks are: see "Baby bonds", below.
+
+#### `(finra-corporate-market creds [:start-date d :end-date d])`
+The corporate bond market each day, as TRACE saw it: a table with a row
+for each day and `category` (`"all securities"`, `"investment grade"`,
+`"high yield"`, `"convertibles"`), of `advances` and `declines` (the bonds
+that last traded higher, or lower, than the trade before), `unchanged`,
+`new-highs` and `new-lows` (at a 52-week high or low), `trades`, and
+`volume-millions` (millions of dollars of par). Many more declines than
+advances, and many new lows among the high-yield bonds, are how stress in
+credit shows. The last week, unless the dates say.
+
+```lisp
+(define market (finra-corporate-market creds :start-date "2026-11-01"))
+(display-table (table-where market "category" "high yield"))
 ```
 
 These functions were written from FINRA's documentation of its API and

@@ -7,10 +7,18 @@ mortgage-backed securities traded at each day, as reported to TRACE.
         specified pools: fixed-rate pass-throughs, by agency and coupon
   (finra-arm-prices creds [:start-date d :end-date d :agency a])
         specified ARM and hybrid pools, by agency and fixed-rate period
-  (finra-get creds group dataset [:start-date d :end-date d :filters f])
+  (finra-corporate-market creds [:start-date d :end-date d])
+        the corporate bond market each day: bonds up and down, new highs and lows, trades, and volume
+  (finra-get creds group dataset [:start-date d :end-date d :filters f :date-field name])
         any of the API's other datasets, as FINRA sends it
+  (finra-datasets)
+        the datasets a free (Public) credential can read, what each has, and the field its dates are in
   (finra-short-interest symbol [:months n])
         the shares of a stock sold short, twice a month (FINRA's public data: no account needed)
+
+FINRA's API has no prices of single corporate bonds: TRACE's bond-by-bond prices are on finra.org's Market Data
+Center, not in the API, and its corporate bond datasets here are of the whole market (finra-corporate-market).
+Bonds listed on an exchange, such as the $25 "baby bonds", are priced as stocks are (see lib/baby_bonds.lsp).
 
 Each pricing table has a row for each day, product, agency, (settlement
 month,) and coupon, and a column for each of the statistics FINRA gives:
@@ -97,15 +105,15 @@ def finra_records(credentials_path, group, dataset, request, who):
             return records
 
 
-def date_filter(options, who):
-    """FINRA's filter for the report dates asked for: from :start-date (a week ago, unless it is given) to
-    :end-date (today, unless it is given)."""
+def date_filter(options, who, field="reportDate"):
+    """FINRA's filter for the dates asked for, of the date field named: from :start-date (a week ago, unless it is
+    given) to :end-date (today, unless it is given)."""
     end = date_argument(options["end-date"], who, ":end-date") if "end-date" in options else datetime.date.today()
     start = (date_argument(options["start-date"], who, ":start-date") if "start-date" in options
              else end - datetime.timedelta(days=DEFAULT_DAYS))
     if start > end:
         raise LispError("%s: :start-date %s is after :end-date %s" % (who, start, end))
-    return {"fieldName": "reportDate", "startDate": start.isoformat(), "endDate": end.isoformat()}
+    return {"fieldName": field, "startDate": start.isoformat(), "endDate": end.isoformat()}
 
 
 def value_of(text):
@@ -218,20 +226,113 @@ def finra_arm_prices(credentials_path, *options):
     return pricing_table(records, [("agencyCode", "agency"), ("fixedRatePeriodCode", "period")], who)
 
 
+# The datasets of FINRA's API that a free (Public) credential can read, checked December 10, 2026: (group, name, the
+# field its dates are in, what it has). Those not here (the TRACE report cards, firm and registration data) are refused
+# to it. https://developer.finra.org/catalog describes each.
+DATASETS = [
+    ("fixedIncomeMarket", "agencyTbaPricing", "reportDate", "Agency TBA prices by coupon and settlement month (finra-tba-prices)"),
+    ("fixedIncomeMarket", "agencyMbsPricing", "reportDate", "Agency specified-pool prices by coupon (finra-mbs-prices)"),
+    ("fixedIncomeMarket", "agencyMbsArmHybridPricing", "reportDate", "Agency ARM and hybrid pool prices (finra-arm-prices)"),
+    ("fixedIncomeMarket", "agencyCmoPricing", "reportDate", "Agency CMO prices, by deal vintage"),
+    ("fixedIncomeMarket", "agencyMbsTradingActivity", "reportDate", "Agency MBS trades and volume, by product"),
+    ("fixedIncomeMarket", "dailyCmbsPricing", "reportDate", "CMBS prices by deal vintage, each day"),
+    ("fixedIncomeMarket", "weeklyCmbsPricing", "reportDate", "CMBS prices by deal vintage, each week"),
+    ("fixedIncomeMarket", "nonAgencyCmoAbsPricing", "reportDate", "Non-agency CMO and ABS prices, by product and grade"),
+    ("fixedIncomeMarket", "nonAgencyCmoVintagePricing", "reportDate", "Non-agency CMO prices, by deal vintage and grade"),
+    ("fixedIncomeMarket", "collateralizedObligationPricing", "reportDate", "CBO, CDO, and CLO prices"),
+    ("fixedIncomeMarket", "securitizedProductTradingActivity", "reportDate", "Securitized products' trades and volume"),
+    ("fixedIncomeMarket", "securitizedProductErrata", "reportDate", "Corrections to the securitized products' data"),
+    ("fixedIncomeMarket", "securitizedProductsCappedVolume", "tradeReportDate", "Securitized products' trades a month"),
+    ("fixedIncomeMarket", "corporateMarketBreadth", "tradeReportDate",
+     "Corporate bonds each day: advances, declines, new 52-week highs and lows (finra-corporate-market)"),
+    ("fixedIncomeMarket", "corporateMarketSentiment", "tradeReportDate",
+     "Corporate bonds each day: trades and volume, by kind of trade (finra-corporate-market)"),
+    ("fixedIncomeMarket", "corporate144AMarketBreadth", "tradeReportDate", "The same, for 144A corporate bonds"),
+    ("fixedIncomeMarket", "corporate144AMarketSentiment", "tradeReportDate", "The same, for 144A corporate bonds"),
+    ("fixedIncomeMarket", "agencyMarketBreadth", "tradeReportDate", "The same, for agency debt"),
+    ("fixedIncomeMarket", "agencyMarketSentiment", "tradeReportDate", "The same, for agency debt"),
+    ("fixedIncomeMarket", "corporatesAndAgenciesCappedVolume", "tradeReportDate",
+     "Corporate and agency trades and par a month, by size, maturity, and buyer"),
+    ("fixedIncomeMarket", "treasuryDailyAggregates", "tradeDate", "Treasury trading volume each day, by maturity"),
+    ("fixedIncomeMarket", "treasuryMonthlyAggregates", "beginningOfTheMonthDate", "Treasury trading volume each month"),
+    ("otcMarket", "consolidatedShortInterest", "settlementDate", "Shares sold short, twice a month (finra-short-interest)"),
+    ("otcMarket", "equityShortInterest", "settlementDate", "Shares sold short of OTC stocks, twice a month"),
+    ("otcMarket", "regShoDaily", "tradeReportDate", "Short sale volume each day, by stock"),
+    ("otcMarket", "thresholdList", "tradeDate", "Stocks with many failures to deliver (Reg SHO threshold list)"),
+    ("otcMarket", "otcDailyList", "dailyListDatetime", "OTC corporate actions: new symbols, splits, dividends"),
+    ("otcMarket", "weeklySummary", "weekStartDate", "Shares traded off exchanges each week, by firm and stock"),
+    ("otcMarket", "monthlySummary", "monthStartDate", "Shares traded off exchanges each month, by firm and stock"),
+    ("otcMarket", "blocksSummary", "monthStartDate", "Block trades in alternative trading systems, each month"),
+    ("otcMarket", "otcBlocksSummary", "monthStartDate", "Block trades off exchanges, each month"),
+]
+
+
+def date_field_of(group, dataset):
+    """The field a dataset's dates are in: from DATASETS, or reportDate (the pricing datasets') for one not there."""
+    for known_group, name, field, _ in DATASETS:
+        if known_group.lower() == str(group).lower() and name.lower() == str(dataset).lower():
+            return field
+    return "reportDate"
+
+
+def finra_datasets():
+    """(finra-datasets) -- the datasets of FINRA's API that a free (Public) credential can read: a table of group, name
+    (for finra-get), date-field (the field :start-date and :end-date ask about), and what it has."""
+    columns = list(zip(*DATASETS))
+    return make_table_value([(heading, column_vector([LispString(value) for value in values]))
+                             for heading, values in zip(("group", "name", "date-field", "what"), columns)])
+
+
 def finra_get(credentials_path, group, dataset, *options):
-    """(finra-get creds group dataset [:start-date d :end-date d :filters f]) -- any of the datasets of FINRA's API, as
-    a table with a column for each of FINRA's fields: group and dataset as FINRA names them ("fixedIncomeMarket" and
-    "agencyCmoPricing"). :start-date and :end-date ask for those report dates (the last week, if either is given);
-    :filters is a list of (field . value) pairs, the records whose field has that value."""
+    """(finra-get creds group dataset [:start-date d :end-date d :filters f :date-field name]) -- any of the datasets
+    of FINRA's API, as a table with a column for each of FINRA's fields: group and dataset as FINRA names them
+    ("fixedIncomeMarket" and "agencyCmoPricing"; (finra-datasets) lists them). :start-date and :end-date ask for those
+    dates (the last week, if either is given), of the dataset's own date field (finra-datasets has each; :date-field
+    names another); :filters is a list of (field . value) pairs, the records whose field has that value."""
     who = "finra-get"
-    options = keyword_options(options, ["start-date", "end-date", "filters"], who)
+    options = keyword_options(options, ["start-date", "end-date", "filters", "date-field"], who)
     request = {}
     if "start-date" in options or "end-date" in options:
-        request["dateRangeFilters"] = [date_filter(options, who)]
+        field = str(options["date-field"]) if "date-field" in options else date_field_of(group, dataset)
+        request["dateRangeFilters"] = [date_filter(options, who, field)]
     if options.get("filters", NIL) is not NIL:
         request["compareFilters"] = [{"fieldName": str(field), "fieldValue": str(value), "compareType": "EQUAL"}
                                      for field, value in name_value_pairs(options["filters"], who)]
     return records_table(finra_records(credentials_path, str(group), str(dataset), request, who))
+
+
+# finra-corporate-market's columns: (column, the dataset, FINRA's field). Volume is in millions of dollars of par.
+CORPORATE_MARKET_COLUMNS = [
+    ("advances", "corporateMarketBreadth", "advances"),
+    ("declines", "corporateMarketBreadth", "declines"),
+    ("unchanged", "corporateMarketBreadth", "unchanged"),
+    ("new-highs", "corporateMarketBreadth", "fiftyTwoWeekHigh"),
+    ("new-lows", "corporateMarketBreadth", "fiftyTwoWeekLow"),
+    ("trades", "corporateMarketBreadth", "totalTrades"),
+    ("volume-millions", "corporateMarketBreadth", "totalVolume"),
+]
+CATEGORY_ORDER = {"all securities": 0, "investment grade": 1, "high yield": 2, "convertibles": 3}
+
+
+def finra_corporate_market(credentials_path, *options):
+    """(finra-corporate-market creds [:start-date d :end-date d]) -- the corporate bond market each day, as TRACE saw
+    it: a table with a row for each day and category ("all securities", "investment grade", "high yield",
+    "convertibles"), of the bonds that traded higher than their last trade (advances), lower (declines), and the
+    same; those at a new 52-week high and low; the trades; and the volume, in millions of dollars of par. Many more
+    declines than advances, and many new lows among the high-yield bonds, are how credit stress shows. For the last
+    week, unless the dates say."""
+    who = "finra-corporate-market"
+    options = keyword_options(options, ["start-date", "end-date"], who)
+    request = {"dateRangeFilters": [date_filter(options, who, "tradeReportDate")]}
+    records = finra_records(credentials_path, "fixedIncomeMarket", "corporateMarketBreadth", request, who)
+    if not records:
+        raise LispError("%s: FINRA has no corporate bond data for those dates (none for weekends and holidays)" % who)
+    records.sort(key=lambda r: (str(r.get("tradeReportDate")), CATEGORY_ORDER.get(str(r.get("productCategory")), 9)))
+    columns = [("date", column_vector([LispDate(*map(int, str(r["tradeReportDate"])[:10].split("-"))) for r in records])),
+               ("category", column_vector([LispString(str(r.get("productCategory", ""))) for r in records]))]
+    for name, _, field in CORPORATE_MARKET_COLUMNS:
+        columns.append((name, column_vector([value_of(r.get(field)) for r in records])))
+    return make_table_value(columns)
 
 
 SHORT_INTEREST_URL = API_URL + "/data/group/otcMarket/name/consolidatedShortInterest"
@@ -289,4 +390,6 @@ BUILTINS = {
     "finra-mbs-prices": finra_mbs_prices,
     "finra-arm-prices": finra_arm_prices,
     "finra-get": finra_get,
+    "finra-datasets": finra_datasets,
+    "finra-corporate-market": finra_corporate_market,
 }

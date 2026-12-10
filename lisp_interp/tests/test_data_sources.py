@@ -1481,6 +1481,40 @@ class TestFinra(LispTestCase):
                          [{"fieldName": "agencyCode", "fieldValue": "FNMA", "compareType": "EQUAL"}])
         self.assertNotIn("dateRangeFilters", request)
 
+    def test_finra_get_asks_for_dates_in_each_datasets_own_date_field(self):
+        self.records = [{"tradeReportDate": "2026-12-01", "advances": 10}]
+        self.run_lisp('(finra-get creds "fixedIncomeMarket" "corporateMarketBreadth" :start-date "2026-12-01")')
+        self.assertEqual(self.requests[-1][2]["dateRangeFilters"][0]["fieldName"], "tradeReportDate")
+        self.run_lisp('(finra-get creds "fixedIncomeMarket" "agencyCmoPricing" :start-date "2026-12-01")')
+        self.assertEqual(self.requests[-1][2]["dateRangeFilters"][0]["fieldName"], "reportDate")
+        self.run_lisp('(finra-get creds "otcMarket" "weeklySummary" :start-date "2026-12-01" :date-field "lastUpdateDate")')
+        self.assertEqual(self.requests[-1][2]["dateRangeFilters"][0]["fieldName"], "lastUpdateDate")
+
+    def test_finra_datasets_lists_each_with_its_date_field(self):
+        names = self.run_lisp('(table-column (finra-datasets) "name")').items
+        fields = self.run_lisp('(table-column (finra-datasets) "date-field")').items
+        known = dict(zip([str(n) for n in names], [str(f) for f in fields]))
+        self.assertEqual(known["treasuryDailyAggregates"], "tradeDate")
+        self.assertEqual(known["consolidatedShortInterest"], "settlementDate")
+        self.assertEqual(len(known), len(self.lisp_finra.DATASETS))
+
+    def test_corporate_market_has_a_row_for_each_day_and_category(self):
+        def breadth(day, category, advances, declines):
+            return {"tradeReportDate": day, "productCategory": category, "advances": advances, "declines": declines,
+                    "unchanged": 5, "fiftyTwoWeekHigh": 20, "fiftyTwoWeekLow": 30, "totalTrades": 1000,
+                    "totalVolume": 4500.5}
+        self.records = [breadth("2026-12-02", "high yield", 100, 900), breadth("2026-12-01", "high yield", 500, 400),
+                        breadth("2026-12-01", "all securities", 6000, 5000)]
+        self.run_lisp('(define m (finra-corporate-market creds :start-date "2026-12-01" :end-date "2026-12-02"))')
+        self.assertShows('(table-column m "category")', '#("all securities" "high yield" "high yield")')
+        self.assertShows('(table-column m "declines")', '#(5000.0 400.0 900.0)')
+        self.assertShows('(table-column m "volume-millions")', '#(4500.5 4500.5 4500.5)')
+        request = self.requests[-1][2]
+        self.assertEqual(request["dateRangeFilters"][0],
+                         {"fieldName": "tradeReportDate", "startDate": "2026-12-01", "endDate": "2026-12-02"})
+        self.records = []
+        self.assertLispError("(finra-corporate-market creds)", "no corporate bond data")
+
 
 class TestNyFed(LispTestCase):
     """lisp_nyfed, with the New York Fed's API played by a fake -- no network. The fake's records are as the Fed

@@ -273,11 +273,11 @@ class TestQuoteHours(unittest.TestCase):
         def quote(hour_utc, sizes=100, day=9):
             when = datetime.datetime(2026, 12, day, hour_utc, 0, tzinfo=datetime.timezone.utc)
             return {"quoteTime": int(when.timestamp() * 1000), "bidSize": sizes, "askSize": sizes}
-        self.assertTrue(screen.quoted_in_market_hours(quote(16)))            # 11 am in New York
-        self.assertFalse(screen.quoted_in_market_hours(quote(12)))           # 7 am
-        self.assertFalse(screen.quoted_in_market_hours(quote(22)))           # 5 pm
-        self.assertFalse(screen.quoted_in_market_hours(quote(16, sizes=0)))  # nothing bid or offered
-        self.assertFalse(screen.quoted_in_market_hours(quote(16, day=12)))   # a Saturday
+        self.assertTrue(lisp_schwab.quoted_in_market_hours(quote(16)))            # 11 am in New York
+        self.assertFalse(lisp_schwab.quoted_in_market_hours(quote(12)))           # 7 am
+        self.assertFalse(lisp_schwab.quoted_in_market_hours(quote(22)))           # 5 pm
+        self.assertFalse(lisp_schwab.quoted_in_market_hours(quote(16, sizes=0)))  # nothing bid or offered
+        self.assertFalse(lisp_schwab.quoted_in_market_hours(quote(16, day=12)))   # a Saturday
 
 
 class TestMutualBanks(BankScreenTestCase):
