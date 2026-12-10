@@ -53,6 +53,7 @@ HOW THE CODE IS ORGANIZED
     lisp_sec_filings.py   sec-filings, sec-filing-text, text-tone (what companies write in their filings, and its tone)
     lisp_sec_insiders.py  sec-insider-trades (what officers, directors, and large owners bought and sold: Form 4)
     lisp_fdic.py          fdic-balance-sheet, fdic-financials, fdic-loan-losses, fdic-get, ... (bank data from the FDIC)
+    lisp_bank_screen.py   small-bank-screen, mutual-banks (small banks whose stock trades, by price to tangible book; mutual banks)
     lisp_census.py        census-get, census-profile, ... (demographic and economic data from the Census)
     lisp_bls.py           bls-series, bls-local-area, ... (prices, jobs, and pay from the BLS)
     lisp_bea.py           bea-series, bea-nipa, bea-regional, ... (national and regional accounts from the BEA)

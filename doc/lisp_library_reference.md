@@ -38,6 +38,7 @@ that use all this are described in
   - [SEC financial statements](#sec-financial-statements)
   - [SEC filings: what companies write](#sec-filings-what-companies-write)
   - [FDIC bank data](#fdic-bank-data)
+  - [Small banks whose stock trades](#small-banks-whose-stock-trades)
   - [Census data](#census-data)
   - [Maps](#maps)
   - [BLS data](#bls-data)
@@ -736,6 +737,76 @@ given. (Needs the `yaml` package, to read the FDIC's lists.)
 `examples/fdic_example.lsp` finds a bank, shows Wells Fargo Bank's
 reports, follows Silicon Valley Bank's uninsured deposits and securities
 up to its failure, and lists the largest failures since 2023.
+
+### Small banks whose stock trades
+
+(In `lisp_bank_screen.py`.) About 3,800 of the 4,400 banks in the United States have less than $3 billion of assets. A few
+hundred of them belong to a company whose stock trades -- many over the counter, few followed by any analyst, and traded a few
+thousand dollars a day, too little for a fund of any size to bother with. A bank is valued by its tangible book value and what
+it earns on it, and its books are public every quarter, so a bank that is cheap for how sound it is shows up once the numbers
+are side by side. `small-bank-screen` puts them side by side.
+
+**How it is worked out.** (1) The FDIC's latest Call Reports, for every bank; the banks of one holding company are added up.
+(2) A ticker for each holding company: from the SEC's list of companies with tickers, by name (`"First Keystone Corp"` is
+`"FIRST KEYSTONE CORP"`, `"Bancorp"` is the FDIC's `"BCORP"`), where the SEC's total assets are near the banks' (within half
+again), and by state where two holding companies share a name; then, for the stocks of the database's bank industries
+(`"Bank"`, `"Bank (Regional)"`, `"Thrift"` in `ticker_industry`), by size and state alone (within 3%), for a company whose name
+isn't its holding company's at the FDIC -- a middle company held by a mutual holding company, or one that has changed its
+name; and, with Schwab, the banks of those industries that don't file with the SEC, by the name Schwab gives them. A bank owned
+abroad (Mizuho's, the Royal Bank of Canada's) is never matched: its owner's stock isn't a small bank's. (3) Tangible book value:
+the holding company's from the SEC's financial data for the same quarter (stockholders' equity less goodwill, other intangible
+assets, and preferred stock), or the banks' own (equity less intangible assets) for a company that doesn't file with the SEC.
+A holding company that has borrowed has less than its banks; the column `book from` says which was used. (4) The price and
+shares: Schwab's quote, with the bid and ask and the average volume, if you are signed in (`schwab-login`); or else the last
+price and market value in the database (`financial_data.db`, or the one on Cloudflare), with a note that Schwab didn't answer.
+Without Schwab, the banks that don't file with the SEC have no names to be matched by, and are left out.
+
+**Warning signs** are those the regulators watch, as the bank model's Credit Losses tab has them: `CRE` (commercial real estate
+-- construction, multifamily, nonfarm nonresidential not occupied by its owner, and loans for real estate not secured by it --
+more than 300% of total risk-based capital), `construction` (more than 100%), `reserves` (an allowance smaller than the
+noncurrent loans), `nonperforming` (noncurrent loans and foreclosed real estate more than 3% of loans and foreclosed real
+estate), `uninsured` (more than half of deposits), `brokered` (more than 10% of deposits), `loans/deposits` (more loans than
+deposits), `thin capital` (tangible equity less than 7% of tangible assets), and `losing money` (a loss for the year to date).
+Income in a Call Report is for the year to date; it is put at a year's rate here.
+
+#### `(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states s :all #f :quotes #t :database d])`
+The holding companies with banks of from `:least-assets` to `:most-assets` dollars in all whose stock trades, cheapest first by
+price to tangible book: a table of `ticker`, `name`, `state`, `assets ($M)`, `market cap ($M)`, `price`,
+`price/tangible book`, `price/earnings` (on the banks' net income for the year to date, at a year's rate), `return on assets
+%`, `return on tangible equity %`, `tangible equity/assets %`, `nonperforming %`, `reserves/noncurrent %`, `net charge-offs
+%`, `CRE/capital %`, `construction/capital %`, `uninsured deposits %`, `brokered deposits %`, `loans/deposits %`, `efficiency
+%` (noninterest expense over revenue), `warnings` (how many signs) and `warning signs` (which), `book from`, `dollar volume a
+day` and `spread %` (the bid and ask, as a percent of their middle; both from Schwab), `price from` (`"Schwab"` or
+`"database"`), `exchange`, `report date`, and `certs` (the banks' FDIC certificate numbers, for `fdic-financials` and
+`fdic-loan-losses`). `:states` is a state or a list of them; `:all #t` keeps the holding companies with no ticker too;
+`:quotes #f` uses only the database's prices.
+
+```lisp
+(define banks (small-bank-screen creds :most-assets 1e9))
+(display-table (table-select (table-filter banks (vector< (table-column banks "warnings") 2))
+                             '("ticker" "name" "state" "price/tangible book" "return on tangible equity %"
+                               "nonperforming %" "warning signs" "dollar volume a day")))
+(fdic-loan-losses creds 2312)          ; then look closer at one, by its certificate number
+```
+
+#### `(mutual-banks creds [:least-assets 0 :states s])`
+The banks that have no stockholders -- owned, in effect, by their depositors -- and those held by a mutual holding company
+(MHC), which may have sold a minority of the bank's stock: a table of `name`, `city`, `state`, `kind` (`"mutual"` or `"MHC"`),
+`assets ($M)`, `deposits ($M)`, `tangible equity/assets %`, `return on assets %`, `nonperforming %`, `holding company`,
+`ticker` (where one is found: it has sold stock already), and `cert`, largest first.
+
+When a mutual converts to stock, it sells its shares first to its depositors, at a price set by an appraisal -- usually 60% to
+75% of the tangible book value it will have once the money it raises is added -- and the right to buy goes to those who had
+deposits before a date set well before the conversion is announced. A mutual with a lot of capital for its size converts into
+a company with more capital than it can use, which is why such stocks have often risen after they were sold, and why the
+banks are often bought a few years later. So this is a list of banks to have deposits at, if their conversions are to be
+bought into. (The FDIC's flag for a mutual isn't always current: Needham Bank's holding company sold its stock in 2023, and
+has a ticker here.)
+
+```lisp
+(display-table (mutual-banks creds :least-assets 5e8 :states '("MA" "NY" "NJ" "PA")))
+```
+
 
 ### Census data
 

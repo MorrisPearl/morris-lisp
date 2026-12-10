@@ -1,0 +1,278 @@
+"""small-bank-screen and mutual-banks (lisp_bank_screen.py), with a fake FDIC, SEC, Schwab, and database -- no network.
+
+The fake FDIC has these holding companies (amounts in the FDIC's thousands of dollars):
+
+  ALPHA BCORP INC (PA)      two banks, $600 and $400 million: the SEC's Alpha Bancorp, ticker ALPH
+  ALPHA BCORP INC (TX)      another of the same name, $300 million: not the SEC's (whose assets and state are the PA one's)
+  BETA FINANCIAL CORP (OH)  one bank, $500 million, heavy in commercial real estate and losing money: BETA
+  GAMMA BCORP MHC (NY)      a mutual holding company's bank, $200 million: its middle company, Gamma Bancorp, trades
+  OLD NAME HOLDING CO (VA)  $800 million, whose stock trades under a new name, NWNM (matched by size and state)
+  TOKYO BANK LTD (abroad)   a bank owned abroad, $300 million: never its owner's stock
+  HUGE BCORP (NC)           $5 billion: more than :most-assets
+  Delta Savings Bank (MA)   a mutual with no holding company, $250 million
+  Epsilon Bank (OK)         no holding company and no stock, $150 million
+"""
+
+from support import *  # noqa: F401,F403 -- the interpreter's modules, mock, and LispTestCase
+from lisp_core import LispError
+
+import sqlite3
+
+import lisp_bank_screen as screen
+import lisp_fdic
+import lisp_financial_peers
+import lisp_schwab
+import lisp_sec
+
+REPORT_DATE = "20260930"
+THOUSAND = 1000
+
+
+def report(cert, name, state, holder, holder_id, holder_state, assets, **amounts):
+    """One bank's Call Report, as the FDIC's API gives it: amounts in thousands, the rest ordinary for a sound bank
+    unless given."""
+    record = {"CERT": cert, "NAME": name, "CITY": "Town", "STALP": state, "NAMEHCR": holder, "RSSDHCR": holder_id,
+              "STALPHCR": holder_state, "REPDTE": REPORT_DATE, "ASSET": assets}
+    ordinary = {"EQ": 0.10 * assets, "INTAN": 0.0, "LNLSGR": 0.70 * assets, "LNATRES": 0.01 * assets,
+                "NCLNLS": 0.004 * assets, "ORE": 0.0, "NTLNLS": 0.0006 * assets, "NETINC": 0.0075 * assets,
+                "NIM": 0.024 * assets, "NONII": 0.006 * assets, "NONIX": 0.018 * assets, "DEP": 0.85 * assets,
+                "DEPUNINS": 0.25 * assets, "BRO": 0.0, "RBC": 0.11 * assets, "LNRECONS": 0.03 * assets,
+                "LNREMULT": 0.03 * assets, "LNRENROT": 0.10 * assets, "LNCOMRE": 0.0}
+    ordinary.update(amounts)
+    record.update(ordinary)
+    return record
+
+
+REPORTS = [
+    report(1, "Alpha Bank", "PA", "ALPHA BCORP INC", "100", "PA", 600000),
+    report(2, "Alpha Bank West", "PA", "ALPHA BCORP INC", "100", "PA", 400000),
+    report(3, "Alpha Bank of Texas", "TX", "ALPHA BCORP INC", "300", "TX", 300000),
+    report(4, "Beta Bank", "OH", "BETA FINANCIAL CORP", "200", "OH", 500000,
+           LNRENROT=0.25 * 500000, LNRECONS=0.08 * 500000, NETINC=-1000.0, NCLNLS=0.03 * 500000),
+    report(5, "Gamma Savings Bank", "NY", "GAMMA BCORP MHC", "400", "NY", 200000),
+    report(6, "Newname Bank", "VA", "OLD NAME HOLDING CO", "600", "VA", 800000),
+    report(7, "Tokyo Bank USA", "NY", "TOKYO BANK LTD", "700", "0", 300000),
+    report(8, "Huge Bank", "NC", "HUGE BCORP", "800", "NC", 5000000),
+    report(9, "Delta Savings Bank", "MA", "", "0", "", 250000),
+    report(10, "Epsilon Bank", "OK", "", "0", "", 150000),
+]
+MUTUAL_CERTS = [9]
+
+# The SEC's companies with tickers: (cik, name, ticker, exchange), and what its frames have for each: state, assets,
+# stockholders' equity, goodwill, and shares.
+SEC_COMPANIES = [
+    (11, "Alpha Bancorp, Inc.", "ALPH", "OTC", "PA", 1.01e9, 120e6, 10e6, 10e6),
+    (12, "BETA FINANCIAL CORP /OH/", "BETA", "Nasdaq", "OH", 0.5e9, 45e6, 0.0, 5e6),
+    (13, "Gamma Bancorp, Inc.", "GAMB", "Nasdaq", "NY", 0.2e9, 30e6, 0.0, 2e6),
+    (14, "Newname Financial Corp", "NWNM", "Nasdaq", "VA", 0.805e9, 90e6, 0.0, 6e6),
+    (15, "Tokyo Bank Ltd", "TKB", "NYSE", None, None, None, None, None),
+    (16, "Huge Bancorp", "HUGE", "NYSE", "NC", 5e9, 500e6, 0.0, 50e6),
+]
+# The database's stocks: (ticker, industry, market cap, last price).
+DATABASE_STOCKS = [("ALPH", "Bank", 99e6, 9.9), ("BETA", "Bank", 30e6, 6.0), ("GAMB", "Thrift", 20e6, 10.0),
+                   ("NWNM", "Bank (Regional)", 72e6, 12.0), ("HUGE", "Bank", 600e6, 12.0),
+                   ("ZETA", "Bank", 15e6, 30.0)]
+
+
+def frame_answer(index):
+    """The SEC's frame of one concept: index into the facts of SEC_COMPANIES (4 assets, 5 equity, 6 goodwill, 8
+    shares)."""
+    data = [{"cik": c[0], "entityName": c[1], "loc": "US-" + c[4], "end": "2026-09-30", "val": c[index]}
+            for c in SEC_COMPANIES if c[index] is not None and c[4] is not None]
+    return {"data": data}
+
+
+def fake_sec_download(url, credentials_path, who):
+    if url == screen.TICKERS_EXCHANGE_URL:
+        return {"fields": ["cik", "name", "ticker", "exchange"], "data": [list(c[:4]) for c in SEC_COMPANIES]}
+    if "/StockholdersEquity/" in url:
+        return frame_answer(6)
+    if "/Assets/" in url:
+        return frame_answer(5)
+    if "/Goodwill/" in url:
+        return frame_answer(7)
+    if "/EntityCommonStockSharesOutstanding/" in url:
+        return frame_answer(8)
+    raise LispError("%s: HTTP 404 for %s" % (who, url))
+
+
+def fake_fdic_records(credentials_path, dataset, params, who):
+    if dataset == "financials" and params.get("limit") == 1:
+        return [{"REPDTE": REPORT_DATE}]
+    if dataset == "financials":
+        return [dict(r) for r in REPORTS]
+    if dataset == "institutions":
+        return [{"CERT": c} for c in MUTUAL_CERTS]
+    raise AssertionError("unexpected FDIC request: %s %s" % (dataset, params))
+
+
+def schwab_answer(credentials_path, path, who, params):
+    """Schwab's quotes: ZETA, a bank the SEC doesn't list, is named Epsilon Bank (so its ticker goes to that bank)."""
+    quotes = {"ALPH": (10.0, 9.8, 10.2, 10e6, 2000, "Alpha Bancorp Inc"),
+              "ZETA": (31.0, 30.0, 32.0, 1e6, 500, "Epsilon Bank")}
+    answer = {}
+    for symbol in params["symbols"].split(","):
+        if symbol in quotes:
+            last, bid, ask, shares, volume, description = quotes[symbol]
+            answer[symbol] = {"quote": {"lastPrice": last, "bidPrice": bid, "askPrice": ask},
+                              "fundamental": {"sharesOutstanding": shares, "avg10DaysVolume": volume},
+                              "reference": {"description": description}}
+    return answer
+
+
+class BankScreenTestCase(LispTestCase):
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        self.database = os.path.join(folder, "financial_data.db")
+        connection = sqlite3.connect(self.database)
+        connection.execute("CREATE TABLE ticker_industry (ticker TEXT, industry TEXT)")
+        connection.execute("CREATE TABLE stock_returns (ticker TEXT, market_cap REAL, end_price REAL, end_date TEXT, "
+                           "dividend REAL)")
+        for ticker, industry, cap, price in DATABASE_STOCKS:
+            connection.execute("INSERT INTO ticker_industry VALUES (?, ?)", (ticker, industry))
+            connection.execute("INSERT INTO stock_returns VALUES (?, ?, ?, '2026-12-08', 0)", (ticker, cap, price))
+        connection.commit()
+        connection.close()
+        for target, name, fake in ((lisp_fdic, "fdic_records", fake_fdic_records),
+                                   (lisp_sec, "sec_download", fake_sec_download),
+                                   (lisp_schwab, "api_get", schwab_answer)):
+            patcher = mock.patch.object(target, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.env_set("db", self.database)
+
+    def env_set(self, name, value):
+        self.env[name] = lisp_core.LispString(value)
+
+    def screen_rows(self, source):
+        """The table a Lisp call returns, as a list of dicts, one per row."""
+        table = self.run_lisp(source)
+        columns = [(str(pair.car), pair.cdr.items) for pair in lisp_core.pairs_to_list(table)]
+        count = len(columns[0][1]) if columns else 0
+        return [{name: (str(values[i]) if isinstance(values[i], lisp_core.LispString) else values[i])
+                 for name, values in columns} for i in range(count)]
+
+
+class TestBankGroups(BankScreenTestCase):
+
+    def test_a_holding_companys_banks_are_added_up(self):
+        groups = {g.certs[0]: g for g in screen.bank_groups([dict(r) for r in REPORTS])}
+        alpha = groups[1]
+        self.assertEqual(alpha.certs, [1, 2])
+        self.assertEqual(alpha.assets, 1000000 * THOUSAND)
+        self.assertEqual(alpha.state, "PA")
+        self.assertEqual(groups[9].name, "Delta Savings Bank")      # (no holding company: the bank's own name)
+
+    def test_income_for_the_year_to_date_is_put_at_a_years_rate(self):
+        alpha = screen.bank_groups([dict(r) for r in REPORTS[:2]])[0]
+        # three quarters to September 30: net income of 0.75% of assets for them is 1% for a year
+        self.assertAlmostEqual(alpha.measures()["return-on-assets"], 0.0075 * 4 / 3)
+
+    def test_a_bank_owned_abroad_is_foreign(self):
+        groups = {g.certs[0]: g for g in screen.bank_groups([dict(r) for r in REPORTS])}
+        self.assertTrue(groups[7].foreign)
+        self.assertFalse(groups[1].foreign)
+        self.assertFalse(groups[9].foreign)
+
+    def test_warning_signs(self):
+        groups = {g.certs[0]: g for g in screen.bank_groups([dict(r) for r in REPORTS])}
+        self.assertEqual(groups[1].warnings(), [])
+        # Beta: CRE (3% + 3% + 25% of assets on 11% of capital = 282%? no: 8% + 3% + 25% = 36% / 11% = 327%), the
+        # allowance less than the noncurrent loans, noncurrent loans 3% of loans... and a loss
+        self.assertEqual(groups[4].warnings(), ["CRE", "reserves", "nonperforming", "losing money"])
+
+
+class TestMatching(BankScreenTestCase):
+
+    def groups_with_tickers(self):
+        return {g.certs[0]: g for g in screen.banks_with_tickers("creds.json", self.database, False, "test")[0]}
+
+    def test_a_name_two_holding_companies_share_goes_to_the_one_of_the_right_size(self):
+        groups = self.groups_with_tickers()
+        self.assertEqual(groups[1].ticker, "ALPH")
+        self.assertIsNone(groups[3].ticker)
+
+    def test_a_mutual_holding_companys_bank_has_its_middle_companys_ticker(self):
+        self.assertEqual(self.groups_with_tickers()[5].ticker, "GAMB")
+
+    def test_a_bank_stock_with_another_name_is_found_by_size_and_state(self):
+        self.assertEqual(self.groups_with_tickers()[6].ticker, "NWNM")
+
+    def test_a_bank_owned_abroad_isnt_its_owners_stock(self):
+        self.assertIsNone(self.groups_with_tickers()[7].ticker)
+
+    def test_the_state_at_the_end_of_an_sec_name_is_left_out(self):
+        self.assertEqual(screen.matching_name("BROADWAY FINANCIAL CORP DE"), screen.matching_name("Broadway Financial"))
+        self.assertEqual(screen.matching_name("GREENE COUNTY BCORP MHC"), screen.matching_name("Greene County Bancorp"))
+
+    def test_banks_the_sec_doesnt_list_are_named_by_schwab(self):
+        groups = {g.certs[0]: g for g in screen.banks_with_tickers("creds.json", self.database, True, "test")[0]}
+        self.assertEqual(groups[10].ticker, "ZETA")
+
+
+class TestScreen(BankScreenTestCase):
+
+    def test_the_screen_has_the_small_banks_with_tickers_cheapest_first(self):
+        rows = self.screen_rows('(small-bank-screen "creds.json" :database db :quotes #f)')
+        self.assertEqual([r["ticker"] for r in rows], ["BETA", "GAMB", "NWNM", "ALPH"])
+        alpha = rows[-1]
+        # the SEC's tangible book: 120 less 10 of goodwill; the market cap 99 (the database's)
+        self.assertEqual(alpha["book from"], "SEC holding company")
+        self.assertAlmostEqual(alpha["price/tangible book"], round(99 / 110, 3))
+        self.assertAlmostEqual(alpha["market cap ($M)"], 99.0)
+        self.assertEqual(alpha["assets ($M)"], 1000.0)
+        self.assertEqual(alpha["price from"], "database")
+
+    def test_schwabs_quotes_are_used_when_it_answers(self):
+        rows = {r["ticker"]: r for r in self.screen_rows('(small-bank-screen "creds.json" :database db)')}
+        alpha = rows["ALPH"]
+        self.assertEqual(alpha["price from"], "Schwab")
+        self.assertAlmostEqual(alpha["price/tangible book"], round(100 / 110, 3))
+        self.assertEqual(alpha["dollar volume a day"], 20000)
+        self.assertAlmostEqual(alpha["spread %"], 4.0)
+        # Epsilon Bank has no SEC filings: its book is the bank's own, from the FDIC
+        self.assertEqual(rows["ZETA"]["book from"], "FDIC banks")
+        self.assertAlmostEqual(rows["ZETA"]["price/tangible book"], round(31 / 15, 3))
+
+    def test_without_schwab_the_database_is_used_and_it_says_so(self):
+        def refuse(*args):
+            raise LispError("small-bank-screen: Schwab says (HTTP 401) -- sign in again with (schwab-login creds)")
+        with mock.patch.object(lisp_schwab, "api_get", refuse), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            rows = self.screen_rows('(small-bank-screen "creds.json" :database db)')
+        self.assertIn("no quotes from Schwab", out.getvalue())
+        self.assertEqual({r["price from"] for r in rows}, {"database"})
+
+    def test_size_and_states_choose_the_banks(self):
+        rows = self.screen_rows('(small-bank-screen "creds.json" :database db :quotes #f :states \'("PA" "OH"))')
+        self.assertEqual(sorted(r["ticker"] for r in rows), ["ALPH", "BETA"])
+        rows = self.screen_rows('(small-bank-screen "creds.json" :database db :quotes #f :most-assets 1e10)')
+        self.assertIn("HUGE", [r["ticker"] for r in rows])
+        rows = self.screen_rows('(small-bank-screen "creds.json" :database db :quotes #f :all #t)')
+        self.assertEqual(len(rows), 8)         # every group up to $2 billion, ticker or not
+
+    def test_the_warning_signs_are_in_the_table(self):
+        rows = {r["ticker"]: r for r in self.screen_rows('(small-bank-screen "creds.json" :database db :quotes #f)')}
+        self.assertEqual(rows["BETA"]["warnings"], 4)
+        self.assertEqual(rows["BETA"]["warning signs"], "CRE, reserves, nonperforming, losing money")
+        self.assertTrue(math.isnan(rows["BETA"]["price/earnings"]))       # (a loss has no price/earnings)
+
+
+class TestMutualBanks(BankScreenTestCase):
+
+    def test_mutuals_and_mhc_banks_largest_first(self):
+        rows = self.screen_rows('(mutual-banks "creds.json")')
+        self.assertEqual([(r["name"], r["kind"], r["ticker"]) for r in rows],
+                         [("Delta Savings Bank", "mutual", ""), ("Gamma Savings Bank", "MHC", "GAMB")])
+        self.assertEqual(rows[0]["assets ($M)"], 250.0)
+
+    def test_least_assets_and_states(self):
+        self.assertEqual(len(self.screen_rows('(mutual-banks "creds.json" :least-assets 225e6)')), 1)
+        self.assertEqual(len(self.screen_rows('(mutual-banks "creds.json" :states "NY")')), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

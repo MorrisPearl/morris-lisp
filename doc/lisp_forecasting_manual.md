@@ -28,6 +28,7 @@ paths of interest rates and investment prices. **This one is about forecasting q
 - [Will it happen before the date?](#will-it-happen-before-the-date)
 - [Combining forecasts](#combining-forecasts)
 - [Scoring, and keeping a record](#scoring-and-keeping-a-record)
+- [Kalshi prediction markets](#kalshi-prediction-markets)
 - [Where the numbers come from](#where-the-numbers-come-from)
 
 ## How a forecast is scored, and what follows from it
@@ -296,6 +297,73 @@ dozens in each bin -- before a difference means much; with a few, as here, it is
 a SQLite database, as in "SQLite" in the [library manual](lisp_library_reference.md#sqlite)), with the question, the date, the chance,
 and why, and add the outcome when the question is decided.
 
+## Kalshi prediction markets
+
+[Kalshi](https://kalshi.com) lists questions of both kinds as **markets**: yes-or-no contracts that pay $1 if their answer comes true,
+whose prices, from 1 to 99 cents, are the chances the market gives them. The markets of one **event** split the possible numbers into
+ranges, a market each -- "the high in Central Park on December 10: 48 or below, 49 to 50, 51 to 52, ..." -- and a **series** is the same
+kind of event, day after day (`KXHIGHNY`, New York's high each day). Kalshi's prices, past and present, are public: no account is needed
+to read them. `lib/kalshi.lsp` reads them, works out a chance for each market from a forecast, and tests, on past days, whether trading on
+the difference would have made money. Its functions are loaded when you call one.
+
+**Ranges.** Each market has its range as `low` and `high`, the numbers it covers: of a number given in whole degrees, "51 to 52" covers
+50.5 to 52.5, and "57 or above" 56.5 to infinity, so that a forecast, which is not in whole degrees, gives each its chance. `:step` says
+how the number is given (1 for whole degrees, 0.1 for a figure such as the CPI's monthly change).
+
+**Fees.** Kalshi charges a taker 0.07 × price × (1 - price) per contract -- 1.75 cents at 50 cents, less toward either end -- rounded up
+to the cent on each order. An edge here is what is left after the fee.
+
+**The weather.** A forecast of tomorrow's high is off by a couple of degrees, and by how much and which way depends on the place and the
+season: Open-Meteo's forecasts for Central Park, in the autumn of 2026, ran about two degrees low. So the chance of each range is worked out
+as `empirical-bins` does it: the forecast plus each error of the same forecasts on the days before (by default, the last 90) is one of the
+numbers it may turn out to be, each as likely as the others. The forecasts are [Open-Meteo](https://open-meteo.com)'s (free, no key), for
+the weather station the market is settled on; what the numbers turned out to be are the markets' own settled values. The stations of the
+series of daily highs and lows of 20 cities are in `weather-stations`.
+
+**On the day itself, the market knows more.** By the afternoon, the day's high so far has been seen, and the market's prices follow it; a
+forecast made in the morning doesn't. So compare tomorrow's markets, not today's.
+
+#### `(kalshi-markets series [:status "open" :step 1])`
+A series' markets now: a table of `ticker`, `day`, `range` (as Kalshi words it), `low`, `high`, `yes-bid`, `yes-ask`, `last-price` (in
+dollars), and `volume` (contracts traded). `:status` is `"open"`, `"closed"` (no longer trading, not yet settled), or `"settled"` (the
+last couple of months). `kalshi-market-list` gives the same as a list of `kalshi-market` structs, and `kalshi-settled-markets` every
+settled market Kalshi keeps (back to 2021 for New York's highs), from its historical records too. `(kalshi-get path [parameters])` is
+any request of Kalshi's API (https://docs.kalshi.com), as `http-get-json` would make it.
+
+#### `(kalshi-weather-compare series [:day d :days 90 :lead l])`
+The markets of a day (tomorrow, unless `:day` says) beside the chances the forecast gives them: a table of `ticker`, `range`, `yes-bid`,
+`yes-ask`, `chance %`, `buy yes edge %` (the chance less the ask and the fee), and `buy no edge %` (the bid less the chance and the fee:
+buying no at one less the bid is selling yes at the bid). Positive is in your favor. It shows first the forecast and how far the
+forecasts of the last `:days` days were off. `:lead` is how many days ahead the forecasts are: 1 for a day after today (the default for
+one), 0 for today.
+
+<!-- not run by the tests: it reads Kalshi's and Open-Meteo's prices and forecasts of today -->
+```lisp
+(kalshi-markets "KXHIGHNY")
+(weather-forecast-errors "KXHIGHNY" :days 30)        ; how far off the forecasts were, day by day
+(kalshi-weather-compare "KXHIGHNY")                  ; tomorrow's markets
+```
+
+#### `(kalshi-weather-backtest series :from d :to d [:lead 1 :hour 12 :days 90 :edge 0.03])`
+What trading on those chances would have made, on each day from `:from` to `:to`: for each day, the markets' bids and asks at `:hour`
+(local standard time) `:lead` days before it -- noon the day before, by default -- from Kalshi's hourly prices; the chances from the
+forecast of the day made `:lead` days ahead and the errors of the forecasts of the `:days` days before (those settled by then); and a trade
+of one contract on each market whose edge after the fee is more than `:edge` (3 cents). A `weather-backtest` struct, whose
+`weather-backtest-summary` (displayed too) has the days, the markets priced, the **Brier scores** of the forecast's chances and of the
+market's (the middle of its bid and ask), the trades, how many won, and the profit; `weather-backtest-trades` has each trade (day, ticker,
+range, side, price, chance, outcome, profit), and `weather-backtest-markets` every market priced. Kalshi answers a few requests a second
+and refuses more (they are tried again, after a wait), so a year of days takes a quarter of an hour the first time; the prices are kept for
+30 days, so it is quick again after that.
+
+<!-- not run by the tests: it reads a year of Kalshi's prices -->
+```lisp
+(define test (kalshi-weather-backtest "KXHIGHNY" :from (date 2025 12 1) :to (date 2026 12 8)))
+(weather-backtest-trades test)
+```
+
+The Brier scores say which chances were better, the forecast's or the market's; only if the forecast's are better is there anything to
+trade on, and then the profit says whether it is enough to pay the fees and the spread.
+
 ## Where the numbers come from
 
 The library manual has the functions that get these:
@@ -315,7 +383,8 @@ And elsewhere, to read in a browser or with `http-get-json`:
   Fed's Staff Nowcast.
 - **What the market expects the Fed to do**: CME's FedWatch, from the fed funds futures.
 - **Prediction markets** -- Kalshi and Polymarket -- which list many of the same questions, the economic ones especially. Their prices are
-  a strong place to start, less a little for the fees and for long shots, which they tend to price too high.
+  a strong place to start, less a little for the fees and for long shots, which they tend to price too high. Kalshi's are read by
+  `lib/kalshi.lsp`: see [Kalshi prediction markets](#kalshi-prediction-markets), above.
 - **For political questions**: polling averages and the election models built on them (allowing that polls miss by several points more
   often than their margins of error say), the calendars of legislatures and courts, and the official texts -- a court's docket, the
   Federal Register -- which often settle a question before the news reports it.

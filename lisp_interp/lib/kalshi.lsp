@@ -1,0 +1,574 @@
+; kalshi.lsp
+;
+; Kalshi's prediction markets, and the chance of each of their answers worked out from a forecast, to find the
+; markets whose prices are out of line -- and to test, on past days, whether trading on that would have made money.
+; See "Kalshi prediction markets" in lisp_forecasting_manual.md.
+;
+; A MARKET is a yes-or-no contract that pays $1 if its answer comes true: "Will the high temperature in New York's
+; Central Park on December 10 be 51 to 52 degrees?" Its price, from 1 to 99 cents, is the chance the market gives
+; it. The markets of one EVENT (the high on December 10) split the possible numbers into ranges, one market each.
+; A SERIES is the same kind of event every day (KXHIGHNY: New York's high, each day). Kalshi's prices, past and
+; present, are public: no account is needed to read them.
+;
+; Each market here has its range as LOW and HIGH, the numbers it covers: a market on "51 to 52 degrees" of a number
+; given in whole degrees covers 50.5 to 52.5, one on "57 or above" 56.5 to infinity, so that a forecast of the
+; number, which is not in whole degrees, gives each market its chance. (:step says how the number is given: 1 for
+; whole degrees, 0.1 for a figure such as the CPI's monthly change.)
+;
+; WEATHER. A forecast of tomorrow's high temperature is off by a couple of degrees, and by how much, and which way,
+; depends on the place and the season. So the chance of each range is worked out from the forecast and the errors
+; of the same forecasts in the days before (empirical-bins, in forecasting.lsp): the forecast plus each past error
+; is one of the numbers it may turn out to be. The forecasts are Open-Meteo's (open-meteo.com; no key needed), for
+; the weather station the market is settled on; the numbers it turned out to be are the markets' own settled values.
+;
+;   kalshi-markets            a series' markets now, with their ranges and prices
+;   kalshi-settled-markets    its markets that have been settled, back as far as Kalshi keeps them
+;   weather-forecast          Open-Meteo's forecast of a day's high (or low) at a series' station
+;   weather-forecast-errors   how far the forecasts were off, on the days before a date
+;   kalshi-weather-compare    the markets of a day beside the chances the forecast gives them, and the edge
+;   kalshi-weather-backtest   the same on past days, at the prices of the time: the trades, and what they made
+;
+; FEES. Kalshi charges a taker a fee of 0.07 x price x (1 - price) per contract (at most 1.75 cents, at 50 cents),
+; rounded up to the cent on each order. An edge here is what is left after that fee, unrounded: near enough for an
+; order of more than a few contracts.
+;
+; Usage:
+;   (kalshi-markets "KXHIGHNY")
+;   (kalshi-weather-compare "KXHIGHNY")                    ; tomorrow's markets
+;   (kalshi-weather-backtest "KXHIGHNY" :from (date 2026 6 1) :to (date 2026 11 30))
+
+(define kalshi-api "https://api.elections.kalshi.com/trade-api/v2")
+(define kalshi--taker-fee-rate 0.07)        ; the fee is this times the price times one less the price
+(define kalshi--page-size 1000)             ; the most markets Kalshi sends in one answer
+(define kalshi--price-cache-hours 0.05)     ; prices of open markets are kept 3 minutes
+(define kalshi--history-cache-hours (* 24 30))   ; what is settled doesn't change: kept 30 days
+(define kalshi--seconds-per-hour 3600)
+(define kalshi--seconds-per-day 86400)
+(define kalshi--least-errors 20)            ; fewer past errors than this are too few to forecast with
+
+; ---------------------------------------------------------------------------
+; 1. Kalshi's answers
+; ---------------------------------------------------------------------------
+
+(define kalshi--tries 6)                    ; a request refused for coming too fast (or not answered in time) is tried
+                                            ; this many times in all,
+(define kalshi--first-wait-seconds 1)       ; after waiting this long, and twice as long before each try after
+
+(define (kalshi-get path &optional (parameters '()) (cache-hours kalshi--price-cache-hours))
+  "Kalshi's answer to a request of its API (path, such as \"/markets\", and parameters, a list of (name . value)
+pairs), as Lisp data: a JSON object is a hash table. Kept for cache-hours. Kalshi refuses requests that come too
+fast (HTTP 429), and sometimes doesn't answer in time: such a request is tried again, after a wait."
+  (let ((url (if (null? parameters)
+                 (string-append kalshi-api path)
+                 (http-url (string-append kalshi-api path) parameters))))
+    (let try ((tries-left kalshi--tries) (wait kalshi--first-wait-seconds))
+      (catch-error (http-get-json url cache-hours)
+                   (message)
+                   (if (and (> tries-left 1) (or (string-contains? message "HTTP 429")
+                                                 (string-contains? message "timed out")))
+                       (begin (sleep wait)
+                              (try (- tries-left 1) (* 2 wait)))
+                       (error message))))))
+
+(define (kalshi--all-pages path parameters key cache-hours)
+  "Every item of a list that Kalshi sends a page at a time (the markets of a series, say): the items under key of
+each page, the next page asked for with the cursor of the one before, until a page has none."
+  (let loop ((cursor "") (items '()))
+    (let* ((answer (kalshi-get path
+                               (append parameters
+                                       (list (cons "limit" kalshi--page-size))
+                                       (if (equal? cursor "") '() (list (cons "cursor" cursor))))
+                               cache-hours))
+           (page (hash-table-ref answer key '()))
+           (next (hash-table-ref answer "cursor" "")))
+      (if (or (null? page) (null? next) (equal? next ""))
+          (append items page)
+          (loop next (append items page))))))
+
+(define (kalshi--missing? x)
+  "Whether a number is NaN, the number that stands for one Kalshi didn't give (NaN is the one number not equal to
+itself)."
+  (not (= x x)))
+
+(define (kalshi--number value)
+  "A number from Kalshi, which writes most of them as text (\"0.6900\"): NaN where there is none."
+  (cond ((number? value) value)
+        ((or (null? value) (equal? value "")) nan)
+        (else (string->number value))))
+
+; ---------------------------------------------------------------------------
+; 2. Markets
+; ---------------------------------------------------------------------------
+
+(defstruct kalshi-market
+  ticker          ; KXHIGHNY-26DEC10-B51.5
+  event           ; KXHIGHNY-26DEC10
+  day             ; the day the event is about: 2026-12-10
+  range           ; the range as Kalshi words it: "51° to 52°"
+  low high        ; the numbers the market covers (see the top of the file)
+  yes-bid yes-ask ; the best prices to sell and to buy "yes" at, in dollars
+  last-price      ; the price of the last trade
+  volume          ; the number of contracts traded
+  result          ; "yes" or "no" once settled, else ""
+  settled-value)  ; the number the market was settled on (the day's high), once settled, else NaN
+
+(define kalshi--months '(("JAN" . 1) ("FEB" . 2) ("MAR" . 3) ("APR" . 4) ("MAY" . 5) ("JUN" . 6)
+                         ("JUL" . 7) ("AUG" . 8) ("SEP" . 9) ("OCT" . 10) ("NOV" . 11) ("DEC" . 12)))
+
+(define (kalshi--event-day event)
+  "The day of an event from its ticker, which ends with it as year, month, and day: KXHIGHNY-26DEC10 is
+2026-12-10. '() if it doesn't."
+  (let ((text (car (last (string-split event "-")))))
+    (if (and (= (string-length text) 7) (assoc (substring text 2 5) kalshi--months))
+        (date (+ 2000 (string->number (substring text 0 2)))
+              (cdr (assoc (substring text 2 5) kalshi--months))
+              (string->number (substring text 5 7)))
+        '())))
+
+(define (kalshi--range strike-type floor cap step)
+  "The numbers a market covers, (low . high), from how Kalshi gives its range: between floor and cap (both
+included), greater than floor, or less than cap, of a number given in steps of step (1 for whole degrees)."
+  (let ((half (/ step 2)))
+    (cond ((equal? strike-type "between") (cons (- floor half) (+ cap half)))
+          ((equal? strike-type "greater") (cons (+ floor half) inf))
+          ((equal? strike-type "less") (cons (- inf) (- cap half)))
+          (else (cons nan nan)))))
+
+(define (kalshi--market json step)
+  "A kalshi-market from Kalshi's description of one (a hash table)."
+  (let ((range (kalshi--range (hash-table-ref json "strike_type" "")
+                              (kalshi--number (hash-table-ref json "floor_strike" '()))
+                              (kalshi--number (hash-table-ref json "cap_strike" '()))
+                              step)))
+    (make-kalshi-market
+     :ticker (hash-table-ref json "ticker")
+     :event (hash-table-ref json "event_ticker")
+     :day (kalshi--event-day (hash-table-ref json "event_ticker"))
+     :range (hash-table-ref json "yes_sub_title" "")
+     :low (car range)
+     :high (cdr range)
+     :yes-bid (kalshi--number (hash-table-ref json "yes_bid_dollars" '()))
+     :yes-ask (kalshi--number (hash-table-ref json "yes_ask_dollars" '()))
+     :last-price (kalshi--number (hash-table-ref json "last_price_dollars" '()))
+     :volume (kalshi--number (hash-table-ref json "volume_fp" '()))
+     :result (hash-table-ref json "result" "")
+     :settled-value (kalshi--number (hash-table-ref json "expiration_value" '())))))
+
+(define (kalshi--sorted-markets markets)
+  "The markets by day, and within a day by the numbers they cover: sorted by the low end of their ranges, and then
+by day (sort keeps the order of those with the same day)."
+  (sort (sort markets kalshi-market-low)
+        (lambda (m) (days-between (date 2000 1 1) (kalshi-market-day m)))))
+
+(define (kalshi-market-list series &key (status "open") (step 1))
+  "The markets of a series (\"KXHIGHNY\") that Kalshi lists with this status -- \"open\", \"closed\" (no longer
+trading, not yet settled), or \"settled\" (the last couple of months; kalshi-settled-markets has the rest) -- as a
+list of kalshi-market structs, by day and range."
+  (kalshi--sorted-markets
+   (map (lambda (json) (kalshi--market json step))
+        (kalshi--all-pages "/markets" (list (cons "series_ticker" series) (cons "status" status)) "markets"
+                           (if (equal? status "settled") kalshi--history-cache-hours kalshi--price-cache-hours)))))
+
+(define (kalshi-markets series &key (status "open") (step 1))
+  "The markets of a series now, as a table: a row per market, with its ticker, day, range, the numbers it covers
+(low, high), its bid, ask, and last price (in dollars), and the contracts traded. See kalshi-market-list."
+  (table-from-rows (kalshi-market-list series :status status :step step)
+                   (list "ticker" "day" "range" "low" "high" "yes-bid" "yes-ask" "last-price" "volume")))
+
+(define (kalshi-settled-markets series &key (step 1))
+  "Every settled market of a series that Kalshi keeps, as a list of kalshi-market structs, by day and range: those
+settled before Kalshi's cutoff (a couple of months ago) from its historical records, the rest from its markets."
+  (let* ((old (kalshi--all-pages "/historical/markets" (list (cons "series_ticker" series)) "markets"
+                                 kalshi--history-cache-hours))
+         (recent (kalshi--all-pages "/markets" (list (cons "series_ticker" series) (cons "status" "settled"))
+                                    "markets" kalshi--history-cache-hours))
+         (seen (make-hash-table))
+         (markets '()))
+    (dolist (json (append recent old))
+      (unless (hash-table-ref seen (hash-table-ref json "ticker") #f)
+        (hash-table-set! seen (hash-table-ref json "ticker") #t)
+        (push (kalshi--market json step) markets)))
+    (kalshi--sorted-markets (filter (lambda (m) (not (null? (kalshi-market-day m)))) markets))))
+
+(define (kalshi-settled-values markets)
+  "The number each day's event was settled on (the day's high, say), from its settled markets: a hash table of day
+-> number."
+  (let ((values (make-hash-table)))
+    (dolist (m markets)
+      (unless (kalshi--missing? (kalshi-market-settled-value m))
+        (hash-table-set! values (kalshi-market-day m) (kalshi-market-settled-value m))))
+    values))
+
+(define (kalshi-fee price)
+  "Kalshi's fee to a taker for one contract bought (or sold) at price, in dollars, before it is rounded up to the
+cent on the order: 0.07 x price x (1 - price)."
+  (* kalshi--taker-fee-rate price (- 1 price)))
+
+; ---------------------------------------------------------------------------
+; 3. Weather stations, and Open-Meteo's forecasts for them
+; ---------------------------------------------------------------------------
+
+(defstruct weather-station
+  name                ; "New York (Central Park)"
+  latitude longitude
+  time-zone           ; for the days: "America/New_York"
+  utc-offset          ; hours from UTC in standard time: -5
+  series)             ; Kalshi's series settled on the station's highs and lows
+
+; The stations of Kalshi's daily high and low temperature series in the United States, as the markets' rules name
+; them (Central Park for New York, Midway for Chicago, and the airports), with where they are.
+(define weather-stations
+  (list
+   (make-weather-station :name "New York (Central Park)" :latitude 40.779 :longitude -73.969
+                         :time-zone "America/New_York" :utc-offset -5 :series '("KXHIGHNY" "KXLOWTNYC"))
+   (make-weather-station :name "Chicago (Midway)" :latitude 41.786 :longitude -87.752
+                         :time-zone "America/Chicago" :utc-offset -6 :series '("KXHIGHCHI" "KXLOWTCHI"))
+   (make-weather-station :name "Miami" :latitude 25.788 :longitude -80.317
+                         :time-zone "America/New_York" :utc-offset -5 :series '("KXHIGHMIA"))
+   (make-weather-station :name "Austin" :latitude 30.183 :longitude -97.680
+                         :time-zone "America/Chicago" :utc-offset -6 :series '("KXHIGHAUS" "KXLOWTAUS"))
+   (make-weather-station :name "Los Angeles (LAX)" :latitude 33.938 :longitude -118.389
+                         :time-zone "America/Los_Angeles" :utc-offset -8 :series '("KXHIGHLAX" "KXLOWTLAX"))
+   (make-weather-station :name "Denver" :latitude 39.847 :longitude -104.656
+                         :time-zone "America/Denver" :utc-offset -7 :series '("KXHIGHDEN" "KXLOWTDEN"))
+   (make-weather-station :name "Philadelphia" :latitude 39.873 :longitude -75.227
+                         :time-zone "America/New_York" :utc-offset -5 :series '("KXHIGHPHIL" "KXLOWTPHIL"))
+   (make-weather-station :name "Boston" :latitude 42.361 :longitude -71.010
+                         :time-zone "America/New_York" :utc-offset -5 :series '("KXHIGHTBOS"))
+   (make-weather-station :name "Dallas (DFW)" :latitude 32.898 :longitude -97.019
+                         :time-zone "America/Chicago" :utc-offset -6 :series '("KXHIGHTDAL" "KXLOWTDAL"))
+   (make-weather-station :name "Seattle" :latitude 47.449 :longitude -122.309
+                         :time-zone "America/Los_Angeles" :utc-offset -8 :series '("KXHIGHTSEA" "KXLOWTSEA"))
+   (make-weather-station :name "Atlanta" :latitude 33.630 :longitude -84.442
+                         :time-zone "America/New_York" :utc-offset -5 :series '("KXHIGHTATL"))
+   (make-weather-station :name "Washington (National)" :latitude 38.848 :longitude -77.034
+                         :time-zone "America/New_York" :utc-offset -5 :series '("KXHIGHTDC"))
+   (make-weather-station :name "San Francisco (SFO)" :latitude 37.619 :longitude -122.375
+                         :time-zone "America/Los_Angeles" :utc-offset -8 :series '("KXHIGHTSFO" "KXLOWTSFO"))
+   (make-weather-station :name "Phoenix" :latitude 33.428 :longitude -112.004
+                         :time-zone "America/Phoenix" :utc-offset -7 :series '("KXHIGHTPHX"))
+   (make-weather-station :name "Las Vegas" :latitude 36.072 :longitude -115.163
+                         :time-zone "America/Los_Angeles" :utc-offset -8 :series '("KXHIGHTLV"))
+   (make-weather-station :name "Minneapolis" :latitude 44.883 :longitude -93.229
+                         :time-zone "America/Chicago" :utc-offset -6 :series '("KXHIGHTMIN"))
+   (make-weather-station :name "San Antonio" :latitude 29.534 :longitude -98.470
+                         :time-zone "America/Chicago" :utc-offset -6 :series '("KXHIGHTSATX" "KXLOWTSATX"))
+   (make-weather-station :name "New Orleans" :latitude 29.993 :longitude -90.251
+                         :time-zone "America/Chicago" :utc-offset -6 :series '("KXHIGHTNOLA"))
+   (make-weather-station :name "Houston (Hobby)" :latitude 29.646 :longitude -95.279
+                         :time-zone "America/Chicago" :utc-offset -6 :series '("KXHIGHTHOU" "KXLOWTHOU"))
+   (make-weather-station :name "Oklahoma City" :latitude 35.389 :longitude -97.601
+                         :time-zone "America/Chicago" :utc-offset -6 :series '("KXHIGHTOKC"))))
+
+(define (weather-station-of series)
+  "The weather station a series is settled on, or an error that lists the series there are stations for."
+  (let ((found (filter (lambda (s) (member series (weather-station-series s))) weather-stations)))
+    (if (null? found)
+        (error (string-append "weather-station-of: no station is known for the series " series
+                              " -- these have one: "
+                              (string-join (apply append (map weather-station-series weather-stations)) " ")))
+        (car found))))
+
+(define (weather--low-series? series)
+  "Whether a series is of the day's low temperature (its name has LOW in it), not its high."
+  (string-contains? series "LOW"))
+
+(define weather-forecast-url "https://api.open-meteo.com/v1/forecast")
+(define weather-history-url "https://previous-runs-api.open-meteo.com/v1/forecast")
+(define weather--forecast-cache-hours 1)
+
+(define (weather--place station)
+  "The parameters of an Open-Meteo request that say where, in what units, and in which time zone's days."
+  (list (cons "latitude" (weather-station-latitude station))
+        (cons "longitude" (weather-station-longitude station))
+        (cons "temperature_unit" "fahrenheit")
+        (cons "timezone" (weather-station-time-zone station))))
+
+(define (weather--daily-extremes times temperatures low?)
+  "The highest (or, if low?, lowest) of hourly temperatures each day: a hash table of day -> temperature. times
+are Open-Meteo's hours (\"2026-12-10T15:00\"); an hour with no temperature ('()) is left out."
+  (let ((days (make-hash-table)))
+    (for-each (lambda (time temperature)
+                (unless (null? temperature)
+                  (let* ((day (string->date (substring time 0 10)))
+                         (before (hash-table-ref days day '())))
+                    (hash-table-set! days day
+                                     (cond ((null? before) temperature)
+                                           (low? (min before temperature))
+                                           (else (max before temperature)))))))
+              times temperatures)
+    days))
+
+(define (weather-forecast series day)
+  "Open-Meteo's latest forecast of the high (or, for a series of lows, the low) temperature on day, in degrees
+Fahrenheit, at the station the series is settled on: the highest (lowest) of its hourly forecasts of that day."
+  (let* ((station (weather-station-of series))
+         (answer (http-get-json (http-url weather-forecast-url
+                                          (append (weather--place station)
+                                                  (list (cons "hourly" "temperature_2m")
+                                                        (cons "start_date" (date->string day))
+                                                        (cons "end_date" (date->string day)))))
+                                weather--forecast-cache-hours))
+         (hourly (hash-table-ref answer "hourly")))
+    (hash-table-ref (weather--daily-extremes (hash-table-ref hourly "time") (hash-table-ref hourly "temperature_2m")
+                                             (weather--low-series? series))
+                    day)))
+
+(define (weather-forecast-history series start end &key (lead 1))
+  "The forecasts Open-Meteo made of each day's high (or low) at a series' station, from start to end: a hash table
+of day -> forecast. lead is how many days ahead they were made, 1 or more: 1 is the forecast of each hour made a
+day before it (as on the afternoon before, for the next day). Open-Meteo's record of the latest forecast of each
+hour (lead 0) isn't used: for the afternoon it has runs made later than the morning, with hindsight a trader in the
+morning didn't have."
+  (unless (>= lead 1)
+    (error "weather-forecast-history: lead must be 1 or more -- the latest forecasts of each hour were made with hindsight"))
+  (let* ((station (weather-station-of series))
+         (variable (string-append "temperature_2m_previous_day" (number->string lead)))
+         (answer (http-get-json (http-url weather-history-url
+                                          (append (weather--place station)
+                                                  (list (cons "hourly" variable)
+                                                        (cons "start_date" (date->string start))
+                                                        (cons "end_date" (date->string end)))))
+                                (if (< (days-between end (today)) 2) weather--forecast-cache-hours kalshi--history-cache-hours)))
+         (hourly (hash-table-ref answer "hourly")))
+    (weather--daily-extremes (hash-table-ref hourly "time") (hash-table-ref hourly variable)
+                             (weather--low-series? series))))
+
+; ---------------------------------------------------------------------------
+; 4. How far off the forecasts were, and the chance of each range
+; ---------------------------------------------------------------------------
+
+(define (weather--errors-between settled forecasts first-day last-day)
+  "The errors of the forecasts of the days from first-day to last-day that have both a settled value (in the hash
+table settled) and a forecast (in forecasts): a list of (day actual forecast error), by day. The error is what it
+turned out to be less the forecast."
+  (let ((rows '()))
+    (dolist (day (hash-table-keys settled))
+      (let ((forecast (hash-table-ref forecasts day '())))
+        (when (and (>= (days-between first-day day) 0) (>= (days-between day last-day) 0) (not (null? forecast)))
+          (let ((actual (hash-table-ref settled day)))
+            (push (list day actual forecast (- actual forecast)) rows)))))
+    (sort rows (lambda (row) (days-between (date 2000 1 1) (first row))))))
+
+(define (weather--recorded-lead lead)
+  "The lead of the recorded forecasts to judge forecasts of a lead by: the same, but at least 1 (see
+weather-forecast-history). For a forecast made on the day itself, those of the day before are the freshest there
+are without hindsight, and are off by a little more."
+  (max lead 1))
+
+(define (weather--error-rows series day days lead)
+  "How far off the forecasts (made lead days ahead) of a series' highs (or lows) were on the days days before day,
+for those that have been settled: a list of (day actual forecast error), by day."
+  (let ((last-day (date-add-days day -1))
+        (first-day (date-add-days day (- days))))
+    (weather--errors-between (kalshi-settled-values (kalshi-settled-markets series))
+                             (weather-forecast-history series first-day last-day :lead (weather--recorded-lead lead))
+                             first-day last-day)))
+
+(define (weather-forecast-errors series &key (day (today)) (days 90) (lead 1))
+  "How far off the forecasts (made lead days ahead) of a series' highs (or lows) were, on the days before day: a
+table of each of the last days days that has been settled, the number it was settled on, the forecast, and the
+error (the actual less the forecast)."
+  (table-from-rows (weather--error-rows series day days lead) (list "day" "actual" "forecast" "error")))
+
+(define (weather-chance low high forecast errors)
+  "The chance that the number is from low to high, if it is forecast plus one of the past errors, each as likely
+as the others (as in empirical-bins, in forecasting.lsp)."
+  (let ((inside (filter (lambda (e) (let ((x (+ forecast e))) (and (>= x low) (< x high)))) errors)))
+    (/ (length inside) (length errors))))
+
+(define (kalshi--percent fraction)
+  "A fraction as a percent, to a tenth: NaN stays NaN."
+  (if (kalshi--missing? fraction) nan (/ (round (* 1000 fraction)) 10)))
+
+(define (kalshi--edge-row market chance)
+  "A market's row for the comparisons: what it is, its prices, the chance, and the edge of buying yes at the ask and
+of buying no (selling yes) at the bid, after the fee."
+  (let* ((bid (kalshi-market-yes-bid market))
+         (ask (kalshi-market-yes-ask market))
+         (buy-yes (if (> ask 0) (- chance ask (kalshi-fee ask)) nan))
+         (buy-no (if (> bid 0) (- bid chance (kalshi-fee bid)) nan)))
+    (list (kalshi-market-ticker market) (kalshi-market-range market) bid ask
+          (kalshi--percent chance)
+          (kalshi--percent buy-yes)
+          (kalshi--percent buy-no))))
+
+(define kalshi--edge-columns
+  (list "ticker" "range" "yes-bid" "yes-ask" "chance %" "buy yes edge %" "buy no edge %"))
+
+(define (kalshi-weather-compare series &key (day (date-add-days (today) 1)) (days 90) (lead '()))
+  "The markets of a series on day (tomorrow, unless given) beside the chance of each that Open-Meteo's forecast
+gives it, and the edge of trading each: a table of ticker, range, yes bid and ask (dollars), the chance (percent),
+and the edge (percent of $1, after the fee) of buying yes at the ask and of buying no at the bid (selling yes) --
+positive is in your favor. The chances are from the forecast and its errors of the last days days (see
+weather-forecast-errors), for forecasts made lead days ahead: 1 for a day after today, 0 for today."
+  (let* ((lead (if (null? lead) (if (> (days-between (today) day) 0) 1 0) lead))
+         (forecast (weather-forecast series day))
+         (errors (map fourth (weather--error-rows series (date-add-days day (- lead)) days lead)))
+         (markets (filter (lambda (m) (equal? (kalshi-market-day m) day)) (kalshi-market-list series))))
+    (when (< (length errors) kalshi--least-errors)
+      (error (string-append "kalshi-weather-compare: only " (number->string (length errors))
+                            " past days to judge the forecast by -- give more :days")))
+    (when (null? markets)
+      (error (string-append "kalshi-weather-compare: " series " has no open markets on " (date->string day))))
+    (display (string-append (weather-station-name (weather-station-of series)) ", " (date->string day)
+                            ": forecast " (number->string (/ (round (* 10 forecast)) 10))
+                            " degrees; the forecasts of the last " (number->string (length errors))
+                            " days were off by " (number->string (/ (round (* 10 (vector-mean (list->vector errors)))) 10))
+                            " on average, give or take " (number->string (/ (round (* 10 (vector-stdev (list->vector errors)))) 10))))
+    (newline)
+    (table-from-rows (map (lambda (m) (kalshi--edge-row m (weather-chance (kalshi-market-low m) (kalshi-market-high m)
+                                                                          forecast errors)))
+                          markets)
+                     kalshi--edge-columns)))
+
+; ---------------------------------------------------------------------------
+; 5. Trading on past days
+; ---------------------------------------------------------------------------
+
+(define (kalshi--epoch-seconds day utc-hour)
+  "The seconds since the start of 1970, in UTC, at an hour (UTC) of a day: how Kalshi gives times."
+  (+ (* kalshi--seconds-per-day (days-between (date 1970 1 1) day)) (* kalshi--seconds-per-hour utc-hour)))
+
+(define (kalshi--last-close candles side)
+  "The closing price, in dollars, of side (\"yes_bid\" or \"yes_ask\") in the last of a list of hourly candles: NaN
+if there are none, or no price."
+  (if (null? candles)
+      nan
+      (let ((prices (hash-table-ref (car (last candles)) side '())))
+        ; (Kalshi's historical records name the price "close", the others "close_dollars")
+        (if (null? prices)
+            nan
+            (kalshi--number (hash-table-ref prices "close_dollars" (hash-table-ref prices "close" '())))))))
+
+(define (kalshi--market-candles series ticker window)
+  "A market's hourly candles in a window of time (the start_ts, end_ts, and period_interval parameters): from its
+series, or, for a market settled before Kalshi's cutoff (a couple of months ago), from its historical records."
+  (hash-table-ref (catch-error (kalshi-get (string-append "/series/" series "/markets/" ticker "/candlesticks")
+                                           window kalshi--history-cache-hours)
+                               (message)
+                               (if (string-contains? message "HTTP 404")
+                                   (kalshi-get (string-append "/historical/markets/" ticker "/candlesticks")
+                                               window kalshi--history-cache-hours)
+                                   (error message)))
+                  "candlesticks" '()))
+
+(define kalshi--hours-looked-back 3)        ; the candles of the hours before the time asked for are looked at
+(define kalshi--minutes-per-candle 60)      ; hourly candles
+
+(define (kalshi-prices-at series markets seconds)
+  "The yes bid and ask of each of the markets (of one event) at a time (seconds since 1970, UTC), from Kalshi's
+hourly candles: a hash table of ticker -> (bid . ask), in dollars. A market whose bid or ask was 0 then (none) has
+NaN for it."
+  (let* ((window (list (cons "start_ts" (- seconds (* kalshi--hours-looked-back kalshi--seconds-per-hour)))
+                       (cons "end_ts" seconds)
+                       (cons "period_interval" kalshi--minutes-per-candle)))
+         (event (kalshi-market-event (car markets)))
+         (answer (kalshi-get (string-append "/series/" series "/events/" event "/candlesticks") window
+                             kalshi--history-cache-hours))
+         (tickers (hash-table-ref answer "market_tickers" '()))
+         (by-ticker (make-hash-table)))
+    (if (null? tickers)
+        ; (Kalshi has no event candles for older events: each market's are asked for.)
+        (dolist (m markets)
+          (hash-table-set! by-ticker (kalshi-market-ticker m)
+                           (kalshi--market-candles series (kalshi-market-ticker m) window)))
+        (for-each (lambda (ticker candles) (hash-table-set! by-ticker ticker candles))
+                  tickers (hash-table-ref answer "market_candlesticks")))
+    (let ((prices (make-hash-table)))
+      (dolist (ticker (hash-table-keys by-ticker))
+        (let ((bid (kalshi--last-close (hash-table-ref by-ticker ticker) "yes_bid"))
+              (ask (kalshi--last-close (hash-table-ref by-ticker ticker) "yes_ask")))
+          (hash-table-set! prices ticker (cons (if (> bid 0) bid nan) (if (and (> ask 0) (< ask 1)) ask nan)))))
+      prices)))
+
+(defstruct weather-backtest
+  summary   ; a table of what the trades made, and how the forecast's chances compare with the market's
+  trades    ; a table of the trades: day, ticker, range, side, price, chance, outcome, profit
+  markets)  ; a table of every market priced: day, ticker, range, bid, ask, chance, outcome
+
+(define (kalshi--trade market-row edge)
+  "The trade made on a market (a row: day ticker range bid ask chance outcome), if its edge after the fee is more
+than edge: a row of day, ticker, range, side, price, chance, outcome, and profit per contract; else '()."
+  (destructuring-bind (day ticker range bid ask chance outcome) market-row
+    (cond ((and (not (kalshi--missing? ask)) (> (- chance ask (kalshi-fee ask)) edge))
+           (list day ticker range "buy yes" ask chance outcome (- outcome ask (kalshi-fee ask))))
+          ((and (not (kalshi--missing? bid)) (> (- bid chance (kalshi-fee bid)) edge))
+           (list day ticker range "buy no" (- 1 bid) chance outcome (- bid outcome (kalshi-fee bid))))
+          (else '()))))
+
+(define (kalshi--average xs)
+  (if (null? xs) nan (/ (apply + xs) (length xs))))
+
+; A market's row in a backtest is a list (day ticker range bid ask chance outcome), and a trade's row a list (day
+; ticker range side price chance outcome profit); these take them apart.
+(define (kalshi--row-bid row) (list-ref row 3))
+(define (kalshi--row-ask row) (list-ref row 4))
+(define (kalshi--row-chance row) (list-ref row 5))
+(define (kalshi--row-outcome row) (list-ref row 6))
+(define (kalshi--trade-profit trade) (list-ref trade 7))
+
+(define (kalshi--backtest-summary market-rows trades)
+  "The summary table of a backtest: the markets priced, the Brier scores of the forecast's chances and of the
+market's (the middle of the bid and ask), the trades, how many won, and the profit."
+  (let* ((two-sided (filter (lambda (row) (not (or (kalshi--missing? (kalshi--row-bid row))
+                                                   (kalshi--missing? (kalshi--row-ask row)))))
+                            market-rows))
+         (brier (lambda (chance-of)
+                  (kalshi--average (map (lambda (row) (expt (- (chance-of row) (kalshi--row-outcome row)) 2))
+                                        two-sided))))
+         (profits (map kalshi--trade-profit trades)))
+    (table-from-rows
+     (list (list "days" (length (remove-duplicates (map first market-rows))))
+           (list "markets priced (a bid and an ask)" (length two-sided))
+           (list "Brier score of the forecast's chances" (brier kalshi--row-chance))
+           (list "Brier score of the market's (middle of bid and ask)"
+                 (brier (lambda (row) (/ (+ (kalshi--row-bid row) (kalshi--row-ask row)) 2))))
+           (list "trades" (length trades))
+           (list "trades that won" (length (filter (lambda (p) (> p 0)) profits)))
+           (list "profit, dollars a contract" (apply + profits))
+           (list "profit per trade, dollars" (kalshi--average profits)))
+     (list "measure" "value"))))
+
+(define (kalshi-weather-backtest series &key from to (lead 1) (hour 12) (days 90) (edge 0.03))
+  "What trading a series' markets on the forecast's chances would have made, on each day from from to to: for each
+day, the markets' bids and asks at hour (local standard time) lead days before it (1: noon the day before), the
+chances from that day's forecast (made lead days ahead, or, for lead 0, the day before: see
+weather-forecast-history) and the errors of the forecasts of the days days before
+(those settled by then), and a trade of one contract on each market whose edge after the fee is more than edge
+(0.03: 3 cents) -- buying yes at the ask, or no at the bid. A weather-backtest struct: its summary (displayed too),
+its trades, and every market priced, as tables. Kalshi's prices of each day are asked for once, and kept 30 days."
+  (let* ((station (weather-station-of series))
+         (all-markets (kalshi-settled-markets series))
+         (settled (kalshi-settled-values all-markets))
+         (forecasts (weather-forecast-history series (date-add-days from (- (+ days lead 1))) to
+                                              :lead (weather--recorded-lead lead)))
+         (by-day (make-hash-table))
+         (market-rows '()))
+    (dolist (m all-markets)
+      (hash-table-set! by-day (kalshi-market-day m) (cons m (hash-table-ref by-day (kalshi-market-day m) '()))))
+    (do ((day from (date-add-days day 1)))
+        ((> (days-between to day) 0) 'done)
+      (let* ((markets (reverse (hash-table-ref by-day day '())))
+             (forecast (hash-table-ref forecasts day '()))
+             (decided (date-add-days day (- lead)))
+             (errors (map fourth (weather--errors-between settled forecasts (date-add-days decided (- days))
+                                                          (date-add-days decided -1)))))
+        (when (and (not (null? markets)) (not (null? forecast)) (>= (length errors) kalshi--least-errors))
+          (let ((prices (kalshi-prices-at series markets
+                                          (kalshi--epoch-seconds decided (- hour (weather-station-utc-offset station))))))
+            (dolist (m markets)
+              (let ((bid-ask (hash-table-ref prices (kalshi-market-ticker m) (cons nan nan))))
+                (push (list day (kalshi-market-ticker m) (kalshi-market-range m) (car bid-ask) (cdr bid-ask)
+                            (weather-chance (kalshi-market-low m) (kalshi-market-high m) forecast errors)
+                            (if (equal? (kalshi-market-result m) "yes") 1 0))
+                      market-rows)))))))
+    (let* ((market-rows (reverse market-rows))
+           (trades (filter (lambda (t) (not (null? t))) (map (lambda (row) (kalshi--trade row edge)) market-rows)))
+           (summary (kalshi--backtest-summary market-rows trades)))
+      (display summary)
+      (newline)
+      (make-weather-backtest
+       :summary summary
+       :trades (table-from-rows trades (list "day" "ticker" "range" "side" "price" "chance" "outcome" "profit"))
+       :markets (table-from-rows market-rows (list "day" "ticker" "range" "yes-bid" "yes-ask" "chance" "outcome"))))))
