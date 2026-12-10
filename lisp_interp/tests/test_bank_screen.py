@@ -16,6 +16,7 @@ The fake FDIC has these holding companies (amounts in the FDIC's thousands of do
 from support import *  # noqa: F401,F403 -- the interpreter's modules, mock, and LispTestCase
 from lisp_core import LispError
 
+import datetime
 import sqlite3
 
 import lisp_bank_screen as screen
@@ -106,6 +107,10 @@ def fake_fdic_records(credentials_path, dataset, params, who):
     raise AssertionError("unexpected FDIC request: %s %s" % (dataset, params))
 
 
+# 11 am in New York on Wednesday, December 9, 2026, in milliseconds since 1970 (as Schwab gives a quote's time)
+QUOTE_TIME = int(datetime.datetime(2026, 12, 9, 16, 0, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+
+
 def schwab_answer(credentials_path, path, who, params):
     """Schwab's quotes: ZETA, a bank the SEC doesn't list, is named Epsilon Bank (so its ticker goes to that bank)."""
     quotes = {"ALPH": (10.0, 9.8, 10.2, 10e6, 2000, "Alpha Bancorp Inc"),
@@ -114,7 +119,8 @@ def schwab_answer(credentials_path, path, who, params):
     for symbol in params["symbols"].split(","):
         if symbol in quotes:
             last, bid, ask, shares, volume, description = quotes[symbol]
-            answer[symbol] = {"quote": {"lastPrice": last, "bidPrice": bid, "askPrice": ask},
+            answer[symbol] = {"quote": {"lastPrice": last, "bidPrice": bid, "askPrice": ask, "bidSize": 100,
+                                        "askSize": 100, "quoteTime": QUOTE_TIME},
                               "fundamental": {"sharesOutstanding": shares, "avg10DaysVolume": volume},
                               "reference": {"description": description}}
     return answer
@@ -259,6 +265,19 @@ class TestScreen(BankScreenTestCase):
         self.assertEqual(rows["BETA"]["warnings"], 4)
         self.assertEqual(rows["BETA"]["warning signs"], "CRE, reserves, nonperforming, losing money")
         self.assertTrue(math.isnan(rows["BETA"]["price/earnings"]))       # (a loss has no price/earnings)
+
+
+class TestQuoteHours(unittest.TestCase):
+
+    def test_a_quote_counts_only_in_market_hours_with_shares_on_both_sides(self):
+        def quote(hour_utc, sizes=100, day=9):
+            when = datetime.datetime(2026, 12, day, hour_utc, 0, tzinfo=datetime.timezone.utc)
+            return {"quoteTime": int(when.timestamp() * 1000), "bidSize": sizes, "askSize": sizes}
+        self.assertTrue(screen.quoted_in_market_hours(quote(16)))            # 11 am in New York
+        self.assertFalse(screen.quoted_in_market_hours(quote(12)))           # 7 am
+        self.assertFalse(screen.quoted_in_market_hours(quote(22)))           # 5 pm
+        self.assertFalse(screen.quoted_in_market_hours(quote(16, sizes=0)))  # nothing bid or offered
+        self.assertFalse(screen.quoted_in_market_hours(quote(16, day=12)))   # a Saturday
 
 
 class TestMutualBanks(BankScreenTestCase):

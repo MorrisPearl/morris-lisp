@@ -776,7 +776,7 @@ price to tangible book: a table of `ticker`, `name`, `state`, `assets ($M)`, `ma
 %`, `return on tangible equity %`, `tangible equity/assets %`, `nonperforming %`, `reserves/noncurrent %`, `net charge-offs
 %`, `CRE/capital %`, `construction/capital %`, `uninsured deposits %`, `brokered deposits %`, `loans/deposits %`, `efficiency
 %` (noninterest expense over revenue), `warnings` (how many signs) and `warning signs` (which), `book from`, `dollar volume a
-day` and `spread %` (the bid and ask, as a percent of their middle; both from Schwab), `price from` (`"Schwab"` or
+day` and `spread %` (the bid and ask, as a percent of their middle; both from Schwab, the spread only while the market is open -- outside its hours Schwab's bid and ask are placeholders), `price from` (`"Schwab"` or
 `"database"`), `exchange`, `report date`, and `certs` (the banks' FDIC certificate numbers, for `fdic-financials` and
 `fdic-loan-losses`). `:states` is a state or a list of them; `:all #t` keeps the holding companies with no ticker too;
 `:quotes #f` uses only the database's prices.

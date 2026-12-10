@@ -212,6 +212,69 @@ class TestForecasts(KalshiTestCase):
         self.assertEqual(self.run_lisp("(weather-chance 52.5 inf 50.2 '(-2 -1 0 1 2))"), 0)
 
 
+class TestEnsemble(KalshiTestCase):
+    """Two models over the 30 days before DAY: "steady" is always 2 degrees low (its errors don't spread), "wild" is
+    right on average but off by 3 either way, in turn."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_lisp("""
+          (define settled (make-hash-table))
+          (define steady (make-hash-table))
+          (define wild (make-hash-table))
+          (define histories (make-hash-table))
+          (dotimes (i 30)
+            (let ((d (date-add-days day (- -1 i))))
+              (hash-table-set! settled d 60)
+              (hash-table-set! steady d 58)
+              (hash-table-set! wild d (if (even? i) 63 57))))
+          (hash-table-set! histories "steady" steady)
+          (hash-table-set! histories "wild" wild)
+          (define first-day (date-add-days day -30))
+          (define last-day (date-add-days day -1))
+          (define fits (weather--model-fits '("steady" "wild") histories settled first-day last-day))""")
+
+    def test_each_model_has_its_bias_and_the_spread_of_its_errors(self):
+        self.assertEqual(self.numbers("(map weather-model-fit-bias fits)"), [2.0, 0.0])
+        # steady's errors don't spread at all: taken to spread by the least there is, half a degree
+        self.assertEqual(self.numbers("(map weather-model-fit-spread fits)"), [0.5, 3.0])
+        self.assertEqual(self.numbers("(map weather-model-fit-weight fits)"), [4.0, 1 / 9])
+
+    def test_the_combined_forecast_is_the_weighted_average_of_the_corrected_ones(self):
+        # steady says 68 (70 once corrected), wild 73: weights 4 and 1/9
+        combined = self.run_lisp("""(weather--combined fits (lambda (m) (if (equal? m "steady") 68 73)))""")
+        self.assertAlmostEqual(combined, (4 * 70 + 73 / 9) / (4 + 1 / 9))
+        alone = self.run_lisp("""(weather--combined fits (lambda (m) (if (equal? m "steady") '() 73)))""")
+        self.assertAlmostEqual(alone, 73)          # (a model without a forecast is left out)
+        self.assertEqual(self.show("(weather--combined fits (lambda (m) '()))"), "()")
+
+    def test_the_ensembles_errors_are_those_of_the_combined_forecast_on_the_days_before(self):
+        self.run_lisp("""(define today (make-hash-table))
+                         (hash-table-set! today "steady" 68)
+                         (hash-table-set! today "wild" 73)
+                         (define e (weather--ensemble today histories settled first-day last-day '("steady" "wild")))""")
+        w = 4 / (4 + 1 / 9)
+        self.assertAlmostEqual(self.run_lisp("(car e)"), w * 70 + (1 - w) * 73)
+        # each day before: steady corrected is 60 (right), wild 63 or 57
+        expected = [-(1 - w) * 3 if i % 2 == 0 else (1 - w) * 3 for i in range(29, -1, -1)]
+        for got, want in zip(self.numbers("(cdr e)"), expected):
+            self.assertAlmostEqual(got, want)
+
+    def test_with_one_model_it_is_the_models_forecast_plus_its_past_errors(self):
+        self.run_lisp("""(define today (make-hash-table))
+                         (hash-table-set! today "wild" 73)
+                         (define e (weather--ensemble today histories settled first-day last-day '("wild")))""")
+        chances = self.run_lisp("(car e)"), sorted(self.numbers("(map (lambda (x) (+ (car e) x)) (cdr e))"))
+        self.assertEqual(chances[0], 73)
+        self.assertEqual(chances[1], [70.0] * 15 + [76.0] * 15)
+
+    def test_the_models_are_asked_for_by_name_and_read_from_their_own_columns(self):
+        self.run_lisp('(weather-model-forecasts "KXHIGHNY" day :models (list "gfs_global" "icon_seamless"))')
+        self.assertIn("models=gfs_global%2Cicon_seamless", self.web.urls[-1])
+        self.assertEqual(self.show('(weather--model-temperatures #H(("t_a" . (1 2)) ("t" . (3))) "t" "a")'), "(1 2)")
+        self.assertEqual(self.show('(weather--model-temperatures #H(("t" . (3))) "t" "a")'), "(3)")
+
+
 class TestCompare(KalshiTestCase):
 
     def test_each_market_beside_its_chance_and_the_edge_after_the_fee(self):

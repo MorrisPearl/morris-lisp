@@ -24,7 +24,7 @@ small-bank-screen works it out in four steps:
      the banks' own, from the Call Reports (equity less intangible assets). A holding company that has borrowed has
      less than its banks have: the column "book from" says which was used.
   4. A price and the number of shares: from Schwab (with :quotes #t, the default, if you are signed in: (schwab-login
-     creds)), which also gives the bid and ask and the average volume; or else the last price in the database
+     creds)), which also gives the average volume and, while the market is open, the bid and ask; or else the last price in the database
      (financial_data.db, or the one on Cloudflare) and the shares the SEC has.
 
 The table has a row for each holding company with a ticker (with :all #t, for every one, ticker or not), cheapest
@@ -52,7 +52,9 @@ The FDIC's flag for a mutual isn't always current (Needham Bank's holding compan
 table gives a ticker where one is found: such a bank has converted already.
 """
 
+import datetime
 import re
+import zoneinfo
 
 import lisp_fdic
 import lisp_financial_peers
@@ -355,6 +357,24 @@ def positive(value):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
 
 
+MARKET_TIME_ZONE = zoneinfo.ZoneInfo("America/New_York")
+MARKET_OPENS = datetime.time(9, 30)
+MARKET_CLOSES = datetime.time(16, 0)
+SATURDAY = 5                            # (datetime's weekday: Monday is 0)
+MILLISECONDS_PER_SECOND = 1000
+
+
+def quoted_in_market_hours(quote):
+    """Whether a Schwab quote is a real one: made while the market was open (9:30 to 4, New York time, on a weekday),
+    with shares bid and offered. Outside those hours the bid and ask are placeholders -- 0.0001 and 2,000 over the
+    counter, a dollar or more either side of the price on Nasdaq -- that say nothing of the spread."""
+    milliseconds = quote.get("quoteTime")
+    if not isinstance(milliseconds, (int, float)) or not quote.get("bidSize") or not quote.get("askSize"):
+        return False
+    when = datetime.datetime.fromtimestamp(milliseconds / MILLISECONDS_PER_SECOND, MARKET_TIME_ZONE)
+    return when.weekday() < SATURDAY and MARKET_OPENS <= when.time() < MARKET_CLOSES
+
+
 def schwab_quotes(credentials_path, tickers, who):
     """Schwab's quotes for the tickers: {ticker: Quote}, for those Schwab knows."""
     quotes = {}
@@ -368,7 +388,9 @@ def schwab_quotes(credentials_path, tickers, who):
             quote, fundamental = found.get("quote") or {}, found.get("fundamental") or {}
             price = positive(quote.get("lastPrice")) or positive(quote.get("mark")) or positive(quote.get("closePrice"))
             if price:
-                quotes[ticker] = Quote(price, positive(quote.get("bidPrice")), positive(quote.get("askPrice")),
+                live = quoted_in_market_hours(quote)
+                quotes[ticker] = Quote(price, positive(quote.get("bidPrice")) if live else None,
+                                       positive(quote.get("askPrice")) if live else None,
                                        positive(fundamental.get("sharesOutstanding")),
                                        positive(fundamental.get("avg10DaysVolume")),
                                        str((found.get("reference") or {}).get("description") or ""), "Schwab")

@@ -16,16 +16,19 @@
 ; whole degrees, 0.1 for a figure such as the CPI's monthly change.)
 ;
 ; WEATHER. A forecast of tomorrow's high temperature is off by a couple of degrees, and by how much, and which way,
-; depends on the place and the season. So the chance of each range is worked out from the forecast and the errors
-; of the same forecasts in the days before (empirical-bins, in forecasting.lsp): the forecast plus each past error
-; is one of the numbers it may turn out to be. The forecasts are Open-Meteo's (open-meteo.com; no key needed), for
-; the weather station the market is settled on; the numbers it turned out to be are the markets' own settled values.
+; depends on the place, the season, and the forecast. Nine weather models' forecasts (weather-models) are each
+; corrected by how far off they were on the days before, and averaged, each weighted by how steady its errors were;
+; the chance of each range comes from the combined forecast and the errors it made on the days before: the forecast
+; plus each past error is one of the numbers it may turn out to be (as in empirical-bins, in forecasting.lsp). The
+; forecasts are Open-Meteo's (open-meteo.com; no key needed), for the weather station the market is settled on;
+; the numbers it turned out to be are the markets' own settled values.
 ;
 ;   kalshi-markets            a series' markets now, with their ranges and prices
 ;   kalshi-settled-markets    its markets that have been settled, back as far as Kalshi keeps them
-;   weather-forecast          Open-Meteo's forecast of a day's high (or low) at a series' station
-;   weather-forecast-errors   how far the forecasts were off, on the days before a date
-;   kalshi-weather-compare    the markets of a day beside the chances the forecast gives them, and the edge
+;   weather-model-forecasts   each model's forecast of a day's high (or low) at a series' station
+;   weather-model-weights     how the models are combined for a day: their biases, spreads, and weights
+;   weather-forecast-errors   how far off one model's forecasts were, on the days before a date
+;   kalshi-weather-compare    the markets of a day beside the chances the forecasts give them, and the edge
 ;   kalshi-weather-backtest   the same on past days, at the prices of the time: the trades, and what they made
 ;
 ; FEES. Kalshi charges a taker a fee of 0.07 x price x (1 - price) per contract (at most 1.75 cents, at 50 cents),
@@ -299,40 +302,84 @@ are Open-Meteo's hours (\"2026-12-10T15:00\"); an hour with no temperature ('())
               times temperatures)
     days))
 
-(define (weather-forecast series day)
-  "Open-Meteo's latest forecast of the high (or, for a series of lows, the low) temperature on day, in degrees
-Fahrenheit, at the station the series is settled on: the highest (lowest) of its hourly forecasts of that day."
+; The weather models whose forecasts are combined: those of the United States (NOAA's GFS, its National Blend of Models,
+; and its HRRR for the next two days), Europe's (ECMWF), Germany's (ICON), Canada's (GEM), Japan's (JMA), France's
+; (ARPEGE), and Britain's (the UK Met Office's), as Open-Meteo names them. Open-Meteo's other "seamless" models are
+; Europe's regional ones, which outside Europe are these again; and its "gfs_seamless" is, in the United States for
+; the next two days, the HRRR itself, so the GFS is "gfs_global". Each is a forecast made its own way; their errors
+; are partly their own, so an average of them is usually nearer than any one.
+(define weather-models '("gfs_global" "ncep_nbm_conus" "ncep_hrrr_conus" "ecmwf_ifs025" "icon_seamless"
+                         "gem_seamless" "jma_seamless" "meteofrance_seamless" "ukmo_seamless"))
+
+; Open-Meteo's own pick of the best model for each place and time: a forecast of one model, for comparison.
+(define weather-single-model '("best_match"))
+
+(define (weather--model-temperatures hourly variable model)
+  "A model's hourly temperatures in Open-Meteo's answer: under variable_model (temperature_2m_gfs_seamless) when
+several models were asked for, under variable alone when one was. '() if it has none."
+  (hash-table-ref hourly (string-append variable "_" model) (hash-table-ref hourly variable '())))
+
+(define (weather--model-days hourly variable models low?)
+  "Each model's highs (or, if low?, lows) of each day in Open-Meteo's hourly answer: a hash table of model -> (a hash
+table of day -> temperature)."
+  (let ((by-model (make-hash-table)))
+    (dolist (model models)
+      (let ((temperatures (weather--model-temperatures hourly variable model)))
+        (unless (null? temperatures)
+          (hash-table-set! by-model model (weather--daily-extremes (hash-table-ref hourly "time") temperatures low?)))))
+    by-model))
+
+(define (weather-model-forecasts series day &key (models weather-models))
+  "The latest forecasts of the high (or, for a series of lows, the low) temperature on day, in degrees Fahrenheit, at
+the station the series is settled on, of each of the weather models: a hash table of model -> forecast (a model
+with none for the day is left out)."
   (let* ((station (weather-station-of series))
          (answer (http-get-json (http-url weather-forecast-url
                                           (append (weather--place station)
                                                   (list (cons "hourly" "temperature_2m")
+                                                        (cons "models" (string-join models ","))
                                                         (cons "start_date" (date->string day))
                                                         (cons "end_date" (date->string day)))))
                                 weather--forecast-cache-hours))
-         (hourly (hash-table-ref answer "hourly")))
-    (hash-table-ref (weather--daily-extremes (hash-table-ref hourly "time") (hash-table-ref hourly "temperature_2m")
-                                             (weather--low-series? series))
-                    day)))
+         (by-model (weather--model-days (hash-table-ref answer "hourly") "temperature_2m" models
+                                        (weather--low-series? series)))
+         (forecasts (make-hash-table)))
+    (dolist (model models)
+      (let ((forecast (hash-table-ref (hash-table-ref by-model model (make-hash-table)) day '())))
+        (unless (null? forecast)
+          (hash-table-set! forecasts model forecast))))
+    forecasts))
 
-(define (weather-forecast-history series start end &key (lead 1))
-  "The forecasts Open-Meteo made of each day's high (or low) at a series' station, from start to end: a hash table
-of day -> forecast. lead is how many days ahead they were made, 1 or more: 1 is the forecast of each hour made a
-day before it (as on the afternoon before, for the next day). Open-Meteo's record of the latest forecast of each
-hour (lead 0) isn't used: for the afternoon it has runs made later than the morning, with hindsight a trader in the
-morning didn't have."
+(define (weather-forecast series day)
+  "Open-Meteo's latest forecast of the high (or, for a series of lows, the low) temperature on day, in degrees
+Fahrenheit, at the station the series is settled on, from the model it picks as the best there: the highest
+(lowest) of its hourly forecasts of that day."
+  (hash-table-ref (weather-model-forecasts series day :models weather-single-model) (car weather-single-model) '()))
+
+(define (weather-model-history series start end &key (lead 1) (models weather-models))
+  "The forecasts each weather model made of each day's high (or low) at a series' station, from start to end: a hash
+table of model -> (a hash table of day -> forecast). lead is how many days ahead they were made, 1 or more: 1 is
+the forecast of each hour made a day before it (as on the afternoon before, for the next day). Open-Meteo's record
+of the latest forecast of each hour (lead 0) isn't used: for the afternoon it has runs made later than the
+morning, with hindsight a trader in the morning didn't have."
   (unless (>= lead 1)
-    (error "weather-forecast-history: lead must be 1 or more -- the latest forecasts of each hour were made with hindsight"))
+    (error "weather-model-history: lead must be 1 or more -- the latest forecasts of each hour were made with hindsight"))
   (let* ((station (weather-station-of series))
          (variable (string-append "temperature_2m_previous_day" (number->string lead)))
          (answer (http-get-json (http-url weather-history-url
                                           (append (weather--place station)
                                                   (list (cons "hourly" variable)
+                                                        (cons "models" (string-join models ","))
                                                         (cons "start_date" (date->string start))
                                                         (cons "end_date" (date->string end)))))
-                                (if (< (days-between end (today)) 2) weather--forecast-cache-hours kalshi--history-cache-hours)))
-         (hourly (hash-table-ref answer "hourly")))
-    (weather--daily-extremes (hash-table-ref hourly "time") (hash-table-ref hourly variable)
-                             (weather--low-series? series))))
+                                (if (< (days-between end (today)) 2) weather--forecast-cache-hours kalshi--history-cache-hours))))
+    (weather--model-days (hash-table-ref answer "hourly") variable models (weather--low-series? series))))
+
+(define (weather-forecast-history series start end &key (lead 1))
+  "The forecasts that Open-Meteo's pick of the best model made of each day's high (or low) at a series' station, from
+start to end: a hash table of day -> forecast. lead is as for weather-model-history."
+  (hash-table-ref (weather-model-history series start end :lead lead :models weather-single-model)
+                  (car weather-single-model) (make-hash-table)))
 
 ; ---------------------------------------------------------------------------
 ; 4. How far off the forecasts were, and the chance of each range
@@ -343,12 +390,12 @@ morning didn't have."
 table settled) and a forecast (in forecasts): a list of (day actual forecast error), by day. The error is what it
 turned out to be less the forecast."
   (let ((rows '()))
-    (dolist (day (hash-table-keys settled))
-      (let ((forecast (hash-table-ref forecasts day '())))
-        (when (and (>= (days-between first-day day) 0) (>= (days-between day last-day) 0) (not (null? forecast)))
-          (let ((actual (hash-table-ref settled day)))
-            (push (list day actual forecast (- actual forecast)) rows)))))
-    (sort rows (lambda (row) (days-between (date 2000 1 1) (first row))))))
+    (do ((day first-day (date-add-days day 1)))
+        ((> (days-between last-day day) 0) (reverse rows))
+      (let ((actual (hash-table-ref settled day '()))
+            (forecast (hash-table-ref forecasts day '())))
+        (unless (or (null? actual) (null? forecast))
+          (push (list day actual forecast (- actual forecast)) rows))))))
 
 (define (weather--recorded-lead lead)
   "The lead of the recorded forecasts to judge forecasts of a lead by: the same, but at least 1 (see
@@ -370,6 +417,94 @@ for those that have been settled: a list of (day actual forecast error), by day.
 table of each of the last days days that has been settled, the number it was settled on, the forecast, and the
 error (the actual less the forecast)."
   (table-from-rows (weather--error-rows series day days lead) (list "day" "actual" "forecast" "error")))
+
+; COMBINING THE MODELS. Each model is corrected by its bias -- how far off its forecasts were on average, on the
+; days before -- and weighted by how steady its errors were: by one over their variance once the bias is taken out.
+; The combined forecast is the weighted average of the corrected forecasts, and its chances come, as for one
+; model, from the errors the combined forecast would have made on the days before. With one model, that is the
+; model's forecast plus its past errors.
+
+(define weather--least-spread 0.5)          ; a model's errors are taken to spread by at least this many degrees
+
+(defstruct weather-model-fit
+  model       ; Open-Meteo's name for the model
+  bias        ; how far off its forecasts were on average (what it turned out to be less the forecast)
+  spread      ; the standard deviation of its errors, with the bias taken out
+  weight)     ; one over the square of the spread
+
+(define (weather--model-fits models histories settled first-day last-day)
+  "The fit of each of the models that has forecasts of at least kalshi--least-errors of the settled days from
+first-day to last-day, in histories (model -> (day -> forecast)): a list of weather-model-fit."
+  (let ((fits '()))
+    (dolist (model models)
+      (let ((errors (map fourth (weather--errors-between settled (hash-table-ref histories model (make-hash-table))
+                                                         first-day last-day))))
+        (when (>= (length errors) kalshi--least-errors)
+          (let* ((bias (kalshi--average errors))
+                 (spread (max weather--least-spread
+                              (sqrt (kalshi--average (map (lambda (e) (expt (- e bias) 2)) errors))))))
+            (push (make-weather-model-fit :model model :bias bias :spread spread :weight (/ 1 (* spread spread)))
+                  fits)))))
+    (reverse fits)))
+
+(define (weather--combined fits forecast-of)
+  "The weighted average of the models' forecasts, each corrected by its bias: (forecast-of model) is the model's
+forecast, or '() if it has none, and those without one are left out. '() if none has one."
+  (let ((total 0) (weights 0))
+    (dolist (fit fits)
+      (let ((forecast (forecast-of (weather-model-fit-model fit))))
+        (unless (null? forecast)
+          (set! total (+ total (* (weather-model-fit-weight fit) (+ forecast (weather-model-fit-bias fit)))))
+          (set! weights (+ weights (weather-model-fit-weight fit))))))
+    (if (= weights 0) '() (/ total weights))))
+
+(define (weather--ensemble forecasts-of-day histories settled first-day last-day models)
+  "The combined forecast of a day, and the errors the combined forecast made on the settled days from first-day to
+last-day: (forecast . errors), or '() if no model has both a forecast of the day and enough past errors.
+forecasts-of-day is a hash table of model -> its forecast of the day; histories of model -> (day -> forecast)."
+  (let* ((fits (weather--model-fits (filter (lambda (m) (not (null? (hash-table-ref forecasts-of-day m '())))) models)
+                                    histories settled first-day last-day))
+         (forecast (weather--combined fits (lambda (model) (hash-table-ref forecasts-of-day model '()))))
+         (errors '()))
+    (if (null? forecast)
+        '()
+        (begin
+          (do ((day first-day (date-add-days day 1)))
+              ((> (days-between last-day day) 0) 'done)
+            (let ((actual (hash-table-ref settled day '()))
+                  (past (weather--combined fits (lambda (model)
+                                                  (hash-table-ref (hash-table-ref histories model (make-hash-table))
+                                                                  day '())))))
+              (unless (or (null? actual) (null? past))
+                (push (- actual past) errors))))
+          (cons forecast (reverse errors))))))
+
+(define (weather-model-weights series &key (day (date-add-days (today) 1)) (days 90) (lead 1) (models weather-models))
+  "How the weather models are combined for a day (tomorrow, unless given): a table of each model's latest forecast
+of the day, its bias and the spread of its errors (in degrees) on the days days before, its corrected forecast,
+and its weight in percent; and a last row, \"combined\", with the combined forecast and the spread of its errors."
+  (let* ((last-day (date-add-days day (- -1 lead)))
+         (first-day (date-add-days last-day (- 1 days)))
+         (settled (kalshi-settled-values (kalshi-settled-markets series)))
+         (histories (weather-model-history series first-day last-day :lead (weather--recorded-lead lead) :models models))
+         (forecasts (weather-model-forecasts series day :models models))
+         (fits (weather--model-fits (filter (lambda (m) (not (null? (hash-table-ref forecasts m '())))) models)
+                                    histories settled first-day last-day))
+         (total-weight (apply + (map weather-model-fit-weight fits)))
+         (ensemble (weather--ensemble forecasts histories settled first-day last-day models))
+         (tenth (lambda (x) (/ (round (* 10 x)) 10))))
+    (when (null? ensemble)
+      (error "weather-model-weights: no model has both a forecast of the day and enough past days -- give more :days"))
+    (table-from-rows
+     (append (map (lambda (fit)
+                    (let ((forecast (hash-table-ref forecasts (weather-model-fit-model fit))))
+                      (list (weather-model-fit-model fit) (tenth forecast) (tenth (weather-model-fit-bias fit))
+                            (tenth (weather-model-fit-spread fit)) (tenth (+ forecast (weather-model-fit-bias fit)))
+                            (kalshi--percent (/ (weather-model-fit-weight fit) total-weight)))))
+                  fits)
+             (list (list "combined" nan nan (tenth (vector-stdev (list->vector (cdr ensemble)))) (tenth (car ensemble))
+                         100)))
+     (list "model" "forecast" "bias" "spread" "corrected" "weight %"))))
 
 (define (weather-chance low high forecast errors)
   "The chance that the number is from low to high, if it is forecast plus one of the past errors, each as likely
@@ -396,31 +531,39 @@ of buying no (selling yes) at the bid, after the fee."
 (define kalshi--edge-columns
   (list "ticker" "range" "yes-bid" "yes-ask" "chance %" "buy yes edge %" "buy no edge %"))
 
-(define (kalshi-weather-compare series &key (day (date-add-days (today) 1)) (days 90) (lead '()))
-  "The markets of a series on day (tomorrow, unless given) beside the chance of each that Open-Meteo's forecast
-gives it, and the edge of trading each: a table of ticker, range, yes bid and ask (dollars), the chance (percent),
-and the edge (percent of $1, after the fee) of buying yes at the ask and of buying no at the bid (selling yes) --
-positive is in your favor. The chances are from the forecast and its errors of the last days days (see
-weather-forecast-errors), for forecasts made lead days ahead: 1 for a day after today, 0 for today."
+(define (kalshi-weather-compare series &key (day (date-add-days (today) 1)) (days 90) (lead '()) (models weather-models))
+  "The markets of a series on day (tomorrow, unless given) beside the chance of each that the weather models'
+forecasts give it, and the edge of trading each: a table of ticker, range, yes bid and ask (dollars), the chance
+(percent), and the edge (percent of $1, after the fee) of buying yes at the ask and of buying no at the bid (selling
+yes) -- positive is in your favor. The chances are from the combined forecast of the models and the errors it made
+on the last days days (see weather-model-weights), for forecasts made lead days ahead: 1 for a day after today, 0
+for today. models is weather-models, or a list of some of them, or weather-single-model."
   (let* ((lead (if (null? lead) (if (> (days-between (today) day) 0) 1 0) lead))
-         (forecast (weather-forecast series day))
-         (errors (map fourth (weather--error-rows series (date-add-days day (- lead)) days lead)))
+         (last-day (date-add-days day (- -1 lead)))
+         (first-day (date-add-days last-day (- 1 days)))
+         (ensemble (weather--ensemble (weather-model-forecasts series day :models models)
+                                      (weather-model-history series first-day last-day
+                                                             :lead (weather--recorded-lead lead) :models models)
+                                      (kalshi-settled-values (kalshi-settled-markets series))
+                                      first-day last-day models))
          (markets (filter (lambda (m) (equal? (kalshi-market-day m) day)) (kalshi-market-list series))))
-    (when (< (length errors) kalshi--least-errors)
-      (error (string-append "kalshi-weather-compare: only " (number->string (length errors))
-                            " past days to judge the forecast by -- give more :days")))
+    (when (or (null? ensemble) (< (length (cdr ensemble)) kalshi--least-errors))
+      (error "kalshi-weather-compare: too few past days to judge the forecasts by -- give more :days"))
     (when (null? markets)
       (error (string-append "kalshi-weather-compare: " series " has no open markets on " (date->string day))))
-    (display (string-append (weather-station-name (weather-station-of series)) ", " (date->string day)
-                            ": forecast " (number->string (/ (round (* 10 forecast)) 10))
-                            " degrees; the forecasts of the last " (number->string (length errors))
-                            " days were off by " (number->string (/ (round (* 10 (vector-mean (list->vector errors)))) 10))
-                            " on average, give or take " (number->string (/ (round (* 10 (vector-stdev (list->vector errors)))) 10))))
-    (newline)
-    (table-from-rows (map (lambda (m) (kalshi--edge-row m (weather-chance (kalshi-market-low m) (kalshi-market-high m)
-                                                                          forecast errors)))
-                          markets)
-                     kalshi--edge-columns)))
+    (let ((forecast (car ensemble))
+          (errors (cdr ensemble)))
+      (display (string-append (weather-station-name (weather-station-of series)) ", " (date->string day)
+                              ": forecast " (number->string (/ (round (* 10 forecast)) 10))
+                              " degrees; the forecasts of the last " (number->string (length errors))
+                              " days were off by " (number->string (/ (round (* 10 (vector-mean (list->vector errors)))) 10))
+                              " on average, give or take "
+                              (number->string (/ (round (* 10 (vector-stdev (list->vector errors)))) 10))))
+      (newline)
+      (table-from-rows (map (lambda (m) (kalshi--edge-row m (weather-chance (kalshi-market-low m) (kalshi-market-high m)
+                                                                            forecast errors)))
+                            markets)
+                       kalshi--edge-columns))))
 
 ; ---------------------------------------------------------------------------
 ; 5. Trading on past days
@@ -507,10 +650,12 @@ than edge: a row of day, ticker, range, side, price, chance, outcome, and profit
 (define (kalshi--row-chance row) (list-ref row 5))
 (define (kalshi--row-outcome row) (list-ref row 6))
 (define (kalshi--trade-profit trade) (list-ref trade 7))
+(define (kalshi--row-middle row) (/ (+ (kalshi--row-bid row) (kalshi--row-ask row)) 2))
 
 (define (kalshi--backtest-summary market-rows trades)
-  "The summary table of a backtest: the markets priced, the Brier scores of the forecast's chances and of the
-market's (the middle of the bid and ask), the trades, how many won, and the profit."
+  "The summary table of a backtest: the markets priced, the Brier scores of the forecast's chances, of the market's
+(the middle of the bid and ask), and of the average of the two -- better than the market's only if the forecast
+knows something the market doesn't -- the trades, how many won, and the profit."
   (let* ((two-sided (filter (lambda (row) (not (or (kalshi--missing? (kalshi--row-bid row))
                                                    (kalshi--missing? (kalshi--row-ask row)))))
                             market-rows))
@@ -522,27 +667,28 @@ market's (the middle of the bid and ask), the trades, how many won, and the prof
      (list (list "days" (length (remove-duplicates (map first market-rows))))
            (list "markets priced (a bid and an ask)" (length two-sided))
            (list "Brier score of the forecast's chances" (brier kalshi--row-chance))
-           (list "Brier score of the market's (middle of bid and ask)"
-                 (brier (lambda (row) (/ (+ (kalshi--row-bid row) (kalshi--row-ask row)) 2))))
+           (list "Brier score of the market's (middle of bid and ask)" (brier kalshi--row-middle))
+           (list "Brier score of half the forecast's and half the market's"
+                 (brier (lambda (row) (/ (+ (kalshi--row-chance row) (kalshi--row-middle row)) 2))))
            (list "trades" (length trades))
            (list "trades that won" (length (filter (lambda (p) (> p 0)) profits)))
            (list "profit, dollars a contract" (apply + profits))
            (list "profit per trade, dollars" (kalshi--average profits)))
      (list "measure" "value"))))
 
-(define (kalshi-weather-backtest series &key from to (lead 1) (hour 12) (days 90) (edge 0.03))
+(define (kalshi-weather-backtest series &key from to (lead 1) (hour 12) (days 90) (edge 0.03) (models weather-models))
   "What trading a series' markets on the forecast's chances would have made, on each day from from to to: for each
 day, the markets' bids and asks at hour (local standard time) lead days before it (1: noon the day before), the
-chances from that day's forecast (made lead days ahead, or, for lead 0, the day before: see
-weather-forecast-history) and the errors of the forecasts of the days days before
-(those settled by then), and a trade of one contract on each market whose edge after the fee is more than edge
+chances from the models' combined forecast of the day (made lead days ahead, or, for lead 0, the day before: see
+weather-model-history) and the errors it made on the days days before (those settled by then), and a trade of one contract on each market whose edge after the fee is more than edge
 (0.03: 3 cents) -- buying yes at the ask, or no at the bid. A weather-backtest struct: its summary (displayed too),
-its trades, and every market priced, as tables. Kalshi's prices of each day are asked for once, and kept 30 days."
+its trades, and every market priced, as tables. Kalshi's prices of each day are asked for once, and kept 30 days.
+models is weather-models, or a list of some of them, or weather-single-model."
   (let* ((station (weather-station-of series))
          (all-markets (kalshi-settled-markets series))
          (settled (kalshi-settled-values all-markets))
-         (forecasts (weather-forecast-history series (date-add-days from (- (+ days lead 1))) to
-                                              :lead (weather--recorded-lead lead)))
+         (histories (weather-model-history series (date-add-days from (- (+ days lead 1))) to
+                                           :lead (weather--recorded-lead lead) :models models))
          (by-day (make-hash-table))
          (market-rows '()))
     (dolist (m all-markets)
@@ -550,17 +696,23 @@ its trades, and every market priced, as tables. Kalshi's prices of each day are 
     (do ((day from (date-add-days day 1)))
         ((> (days-between to day) 0) 'done)
       (let* ((markets (reverse (hash-table-ref by-day day '())))
-             (forecast (hash-table-ref forecasts day '()))
              (decided (date-add-days day (- lead)))
-             (errors (map fourth (weather--errors-between settled forecasts (date-add-days decided (- days))
-                                                          (date-add-days decided -1)))))
-        (when (and (not (null? markets)) (not (null? forecast)) (>= (length errors) kalshi--least-errors))
+             (forecasts-of-day (make-hash-table))
+             (ensemble '()))
+        (dolist (model models)
+          (let ((forecast (hash-table-ref (hash-table-ref histories model (make-hash-table)) day '())))
+            (unless (null? forecast)
+              (hash-table-set! forecasts-of-day model forecast))))
+        (unless (null? markets)
+          (set! ensemble (weather--ensemble forecasts-of-day histories settled (date-add-days decided (- days))
+                                            (date-add-days decided -1) models)))
+        (when (and (not (null? ensemble)) (>= (length (cdr ensemble)) kalshi--least-errors))
           (let ((prices (kalshi-prices-at series markets
                                           (kalshi--epoch-seconds decided (- hour (weather-station-utc-offset station))))))
             (dolist (m markets)
               (let ((bid-ask (hash-table-ref prices (kalshi-market-ticker m) (cons nan nan))))
                 (push (list day (kalshi-market-ticker m) (kalshi-market-range m) (car bid-ask) (cdr bid-ask)
-                            (weather-chance (kalshi-market-low m) (kalshi-market-high m) forecast errors)
+                            (weather-chance (kalshi-market-low m) (kalshi-market-high m) (car ensemble) (cdr ensemble))
                             (if (equal? (kalshi-market-result m) "yes") 1 0))
                       market-rows)))))))
     (let* ((market-rows (reverse market-rows))

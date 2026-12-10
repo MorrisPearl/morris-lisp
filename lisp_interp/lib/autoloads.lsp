@@ -338,6 +338,7 @@
 (lazy-load "kalshi.lsp"
   kalshi-get kalshi-markets kalshi-market-list kalshi-settled-markets kalshi-settled-values kalshi-fee
   weather-station-of weather-forecast weather-forecast-history weather-forecast-errors weather-chance
+  weather-model-forecasts weather-model-history weather-model-weights
   kalshi-weather-compare kalshi-prices-at kalshi-weather-backtest)
 
 ; The tone of a company's filings with the SEC (see "SEC filings: what companies write" in lisp_library_reference.md)
