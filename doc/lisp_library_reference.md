@@ -833,7 +833,7 @@ today would get (the latest one declared only if its ex-date is still to come):
 |---|---|
 | `current yield %` | the coupon over the price |
 | `yield to maturity %` | the yield, compounded as often as it pays, that makes the payments to maturity worth the price |
-| `yield if called %` | nearly all may be called at $25, most five years after they were sold, and a company calls a bond when it is worth more than $25. The call dates aren't in the free data, so for one priced above $25 this is the yield if it is called at its next payment: the worst case, and the case for most issues sold more than five years ago. `:calls` gives the first call dates you know |
+| `yield if called %` | nearly all may be called at $25 (or a little more, for their first years), most five years after they were sold, and a company calls a bond when it is worth more than its call price. When it can first be called, and at what price, is read from the prospectus it was sold with (`baby-bond-terms`, below): this is the yield if it is called then (or at its next payment, if it can be called now), for one priced above its call price. For one whose prospectus isn't found, or says no call, it is the yield if called at its next payment: the worst case |
 | `yield to worst %` | the lower of the two, and `worst date` the date of that case |
 | `spread to worst` | how much more than Treasuries it pays, in basis points: its z-spread (as `bond-z-spread` has it) over the Treasury's curve of today, of the payments to the worst date. Beyond 30 years the curve is flat |
 
@@ -861,8 +861,11 @@ Every baby bond Schwab prices, with its yields and spreads (above), the highest 
 `ticker`, `issuer`, `coupon %`, `maturity`, `rank`, `kind`, `price`, `current yield %`, `yield to maturity %`,
 `yield if called %`, `yield to worst %`, `worst date`, `spread to worst` and `spread to maturity` (basis points),
 `dollar volume a day` (over the last 30 days, from Schwab's daily prices), `bid`, `ask`, and `spread %` (while the
-market is open), `ex-date` (of the latest payment declared), and `name`. `:calls` is an association list of
-ticker and first call date, for those you know; `:least-volume` leaves out those that trade fewer dollars a day;
+market is open), `ex-date` (of the latest payment declared), `name`, `first call` and `call price` (the date and
+dollars of the call that `yield if called` is to), and `calls from` (`"prospectus"`, `"given"`, or `"none"`).
+`:calls` is `'prospectus` (the default), to read each bond's first call from its prospectus
+(`baby-bond-prospectus-calls`: a minute or two the first time, and quick for a week after), or an association
+list of ticker and first call date -- or ticker, date, and call price in percent of $25 -- for those you know; `:least-volume` leaves out those that trade fewer dollars a day;
 `:ranks` keeps those of the ranks listed; `:fixed-only #t` leaves out the reset and fixed-to-floating ones. It
 takes about a minute: Schwab's daily prices are asked for one bond at a time.
 
@@ -871,6 +874,51 @@ takes about a minute: Schwab's daily prices are asked for one bond at a time.
 (display-table (table-select screen '("ticker" "issuer" "maturity" "rank" "price" "yield to worst %"
                                       "spread to worst" "dollar volume a day")))
 (baby-bond-screen creds :calls '(("OXLCI" . 2027-06-30)))          ; a first call date you know
+(baby-bond-screen creds :calls '(("ATLCZ" 2026-12-10 102)))         ; callable now, at $25.50
+```
+
+On December 10, 2026, run five minutes after the market opened, the screen priced 151 of the 153 listed baby bonds,
+read the first call from the prospectus of 129, and had a bid and ask for nearly all, with spreads mostly from 0.1%
+to 3% of the price; the BRC Group (B. Riley) notes yielded over 40% to maturity, and the mortgage REITs' (Redwood
+Trust, Angel Oak, Chimera, MFA, TPG) 10% to 16%.
+
+#### `(baby-bond-terms creds name [ticker])`
+(In `lisp_baby_bond_terms.py`.) What a baby bond's prospectus says, read from its words. `name` is the bond's name
+in Nasdaq's directory, as `baby-bond-list` has it ("Ford Motor Company 6.20% Notes due June 1, 2059"), and `ticker`
+its ticker (Schwab's form, `F/PRB`), which helps find the company. A hash table of `"title"`, `"prospectus"` (its
+address), `"maturity"`, `"interest paid"` (times a year), `"payment days"` (`(month day)` pairs), `"calls"` (a list of
+`(date price%)`, the date `"from the start"` for a call from the start), `"first call"` (`(date price%)`: the first
+date it may be called at a stated price, after any make-whole call -- today, if it may be called now -- or `'()`),
+`"make-whole until"`, `"event calls"`, `"interest deferrable"` (1 or 0), and `"lines"`: each `(what line)`, the
+line of the prospectus each term was read from, **to check them by**: words can be read wrongly.
+
+The prospectus is found with EDGAR's full-text search for the bond's title ("5.875% Subordinated Debentures due
+2059") in the issuer's prospectus filings (424B1 to 424B5) -- the earliest; the issuer's SEC number is from the SEC's
+list of tickers, which has many baby bonds' own tickers (Ford's `F/PRB` is `F-PB` there), or else its name. Then it
+is read sentence by sentence, and line by line for the rows of a table of prices:
+
+| What | The words it is read from |
+|---|---|
+| a call when the company likes | "on or after *date*" (or "beginning with the interest payment date of *date*", or "on *date* ... and on any interest payment date thereafter"), at the price the sentence gives -- a percent of the principal, dollars per $25, or "principal amount" or "par" -- or the next sentence's, or par if neither gives one (the line says `[par assumed]`); "at any time", from the start; or a table whose rows begin "On or after *date*" with a price |
+| a make-whole call, until a date | "prior to *date*" with "make-whole", "present value", "Treasury Rate", or "basis points": a price that pays the holder the interest he loses, so it does no harm, and isn't counted as a call |
+| a call only on some event | a tax event or change in tax law, a rating agency event, a regulatory capital event, an investment company event, a change of control, a delisting |
+| the maturity | the date after "mature on" or "maturity date", of the year the title says |
+| when interest is paid | the sentence that says "quarterly" (or monthly, semi-annually) and names the days |
+| whether interest may be deferred | "defer interest payments", "deferral period" |
+
+A sentence that lists several calls -- "(i) on the Reset Date ..., (ii) on or after December 1, 2032, or (iii)
+upon the occurrence of a Regulatory Capital Treatment Event" -- is read part by part, and a date the prospectus
+names ("March 1, 2028 (the "Reset Date")") is read as that date. Sentences about the company's other securities
+-- preferred stock, its notes of other years ("the 2028 Notes"), debt securities in general -- are passed over. Of
+the 153 baby bonds listed on December 10, 2026, the prospectus of 146 was found, and calls read from 142; the
+others' titles aren't in their prospectuses word for word ("6%" for "6.000%", "due June 2070").
+
+<!-- not run by the tests: it reads a prospectus at the SEC -->
+```lisp
+(define terms (baby-bond-terms creds "Atlanticus Holdings Corporation - 9.25% Senior Notes due 2029" "ATLCZ"))
+(hash-table-ref terms "calls")          ; => ((2026-01-31 102.0) (2027-01-31 101.0) (2028-01-31 100.0))
+(hash-table-ref terms "make-whole until")    ; => 2026-01-31
+(for-each (lambda (line) (display line) (newline)) (hash-table-ref terms "lines"))
 ```
 
 The parts are functions too: `baby-bond-payments` (the payments a buyer gets, to maturity or a call),

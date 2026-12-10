@@ -339,7 +339,7 @@
   kalshi-get kalshi-markets kalshi-market-list kalshi-settled-markets kalshi-settled-values kalshi-fee
   weather-station-of weather-forecast weather-forecast-history weather-forecast-errors weather-chance
   weather-model-forecasts weather-model-history weather-model-weights
-  kalshi-weather-compare kalshi-prices-at kalshi-weather-backtest)
+  kalshi-weather-compare kalshi-prices-at kalshi-weather-backtest weather-backtest-again kalshi-order-fee)
 
 ; The tone of a company's filings with the SEC (see "SEC filings: what companies write" in lisp_library_reference.md)
 (lazy-load "filing_tone.lsp" filing-tone show-filing-tone plot-filing-tone)
@@ -413,6 +413,6 @@
 
 ; Baby bonds: notes listed on an exchange in $25 pieces, their yields and spreads (see "Baby bonds" in lisp_library_reference.md)
 (lazy-load "baby_bonds.lsp"
-  baby-bond-list baby-bond-screen baby-bond-screen-row baby-bond-measures baby-bond-payments baby-bond-yield
+  baby-bond-list baby-bond-screen baby-bond-prospectus-calls baby-bond-screen-row baby-bond-measures baby-bond-payments baby-bond-yield
   baby-bond-z-spread baby-bond-maturity baby-bond-dollar-volume baby-bond-treasury-curve baby-bond-debt-name?
   baby-bond-rank baby-bond-kind baby-bond-issuer baby-bond-coupon baby-bond-due baby-bond-schwab-symbol)

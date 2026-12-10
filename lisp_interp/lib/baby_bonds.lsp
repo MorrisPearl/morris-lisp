@@ -19,11 +19,13 @@
 ; today would get:
 ;   current yield        the coupon over the price
 ;   yield to maturity    the yield (compounded as often as it pays) that makes the payments to maturity worth the price
-;   yield if called      nearly all baby bonds may be called at $25 -- most five years after they are sold -- and a
-;                        company calls a bond when it can borrow for less, which is when the bond is worth more than
-;                        $25. The call dates aren't in the free data, so for one priced above $25 this is the yield if
-;                        it is called at its next payment: the worst case, and the case for most issues sold more than
-;                        five years ago. :calls gives the first call dates you know.
+;   yield if called      nearly all baby bonds may be called at $25 (or a little more, for a few years) -- most five
+;                        years after they are sold -- and a company calls a bond when it can borrow for less, which is
+;                        when the bond is worth more than its call price. When it can first be called, and at what
+;                        price, is read from the prospectus the bond was sold with (baby-bond-terms, in
+;                        lisp_baby_bond_terms.py): this is the yield if it is called then (or at its next payment, if
+;                        it can be called now), for one priced above its call price. For a bond whose prospectus
+;                        isn't found, or says no call, it is the yield if called at its next payment: the worst case.
 ;   yield to worst       the lower of the two
 ;   spread to worst      how much more than Treasuries it pays, in basis points: the z-spread (as bond-z-spread has it,
 ;                        in yield_curves.lsp) of the payments to the worst date over the Treasury's curve of today
@@ -36,7 +38,8 @@
 ; Usage:
 ;   (baby-bond-list)                                  ; every baby bond listed, from Nasdaq's directory
 ;   (baby-bond-screen creds)                          ; with prices and yields, the highest spread to worst first
-;   (baby-bond-screen creds :calls '(("F/PRB" . 2024-06-01)))
+;   (baby-bond-screen creds :calls '(("F/PRB" . 2024-06-01)))       ; calls you know, not the prospectuses'
+;   (baby-bond-terms creds "Ford Motor Company 6.20% Notes due June 1, 2059" "F/PRB")   ; what the prospectus says
 
 (define baby-bond-directory-url "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt")
 (define baby-bond-par 25)                   ; what a baby bond pays back at maturity, or when it is called
@@ -221,18 +224,20 @@ compounded, as in bond-z-spread) that makes the payments worth price on settleme
   spread-to-maturity)
 
 (define (baby-bond-measures price coupon maturity payments-a-year pay-date ex-date trade-date curve
-                            &key (call-date '()))
+                            &key (call-date '()) (call-price baby-bond-par))
   "A baby bond's yields (a baby-bond-yields) at price, bought on trade-date, on the Treasury curve (a curve of forward
-rates): see the top of the file. call-date is its first call date, if known; without one, a bond priced above $25 is
-taken to be called at its next payment."
+rates): see the top of the file. call-date is its first call date, if known, and call-price (dollars) what it is called
+at; without a date, a bond priced above the call price is taken to be called at its next payment."
   (let* ((settlement (date-add-days trade-date baby-bond--settlement-days))
          (to-maturity (baby-bond-payments maturity coupon payments-a-year pay-date ex-date trade-date))
          (next-paid (baby-bond-payment-day (car to-maturity)))
          (call-day (cond ((null? call-date) next-paid)
                          ((< call-date next-paid) next-paid)
                          (else call-date)))
-         (callable? (and (> price baby-bond-par) (< call-day maturity)))
-         (to-call (if callable? (baby-bond-payments call-day coupon payments-a-year pay-date ex-date trade-date) '()))
+         (callable? (and (> price call-price) (< call-day maturity)))
+         (to-call (if callable? (baby-bond-payments call-day coupon payments-a-year pay-date ex-date trade-date
+                                                    :pays-back call-price)
+                      '()))
          (maturity-yield (baby-bond-yield to-maturity price settlement payments-a-year))
          (call-yield (if callable? (baby-bond-yield to-call price settlement payments-a-year) nan))
          (call-worse? (and callable? (< call-yield maturity-yield)))
@@ -269,7 +274,7 @@ flat beyond the 30-year bond, as the curve's discount factors are."
 (define baby-bond-screen-columns
   (list "ticker" "issuer" "coupon %" "maturity" "rank" "kind" "price" "current yield %" "yield to maturity %"
         "yield if called %" "yield to worst %" "worst date" "spread to worst" "spread to maturity" "dollar volume a day"
-        "bid" "ask" "spread %" "ex-date" "name"))
+        "bid" "ask" "spread %" "ex-date" "name" "first call" "call price" "calls from"))
 
 (define (baby-bond-dollar-volume creds ticker)
   "The dollars of a baby bond traded a day, on average over the last baby-bond--volume-days days, from Schwab's daily
@@ -282,10 +287,11 @@ prices (its quotes' average volume is 0 for most notes): NaN if Schwab has none.
    (message)
    nan))
 
-(define (baby-bond-screen-row bond details curve trade-date calls dollar-volume)
+(define (baby-bond-screen-row bond details curve trade-date calls dollar-volume &key (calls-from 'given))
   "A row of the screen: bond is a row of baby-bond-list, details a row of schwab-quote-details for it, calls an
-association list of ticker -> first call date, and dollar-volume the dollars it trades a day. '() if it can't be
-priced (no price, or no payment dates)."
+association list of ticker -> first call date, or ticker -> (first call date, call price in percent of $25), and
+dollar-volume the dollars it trades a day; calls-from says where the calls came from ('prospectus or 'given). '()
+if it can't be priced (no price, or no payment dates)."
   (let* ((ticker (row-ref bond "ticker"))
          (price (row-ref details "last"))
          (payments-a-year (row-ref details "payments-a-year"))
@@ -298,9 +304,13 @@ priced (no price, or no payment dates)."
                (maturity (baby-bond-maturity (row-ref details "description") (row-ref bond "due-year")
                                              (if (null? due) '() (cdr due)) pay-date payments-a-year))
                (call (assoc ticker calls))
+               (call-date (cond ((not call) '()) ((pair? (cdr call)) (cadr call)) (else (cdr call))))
+               (call-price (if (and call (pair? (cdr call)))
+                               (* baby-bond-par (/ (caddr call) 100))
+                               baby-bond-par))
                (yields (baby-bond-measures price coupon maturity payments-a-year pay-date
                                            (baby-bond--day (row-ref details "ex-date")) trade-date curve
-                                           :call-date (if call (cdr call) '())))
+                                           :call-date call-date :call-price call-price))
                (bid (row-ref details "bid"))
                (ask (row-ref details "ask")))
           (list ticker (row-ref bond "issuer") (baby-bond--percent coupon) maturity (row-ref bond "rank")
@@ -316,15 +326,34 @@ priced (no price, or no payment dates)."
                 bid ask
                 (if (and (= bid bid) (= ask ask) (> bid 0)) (baby-bond--percent (/ (- ask bid) (/ (+ ask bid) 2))) nan)
                 (or (baby-bond--day (row-ref details "ex-date")) nan)
-                (row-ref bond "name"))))))
+                (row-ref bond "name")
+                (if (null? call-date) nan call-date)
+                call-price
+                (cond ((not call) "none") ((eq? calls-from 'prospectus) "prospectus") (else "given")))))))
 
-(define (baby-bond-screen creds &key (calls '()) (least-volume 0) (ranks '()) (fixed-only #f))
+(define (baby-bond-prospectus-calls creds bonds)
+  "The first call of each of the bonds (rows of baby-bond-list), read from its prospectus (baby-bond-terms): an
+association list of ticker -> (date, call price in percent of $25), for those whose prospectus says one. Reading a
+prospectus the first time takes a second or two; they are kept for a week."
+  (let ((calls '()))
+    (dolist (bond bonds)
+      (let ((first-call (catch-error
+                         (hash-table-ref (baby-bond-terms creds (row-ref bond "name") (row-ref bond "ticker")) "first call")
+                         (message)
+                         '())))
+        (unless (null? first-call)
+          (push (cons (row-ref bond "ticker") first-call) calls))))
+    (reverse calls)))
+
+(define (baby-bond-screen creds &key (calls 'prospectus) (least-volume 0) (ranks '()) (fixed-only #f))
   "Every baby bond listed (baby-bond-list), priced from Schwab (schwab-quote-details), with its yields and its spread
 over Treasuries (see the top of the file), the highest spread to worst first: a table of ticker, issuer, coupon %,
 maturity, rank, kind, price, current yield %, yield to maturity %, yield if called %, yield to worst %, worst date,
 spread to worst and spread to maturity (basis points), dollar volume a day, bid, ask and spread % (while the market
-is open), ex-date (of the latest payment declared), and name. calls is an association list of ticker -> first call
-date, for those you know; least-volume leaves out those that trade fewer dollars a day; ranks keeps only those of
+is open), ex-date (of the latest payment declared), name, first call and call price (the date and dollars of the
+call the yield if called is to), and calls from (\"prospectus\", \"given\", or \"none\"). calls is 'prospectus (the
+default) to read each bond's first call from its prospectus (baby-bond-prospectus-calls), or an association list of
+ticker -> first call date (or -> (date, price in percent of $25)), for those you know; least-volume leaves out those that trade fewer dollars a day; ranks keeps only those of
 the ranks listed (\"senior\", \"subordinated\", \"junior subordinated\"); fixed-only leaves out the reset and
 fixed-to-floating ones."
   (let* ((bonds (filter (lambda (bond)
@@ -332,6 +361,7 @@ fixed-to-floating ones."
                                (or (not fixed-only) (equal? (row-ref bond "kind") "fixed"))))
                         (table-rows (baby-bond-list))))
          (quotes (schwab-quote-details creds (map (lambda (bond) (row-ref bond "ticker")) bonds)))
+         (call-list (if (eq? calls 'prospectus) (baby-bond-prospectus-calls creds bonds) calls))
          (details-of (make-hash-table))
          (curve (baby-bond-treasury-curve))
          (trade-date (today)))
@@ -342,11 +372,12 @@ fixed-to-floating ones."
                                 (let ((details (hash-table-ref details-of (row-ref bond "ticker") '())))
                                   (if (null? details)
                                       '()
-                                      (baby-bond-screen-row bond details curve trade-date calls
+                                      (baby-bond-screen-row bond details curve trade-date call-list
                                                             (let ((average (row-ref details "average-volume")))
                                                               (if (> average 0)
                                                                   (* average (row-ref details "last"))
-                                                                  (baby-bond-dollar-volume creds (row-ref bond "ticker"))))))))
+                                                                  (baby-bond-dollar-volume creds (row-ref bond "ticker"))))
+                                                            :calls-from (if (eq? calls 'prospectus) 'prospectus 'given)))))
                               bonds)))
            (traded (filter (lambda (row) (or (= least-volume 0) (>= (list-ref row 14) least-volume))) rows))
            (spread-of (lambda (row) (let ((spread (list-ref row 12))) (if (= spread spread) spread -1e9)))))

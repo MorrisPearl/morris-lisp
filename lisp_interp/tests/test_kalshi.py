@@ -59,6 +59,12 @@ def past_days():
 
 
 OPEN_PRICES = [("0.1000", "0.1200"), ("0.3000", "0.3300"), ("0.5000", "0.5300"), ("0.0500", "0.0700")]
+VOLUMES = ["500.00", "7.00", "500.00", "500.00"]        # contracts traded in the hour before noon, the day before DAY
+
+
+def order_fee(price, contracts):
+    """Kalshi's fee on an order, as it charges it: 0.07 x contracts x price x (1 - price), rounded up to the cent."""
+    return math.ceil(round(100 * 0.07 * contracts * price * (1 - price), 9)) / 100
 
 
 class FakeWeb:
@@ -103,7 +109,8 @@ class FakeWeb:
             self.windows.append((event, int(query["start_ts"]), int(query["end_ts"])))
             prices = self.candles.get(event, [])
             tickers = [m["ticker"] for m in days_markets(DAY)][:len(prices)]
-            candles = [[{"yes_bid": {"close_dollars": bid}, "yes_ask": {"close_dollars": ask}}] for bid, ask in prices]
+            candles = [[{"yes_bid": {"close_dollars": bid}, "yes_ask": {"close_dollars": ask}, "volume_fp": volume}]
+                       for (bid, ask), volume in zip(prices, VOLUMES)]
             return {"market_tickers": tickers, "market_candlesticks": candles}
         raise AssertionError("unexpected request: %s %s %s" % (host, path, query))
 
@@ -164,6 +171,12 @@ class TestMarkets(KalshiTestCase):
         self.assertTrue(math.isnan(self.run_lisp('(kalshi--number "No")')))
         self.assertTrue(math.isnan(self.run_lisp('(kalshi--number "70° to 71°")')))
         self.assertTrue(math.isnan(self.run_lisp("(kalshi--number '())")))
+
+    def test_the_fee_on_an_order_is_rounded_up_to_the_cent(self):
+        self.assertAlmostEqual(self.run_lisp("(kalshi-order-fee 0.5 1)"), 0.02)
+        self.assertAlmostEqual(self.run_lisp("(kalshi-order-fee 0.5 100)"), 1.75)
+        self.assertAlmostEqual(self.run_lisp("(kalshi-order-fee 0.5 4)"), 0.07)      # (exactly 7 cents: not 8)
+        self.assertAlmostEqual(self.run_lisp("(kalshi-order-fee 0.12 10)"), 0.08)    # (7.392 cents)
 
     def test_the_fee_is_largest_at_fifty_cents(self):
         self.assertAlmostEqual(self.run_lisp("(kalshi-fee 0.5)"), 0.0175)
@@ -288,8 +301,8 @@ class TestCompare(KalshiTestCase):
         self.assertEqual(self.column(table, "chance %"), [20.0, 40.0, 40.0, 0.0])
         bids_asks = [(float(b), float(a)) for b, a in OPEN_PRICES]
         chances = [0.2, 0.4, 0.4, 0.0]
-        buy_yes = [round(1000 * (p - a - 0.07 * a * (1 - a))) / 10 for p, (b, a) in zip(chances, bids_asks)]
-        buy_no = [round(1000 * (b - p - 0.07 * b * (1 - b))) / 10 for p, (b, a) in zip(chances, bids_asks)]
+        buy_yes = [round(1000 * (p - a - order_fee(a, 1))) / 10 for p, (b, a) in zip(chances, bids_asks)]
+        buy_no = [round(1000 * (b - p - order_fee(b, 1))) / 10 for p, (b, a) in zip(chances, bids_asks)]
         self.assertEqual(self.column(table, "buy yes edge %"), buy_yes)
         self.assertEqual(self.column(table, "buy no edge %"), buy_no)
         self.assertIn("forecast 50.2 degrees", self.printed())
@@ -312,28 +325,31 @@ class TestBacktest(KalshiTestCase):
     def test_trades_at_the_prices_of_noon_the_day_before(self):
         self.web.settled_today = True                      # DAY settled at 51.2: "51 to 52" won
         self.web.candles["KXHIGHNY-" + kalshi_day(DAY)] = OPEN_PRICES
-        self.run_lisp('(define b (kalshi-weather-backtest "KXHIGHNY" :from day :to day :days 25 :edge 0.03))')
+        self.run_lisp('(define b (kalshi-weather-backtest "KXHIGHNY" :from day :to day :days 25 :edge 0.03 '
+                      ':contracts 10))')
         # the prices asked for: those of the 3 hours up to noon in New York (standard time) the day before
         noon = (DAY - datetime.timedelta(days=1) - datetime.date(1970, 1, 1)).days * SECONDS_PER_DAY + (12 - EST) * 3600
         self.assertEqual(self.web.windows, [("KXHIGHNY-" + kalshi_day(DAY), noon - 3 * 3600, noon)])
         # the forecast of DAY made the day before is FORECAST; the errors are of the 25 days before the day before
-        sides = self.column("(weather-backtest-trades b)", "side")
-        prices = self.column("(weather-backtest-trades b)", "price")
-        profits = self.column("(weather-backtest-trades b)", "profit")
+        trades = "(weather-backtest-trades b)"
         chances = self.column("(weather-backtest-markets b)", "chance")
         self.assertEqual(chances, [0.2, 0.4, 0.4, 0.0])
-        # 48 or below: 20% against an ask of 12 cents -- buy yes, and lose it; 49 to 50: 40% against 33 cents -- buy;
-        # 51 to 52: 40% against a bid of 50 cents -- buy no at 50, and lose it; 53 or above: 0% against 5 -- buy no
-        self.assertEqual(sides, ["buy yes", "buy yes", "buy no", "buy no"])
-        fee = lambda p: 0.07 * p * (1 - p)
-        expected = [0 - 0.12 - fee(0.12), 0 - 0.33 - fee(0.33), 0.50 - 1 - fee(0.50), 0.05 - 0 - fee(0.05)]
-        for got, want in zip(profits, expected):
+        # 48 or below: 20% against an ask of 12 cents -- buy yes, and lose it; 49 to 50: 40% against 33 cents -- buy,
+        # but only the 7 contracts that traded in the hour; 51 to 52: 40% against a bid of 50 cents -- buy no at 50,
+        # and lose it; 53 or above: 0% against 5 -- buy no
+        self.assertEqual(self.column(trades, "side"), ["buy yes", "buy yes", "buy no", "buy no"])
+        self.assertEqual(self.column(trades, "contracts"), [10, 7, 10, 10])
+        expected = [10 * (0 - 0.12) - order_fee(0.12, 10), 7 * (0 - 0.33) - order_fee(0.33, 7),
+                    10 * (0.50 - 1) - order_fee(0.50, 10), 10 * (0.05 - 0) - order_fee(0.05, 10)]
+        for got, want in zip(self.column(trades, "profit"), expected):
             self.assertAlmostEqual(got, want)
-        self.assertAlmostEqual(prices[2], 0.5)
+        self.assertAlmostEqual(self.column(trades, "price")[2], 0.5)
         summary = dict(zip(self.column("(weather-backtest-summary b)", "measure"),
                            self.column("(weather-backtest-summary b)", "value")))
         self.assertEqual(summary["trades"], 4)
-        self.assertAlmostEqual(summary["profit, dollars a contract"], sum(expected))
+        self.assertEqual(summary["contracts bought"], 37)
+        self.assertAlmostEqual(summary["profit, dollars"], sum(expected))
+        self.assertAlmostEqual(summary["profit a contract, dollars"], sum(expected) / 37)
         outcomes = [0, 0, 1, 0]
         middles = [(float(b) + float(a)) / 2 for b, a in OPEN_PRICES]
         self.assertAlmostEqual(summary["Brier score of the market's (middle of bid and ask)"],
@@ -341,10 +357,26 @@ class TestBacktest(KalshiTestCase):
         self.assertAlmostEqual(summary["Brier score of the forecast's chances"],
                                sum((p - o) ** 2 for p, o in zip([0.2, 0.4, 0.4, 0.0], outcomes)) / 4)
 
-    def test_no_trade_without_enough_edge(self):
-        self.assertEqual(self.show("(kalshi--trade (list day \"t\" \"r\" 0.30 0.33 0.36 1) 0.03)"), "()")
-        self.assertEqual(self.show("(car (cdddr (kalshi--trade (list day \"t\" \"r\" 0.30 0.33 0.40 1) 0.03)))"),
-                         '"buy yes"')
+    def test_a_backtest_can_be_traded_again_with_another_order_size(self):
+        self.web.settled_today = True
+        self.web.candles["KXHIGHNY-" + kalshi_day(DAY)] = OPEN_PRICES
+        self.run_lisp('(define b (kalshi-weather-backtest "KXHIGHNY" :from day :to day :days 25 :contracts 10))')
+        asked = len(self.web.urls)
+        self.run_lisp("(define one (weather-backtest-again b :contracts 1))")
+        self.assertEqual(len(self.web.urls), asked)              # (nothing asked for again)
+        self.assertEqual(self.column("(weather-backtest-trades one)", "contracts"), [1, 1, 1, 1])
+        self.assertEqual(self.column("(weather-backtest-trades (weather-backtest-again b :edge 0.07 :contracts 10))",
+                                     "range"), ["T49", "B51.5"])
+
+    def test_no_trade_without_enough_edge_or_without_contracts_traded(self):
+        row = "(list day \"t\" \"r\" 0.30 0.33 %s 1 %s)"
+        self.assertEqual(self.show("(kalshi--trade %s 0.03 1)" % (row % (0.36, 100))), "()")
+        self.assertEqual(self.show("(fourth (kalshi--trade %s 0.03 1))" % (row % (0.40, 100))), '"buy yes"')
+        self.assertEqual(self.show("(kalshi--trade %s 0.03 1)" % (row % (0.40, 0))), "()")
+        # one contract at 33 cents pays a fee of 2 cents (1.55 rounded up), a hundred 1.55 cents each: 4.8 cents of edge
+        # less the fee is too little for one, and enough for a hundred
+        self.assertEqual(self.show("(kalshi--trade %s 0.03 1)" % (row % (0.378, 100))), "()")
+        self.assertEqual(self.show("(fourth (kalshi--trade %s 0.03 100))" % (row % (0.378, 100))), '"buy yes"')
 
 
 if __name__ == "__main__":

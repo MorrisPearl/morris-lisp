@@ -311,7 +311,13 @@ the difference would have made money. Its functions are loaded when you call one
 how the number is given (1 for whole degrees, 0.1 for a figure such as the CPI's monthly change).
 
 **Fees.** Kalshi charges a taker 0.07 × price × (1 - price) per contract -- 1.75 cents at 50 cents, less toward either end -- rounded up
-to the cent on each order. An edge here is what is left after the fee.
+to the cent on each order: one contract at 50 cents pays 2 cents, a hundred pay $1.75 (`kalshi-order-fee`). An edge here is what is left
+after the fee, on an order of so many contracts (`:contracts`, 1 unless given).
+
+**How many can be bought.** Not many, at the best price. On a December afternoon in 2026, the ranges of New York's high that the market
+thought likeliest had 9 to 30 contracts offered at the best ask; the long shots, a few hundred. Kalshi keeps no record of past offers, so
+the backtest fills an order only as far as the contracts traded in the hour before -- what traded is taken for what could have been
+bought. That is a rough guide: some hours more was offered than traded, and some hours what traded was taken at more than one price.
 
 **The weather.** A forecast of tomorrow's high is off by a couple of degrees, and by how much and which way depends on the place, the
 season, and the forecast: Open-Meteo's single best forecast for Central Park, in the autumn of 2026, ran about two degrees low. Nine
@@ -348,9 +354,10 @@ series day)` is each model's latest forecast of a day, and `(weather-model-histo
 ahead, as hash tables. `:models` is `weather-models`, a list of some of them, or `weather-single-model` (Open-Meteo's own pick of the
 best one); `weather-forecast`, `weather-forecast-history`, and `weather-forecast-errors` are that one model's.
 
-#### `(kalshi-weather-compare series [:day d :days 90 :lead l :models m])`
+#### `(kalshi-weather-compare series [:day d :days 90 :lead l :models m :contracts 1])`
 The markets of a day (tomorrow, unless `:day` says) beside the chances the forecasts give them: a table of `ticker`, `range`, `yes-bid`,
-`yes-ask`, `chance %`, `buy yes edge %` (the chance less the ask and the fee), and `buy no edge %` (the bid less the chance and the fee:
+`yes-ask`, `chance %`, `buy yes edge %` (the chance less the ask and the fee on an order of `:contracts`), and `buy no edge %` (the bid
+less the chance and the fee:
 buying no at one less the bid is selling yes at the bid). Positive is in your favor. It shows first the combined forecast and how far
 it was off on the last `:days` days. `:lead` is how many days ahead the forecasts are: 1 for a day after today (the default for
 one), 0 for today.
@@ -362,15 +369,18 @@ one), 0 for today.
 (kalshi-weather-compare "KXHIGHNY")                  ; tomorrow's markets
 ```
 
-#### `(kalshi-weather-backtest series :from d :to d [:lead 1 :hour 12 :days 90 :edge 0.03 :models m])`
+#### `(kalshi-weather-backtest series :from d :to d [:lead 1 :hour 12 :days 90 :edge 0.03 :contracts 1 :models m])`
 What trading on those chances would have made, on each day from `:from` to `:to`: for each day, the markets' bids and asks at `:hour`
 (local standard time) `:lead` days before it -- noon the day before, by default -- from Kalshi's hourly prices; the chances from the
 models' combined forecast of the day, made a day ahead, and the errors it made on the `:days` days before (those settled by then); and a
-trade
-of one contract on each market whose edge after the fee is more than `:edge` (3 cents). A `weather-backtest` struct, whose
+order of `:contracts` on each market whose edge after the fee is more than `:edge` (3 cents), filled only as far as the contracts traded in
+the hour before, and charged the fee on the contracts filled, rounded up to the cent. A `weather-backtest` struct, whose
 `weather-backtest-summary` (displayed too) has the days, the markets priced, the **Brier scores** of the forecast's chances, of the
-market's (the middle of its bid and ask), and of the average of the two, the trades, how many won, and the profit; `weather-backtest-trades` has each trade (day, ticker,
-range, side, price, chance, outcome, profit), and `weather-backtest-markets` every market priced. Kalshi answers a few requests a second
+market's (the middle of its bid and ask), and of the average of the two, the trades, how many won, the contracts bought, the profit in
+dollars, and the profit a contract; `weather-backtest-trades` has each trade (day, ticker, range, side, price, chance, outcome,
+contracts, profit), and `weather-backtest-markets` every market priced, with the contracts traded in the hour before.
+`(weather-backtest-again backtest [:edge e :contracts n])` trades the same markets again, at the same prices and chances, with another
+edge or order size, at once. Kalshi answers a few requests a second
 and refuses more (they are tried again, after a wait), so a year of days takes a quarter of an hour the first time; the prices are kept for
 30 days, so it is quick again after that.
 
@@ -378,6 +388,7 @@ and refuses more (they are tried again, after a wait), so a year of days takes a
 ```lisp
 (define test (kalshi-weather-backtest "KXHIGHNY" :from (date 2025 12 1) :to (date 2026 12 8)))
 (weather-backtest-trades test)
+(weather-backtest-again test :contracts 10)          ; orders of 10 contracts, as far as the market could fill them
 ```
 
 The Brier scores say which chances were better, the forecast's or the market's. The average of the two is the telling one: it is better

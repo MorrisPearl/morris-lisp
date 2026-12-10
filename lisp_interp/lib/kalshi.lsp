@@ -32,8 +32,8 @@
 ;   kalshi-weather-backtest   the same on past days, at the prices of the time: the trades, and what they made
 ;
 ; FEES. Kalshi charges a taker a fee of 0.07 x price x (1 - price) per contract (at most 1.75 cents, at 50 cents),
-; rounded up to the cent on each order. An edge here is what is left after that fee, unrounded: near enough for an
-; order of more than a few contracts.
+; rounded up to the cent on each order: kalshi-order-fee. An edge here is what is left after that fee, on an order
+; of so many contracts.
 ;
 ; Usage:
 ;   (kalshi-markets "KXHIGHNY")
@@ -207,6 +207,16 @@ settled before Kalshi's cutoff (a couple of months ago) from its historical reco
   "Kalshi's fee to a taker for one contract bought (or sold) at price, in dollars, before it is rounded up to the
 cent on the order: 0.07 x price x (1 - price)."
   (* kalshi--taker-fee-rate price (- 1 price)))
+
+(define kalshi--cents-per-dollar 100)
+(define kalshi--rounding-slack 1e-9)        ; (so that 2 cents worked out as 2.0000000001 isn't rounded up to 3)
+
+(define (kalshi-order-fee price contracts)
+  "Kalshi's fee to a taker for an order of contracts bought (or sold) at price, in dollars, as it charges it: 0.07 x
+contracts x price x (1 - price), rounded up to the cent. One contract at 50 cents pays 2 cents, not 1.75; a hundred
+pay $1.75."
+  (/ (ceiling (- (* kalshi--cents-per-dollar contracts (kalshi-fee price)) kalshi--rounding-slack))
+     kalshi--cents-per-dollar))
 
 ; ---------------------------------------------------------------------------
 ; 3. Weather stations, and Open-Meteo's forecasts for them
@@ -517,13 +527,18 @@ as the others (as in empirical-bins, in forecasting.lsp)."
   "A fraction as a percent, to a tenth: NaN stays NaN."
   (if (kalshi--missing? fraction) nan (/ (round (* 1000 fraction)) 10)))
 
-(define (kalshi--edge-row market chance)
+(define (kalshi--fee-a-contract price contracts)
+  "The fee on each contract of an order of contracts at price, as Kalshi charges it (rounded up to the cent on the
+order)."
+  (/ (kalshi-order-fee price contracts) contracts))
+
+(define (kalshi--edge-row market chance contracts)
   "A market's row for the comparisons: what it is, its prices, the chance, and the edge of buying yes at the ask and
-of buying no (selling yes) at the bid, after the fee."
+of buying no (selling yes) at the bid, after the fee on an order of contracts."
   (let* ((bid (kalshi-market-yes-bid market))
          (ask (kalshi-market-yes-ask market))
-         (buy-yes (if (> ask 0) (- chance ask (kalshi-fee ask)) nan))
-         (buy-no (if (> bid 0) (- bid chance (kalshi-fee bid)) nan)))
+         (buy-yes (if (> ask 0) (- chance ask (kalshi--fee-a-contract ask contracts)) nan))
+         (buy-no (if (> bid 0) (- bid chance (kalshi--fee-a-contract bid contracts)) nan)))
     (list (kalshi-market-ticker market) (kalshi-market-range market) bid ask
           (kalshi--percent chance)
           (kalshi--percent buy-yes)
@@ -532,11 +547,12 @@ of buying no (selling yes) at the bid, after the fee."
 (define kalshi--edge-columns
   (list "ticker" "range" "yes-bid" "yes-ask" "chance %" "buy yes edge %" "buy no edge %"))
 
-(define (kalshi-weather-compare series &key (day (date-add-days (today) 1)) (days 90) (lead '()) (models weather-models))
+(define (kalshi-weather-compare series &key (day (date-add-days (today) 1)) (days 90) (lead '()) (models weather-models)
+                                         (contracts 1))
   "The markets of a series on day (tomorrow, unless given) beside the chance of each that the weather models'
 forecasts give it, and the edge of trading each: a table of ticker, range, yes bid and ask (dollars), the chance
-(percent), and the edge (percent of $1, after the fee) of buying yes at the ask and of buying no at the bid (selling
-yes) -- positive is in your favor. The chances are from the combined forecast of the models and the errors it made
+(percent), and the edge (percent of $1, after the fee on an order of contracts, rounded up to the cent as Kalshi rounds it) of buying yes at
+the ask and of buying no at the bid (selling yes) -- positive is in your favor. The chances are from the combined forecast of the models and the errors it made
 on the last days days (see weather-model-weights), for forecasts made lead days ahead: 1 for a day after today, 0
 for today. models is weather-models, or a list of some of them, or weather-single-model."
   (let* ((lead (if (null? lead) (if (> (days-between (today) day) 0) 1 0) lead))
@@ -562,7 +578,8 @@ for today. models is weather-models, or a list of some of them, or weather-singl
                               (number->string (/ (round (* 10 (vector-stdev (list->vector errors)))) 10))))
       (newline)
       (table-from-rows (map (lambda (m) (kalshi--edge-row m (weather-chance (kalshi-market-low m) (kalshi-market-high m)
-                                                                            forecast errors)))
+                                                                            forecast errors)
+                                                          contracts))
                             markets)
                        kalshi--edge-columns))))
 
@@ -600,10 +617,19 @@ series, or, for a market settled before Kalshi's cutoff (a couple of months ago)
 (define kalshi--hours-looked-back 3)        ; the candles of the hours before the time asked for are looked at
 (define kalshi--minutes-per-candle 60)      ; hourly candles
 
+(define (kalshi--last-volume candles)
+  "The contracts traded in the last of a list of hourly candles: 0 if there are none."
+  (if (null? candles)
+      0
+      (let* ((candle (car (last candles)))
+             ; (Kalshi's historical records name it "volume", the others "volume_fp")
+             (volume (kalshi--number (hash-table-ref candle "volume_fp" (hash-table-ref candle "volume" '())))))
+        (if (kalshi--missing? volume) 0 volume))))
+
 (define (kalshi-prices-at series markets seconds)
-  "The yes bid and ask of each of the markets (of one event) at a time (seconds since 1970, UTC), from Kalshi's
-hourly candles: a hash table of ticker -> (bid . ask), in dollars. A market whose bid or ask was 0 then (none) has
-NaN for it."
+  "The yes bid and ask of each of the markets (of one event) at a time (seconds since 1970, UTC), and the contracts
+traded in the hour before it, from Kalshi's hourly candles: a hash table of ticker -> (bid ask volume), the prices
+in dollars. A market whose bid or ask was 0 then (none) has NaN for it."
   (let* ((window (list (cons "start_ts" (- seconds (* kalshi--hours-looked-back kalshi--seconds-per-hour)))
                        (cons "end_ts" seconds)
                        (cons "period_interval" kalshi--minutes-per-candle)))
@@ -623,34 +649,47 @@ NaN for it."
       (dolist (ticker (hash-table-keys by-ticker))
         (let ((bid (kalshi--last-close (hash-table-ref by-ticker ticker) "yes_bid"))
               (ask (kalshi--last-close (hash-table-ref by-ticker ticker) "yes_ask")))
-          (hash-table-set! prices ticker (cons (if (> bid 0) bid nan) (if (and (> ask 0) (< ask 1)) ask nan)))))
+          (hash-table-set! prices ticker (list (if (> bid 0) bid nan) (if (and (> ask 0) (< ask 1)) ask nan)
+                                               (kalshi--last-volume (hash-table-ref by-ticker ticker))))))
       prices)))
 
 (defstruct weather-backtest
   summary   ; a table of what the trades made, and how the forecast's chances compare with the market's
-  trades    ; a table of the trades: day, ticker, range, side, price, chance, outcome, profit
-  markets)  ; a table of every market priced: day, ticker, range, bid, ask, chance, outcome
+  trades    ; a table of the trades: day, ticker, range, side, price, chance, outcome, contracts, profit
+  markets   ; a table of every market priced: day, ticker, range, bid, ask, chance, outcome, volume
+  market-rows)  ; the same, as a list of rows, for weather-backtest-again
 
-(define (kalshi--trade market-row edge)
-  "The trade made on a market (a row: day ticker range bid ask chance outcome), if its edge after the fee is more
-than edge: a row of day, ticker, range, side, price, chance, outcome, and profit per contract; else '()."
-  (destructuring-bind (day ticker range bid ask chance outcome) market-row
-    (cond ((and (not (kalshi--missing? ask)) (> (- chance ask (kalshi-fee ask)) edge))
-           (list day ticker range "buy yes" ask chance outcome (- outcome ask (kalshi-fee ask))))
-          ((and (not (kalshi--missing? bid)) (> (- bid chance (kalshi-fee bid)) edge))
-           (list day ticker range "buy no" (- 1 bid) chance outcome (- bid outcome (kalshi-fee bid))))
-          (else '()))))
+(define (kalshi--trade market-row edge contracts)
+  "The trade made on a market (a row: day ticker range bid ask chance outcome volume), if its edge after the fee is
+more than edge: an order of contracts, filled only as far as the contracts traded in the hour before (volume) --
+Kalshi keeps no record of how many were offered at the best price, so what traded is taken for what could have
+been bought -- and charged the fee on the contracts filled, rounded up to the cent. A row of day, ticker, range,
+side, price, chance, outcome, contracts filled, and profit in dollars; else '()."
+  (destructuring-bind (day ticker range bid ask chance outcome volume) market-row
+    (let ((filled (min contracts (floor volume))))
+      (if (< filled 1)
+          '()
+          (let ((buy-yes (if (kalshi--missing? ask) (- inf) (- chance ask (kalshi--fee-a-contract ask filled))))
+                (buy-no (if (kalshi--missing? bid) (- inf) (- bid chance (kalshi--fee-a-contract bid filled)))))
+            (cond ((> buy-yes edge)
+                   (list day ticker range "buy yes" ask chance outcome filled
+                         (- (* filled (- outcome ask)) (kalshi-order-fee ask filled))))
+                  ((> buy-no edge)
+                   (list day ticker range "buy no" (- 1 bid) chance outcome filled
+                         (- (* filled (- bid outcome)) (kalshi-order-fee bid filled))))
+                  (else '())))))))
 
 (define (kalshi--average xs)
   (if (null? xs) nan (/ (apply + xs) (length xs))))
 
-; A market's row in a backtest is a list (day ticker range bid ask chance outcome), and a trade's row a list (day
-; ticker range side price chance outcome profit); these take them apart.
+; A market's row in a backtest is a list (day ticker range bid ask chance outcome volume), and a trade's row a list
+; (day ticker range side price chance outcome contracts profit); these take them apart.
 (define (kalshi--row-bid row) (list-ref row 3))
 (define (kalshi--row-ask row) (list-ref row 4))
 (define (kalshi--row-chance row) (list-ref row 5))
 (define (kalshi--row-outcome row) (list-ref row 6))
-(define (kalshi--trade-profit trade) (list-ref trade 7))
+(define (kalshi--trade-contracts trade) (list-ref trade 7))
+(define (kalshi--trade-profit trade) (list-ref trade 8))
 (define (kalshi--row-middle row) (/ (+ (kalshi--row-bid row) (kalshi--row-ask row)) 2))
 
 (define (kalshi--backtest-summary market-rows trades)
@@ -663,7 +702,8 @@ knows something the market doesn't -- the trades, how many won, and the profit."
          (brier (lambda (chance-of)
                   (kalshi--average (map (lambda (row) (expt (- (chance-of row) (kalshi--row-outcome row)) 2))
                                         two-sided))))
-         (profits (map kalshi--trade-profit trades)))
+         (profits (map kalshi--trade-profit trades))
+         (contracts (apply + (map kalshi--trade-contracts trades))))
     (table-from-rows
      (list (list "days" (length (remove-duplicates (map first market-rows))))
            (list "markets priced (a bid and an ask)" (length two-sided))
@@ -673,16 +713,20 @@ knows something the market doesn't -- the trades, how many won, and the profit."
                  (brier (lambda (row) (/ (+ (kalshi--row-chance row) (kalshi--row-middle row)) 2))))
            (list "trades" (length trades))
            (list "trades that won" (length (filter (lambda (p) (> p 0)) profits)))
-           (list "profit, dollars a contract" (apply + profits))
-           (list "profit per trade, dollars" (kalshi--average profits)))
+           (list "contracts bought" contracts)
+           (list "profit, dollars" (apply + profits))
+           (list "profit a contract, dollars" (if (= contracts 0) nan (/ (apply + profits) contracts))))
      (list "measure" "value"))))
 
-(define (kalshi-weather-backtest series &key from to (lead 1) (hour 12) (days 90) (edge 0.03) (models weather-models))
+(define (kalshi-weather-backtest series &key from to (lead 1) (hour 12) (days 90) (edge 0.03) (contracts 1)
+                                  (models weather-models))
   "What trading a series' markets on the forecast's chances would have made, on each day from from to to: for each
 day, the markets' bids and asks at hour (local standard time) lead days before it (1: noon the day before), the
 chances from the models' combined forecast of the day (made lead days ahead, or, for lead 0, the day before: see
-weather-model-history) and the errors it made on the days days before (those settled by then), and a trade of one contract on each market whose edge after the fee is more than edge
-(0.03: 3 cents) -- buying yes at the ask, or no at the bid. A weather-backtest struct: its summary (displayed too),
+weather-model-history) and the errors it made on the days days before (those settled by then), and an order of
+contracts on each market whose edge after the fee is more than edge (0.03: 3 cents) -- buying yes at the ask, or no
+at the bid -- filled only as far as the contracts traded in the hour before, and charged Kalshi's fee as it charges
+it, rounded up to the cent on the order. A weather-backtest struct: its summary (displayed too),
 its trades, and every market priced, as tables. Kalshi's prices of each day are asked for once, and kept 30 days.
 models is weather-models, or a list of some of them, or weather-single-model."
   (let* ((station (weather-station-of series))
@@ -711,17 +755,30 @@ models is weather-models, or a list of some of them, or weather-single-model."
           (let ((prices (kalshi-prices-at series markets
                                           (kalshi--epoch-seconds decided (- hour (weather-station-utc-offset station))))))
             (dolist (m markets)
-              (let ((bid-ask (hash-table-ref prices (kalshi-market-ticker m) (cons nan nan))))
-                (push (list day (kalshi-market-ticker m) (kalshi-market-range m) (car bid-ask) (cdr bid-ask)
+              (destructuring-bind (bid ask volume) (hash-table-ref prices (kalshi-market-ticker m) (list nan nan 0))
+                (push (list day (kalshi-market-ticker m) (kalshi-market-range m) bid ask
                             (weather-chance (kalshi-market-low m) (kalshi-market-high m) (car ensemble) (cdr ensemble))
-                            (if (equal? (kalshi-market-result m) "yes") 1 0))
+                            (if (equal? (kalshi-market-result m) "yes") 1 0)
+                            volume)
                       market-rows)))))))
-    (let* ((market-rows (reverse market-rows))
-           (trades (filter (lambda (t) (not (null? t))) (map (lambda (row) (kalshi--trade row edge)) market-rows)))
-           (summary (kalshi--backtest-summary market-rows trades)))
-      (display summary)
-      (newline)
-      (make-weather-backtest
-       :summary summary
-       :trades (table-from-rows trades (list "day" "ticker" "range" "side" "price" "chance" "outcome" "profit"))
-       :markets (table-from-rows market-rows (list "day" "ticker" "range" "yes-bid" "yes-ask" "chance" "outcome"))))))
+    (kalshi--backtest-of (reverse market-rows) edge contracts)))
+
+(define (kalshi--backtest-of market-rows edge contracts)
+  "The weather-backtest of the markets priced (a list of rows: day ticker range bid ask chance outcome volume), with
+an order of contracts on each whose edge is more than edge. Its summary is displayed."
+  (let* ((trades (filter (lambda (t) (not (null? t))) (map (lambda (row) (kalshi--trade row edge contracts)) market-rows)))
+         (summary (kalshi--backtest-summary market-rows trades)))
+    (display summary)
+    (newline)
+    (make-weather-backtest
+     :summary summary
+     :trades (table-from-rows trades (list "day" "ticker" "range" "side" "price" "chance" "outcome" "contracts"
+                                           "profit"))
+     :markets (table-from-rows market-rows (list "day" "ticker" "range" "yes-bid" "yes-ask" "chance" "outcome"
+                                                 "volume"))
+     :market-rows market-rows)))
+
+(define (weather-backtest-again backtest &key (edge 0.03) (contracts 1))
+  "The same backtest's markets, at the same prices and chances, traded again with another edge or order size: a new
+weather-backtest, made at once, without asking Kalshi or Open-Meteo again."
+  (kalshi--backtest-of (weather-backtest-market-rows backtest) edge contracts))
