@@ -364,6 +364,23 @@ and refuses more (they are tried again, after a wait), so a year of days takes a
 The Brier scores say which chances were better, the forecast's or the market's; only if the forecast's are better is there anything to
 trade on, and then the profit says whether it is enough to pay the fees and the spread.
 
+**What it showed** (run on December 10, 2026, for the year from December 1, 2025; one contract a trade):
+
+| Series, when decided | Days | Brier: forecast | Brier: market | Trades | Profit | A trade |
+|---|---|---|---|---|---|---|
+| New York, noon the day before, edge 3 cents | 373 | 0.153 | 0.118 | 1,390 | -$13.35 | -1.0 cents |
+| New York, noon the day before, edge 10 cents | 373 | 0.153 | 0.118 | 825 | -$8.80 | -1.1 cents |
+| New York, 9 am the same day | 373 | 0.200 | 0.131 | 1,485 | -$27.90 | -1.9 cents |
+| Chicago, noon the day before, edge 3 cents | 373 | 0.145 | 0.121 | 1,541 | +$1.49 | 0.0 cents |
+
+The market's chances were better than the forecast's every time, and the trades lost or broke even. Its traders use more than one
+model's forecast -- the ensembles, which run a model many times from slightly different starts, and the forecasts corrected for each
+station -- and by the morning of the day they have the night's observations. A first version of this test, which used Open-Meteo's
+latest forecast of each hour, made 7.5 cents a trade on the same day's markets; that forecast had been made later than 9 am, with
+hindsight, which is why the history of forecasts now never uses it. To find an edge, the forecast's Brier score has to beat the market's
+first: by using the ensembles, or by starting from the market's chances and moving them only where a forecast says something the market
+may not have seen.
+
 ## Where the numbers come from
 
 The library manual has the functions that get these:
