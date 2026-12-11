@@ -35,7 +35,7 @@ peers' median multiples. The Notes tab says who was chosen, and who was skipped,
 import datetime
 import math
 
-from lisp_core import LispError, LispString, keyword_options
+from lisp_core import NETWORK, LispError, LispString, keyword_options, list_to_pairs
 from lisp_data_common import text_list
 import lisp_financial_compare_valuation as valuation
 import lisp_financial_model as model
@@ -714,6 +714,52 @@ def build_comparison(columns, kind, basis, period, who, peers=False, estimates=F
 
 
 # ---------------------------------------------------------------------------
+# The companies given
+# ---------------------------------------------------------------------------
+
+# What lisp_sec says of a company it hasn't (company_cik, company_facts).
+NOT_AT_THE_SEC = ("the SEC has no company with the ticker", "the SEC has no XBRL financial data")
+
+
+def given_companies(credentials_path, tickers, kind, period, given_prices, source, who):
+    """The CompanyColumns of the companies given, the lines for the Notes tab on those left out, and the :prices of
+    those kept. A company the SEC hasn't -- no company with the ticker, or no financial data -- such as a small bank that
+    doesn't file with the SEC (it reports to the FDIC: small-bank-screen's column "SEC" is 0 for it), is left out, and
+    the Notes tab and a line printed say so; it is an error if fewer than two are left. Any other problem with a
+    company (the SEC's numbers don't fit its kind, say) is an error that says what to do, as is a network error (the
+    SEC can't be reached: it would leave every company out)."""
+    if source == "list":
+        import lisp_financial_asset_manager
+        prices = lisp_financial_asset_manager.number_list(given_prices, who, ":prices")
+        if len(prices) != len(tickers):
+            raise LispError('%s: :prices is the share price of each company, in the order given (%d numbers), #t to get '
+                            'them from Alpha Vantage, or "database" to take them from the database' % (who, len(tickers)))
+    columns, kept_prices, skipped = [], [], []
+    for i, ticker in enumerate(tickers):
+        try:
+            columns.append(CompanyColumn(credentials_path, ticker, kind, period, who))
+        except LispError as problem:
+            if problem.kind == NETWORK or not any(words in str(problem) for words in NOT_AT_THE_SEC):
+                raise
+            skipped.append((ticker, why_not(problem, ticker)))
+            continue
+        if source == "list":
+            kept_prices.append(prices[i])
+    if len(columns) < 2:
+        raise LispError("%s: fewer than two of the companies are at the SEC: %s" % (
+            who, "; ".join("%s: %s" % (ticker, reason) for ticker, reason in skipped)))
+    notes = []
+    if skipped:
+        print("%s: left out %s -- the SEC hasn't %s statements (the Notes tab says so)" % (
+            who, ", ".join(ticker for ticker, _ in skipped), "its" if len(skipped) == 1 else "their"))
+        notes = [("", "wrap"), ("Left out", "section"),
+                 ("These companies were given, and left out: the SEC hasn't their statements. A bank that doesn't file "
+                  "with the SEC reports to the FDIC (fdic-financials).", "wrap")]
+        notes += [("%s: %s." % (ticker, reason), "wrap") for ticker, reason in skipped]
+    return columns, notes, (list_to_pairs(kept_prices) if source == "list" else given_prices)
+
+
+# ---------------------------------------------------------------------------
 # The peers
 # ---------------------------------------------------------------------------
 
@@ -969,8 +1015,7 @@ def compare_companies(credentials_path, companies, *options):
         columns, notes = choose_peers(credentials_path, tickers[0], peers, kind, period, stocks, database,
                                       options.get("industry"), who)
     else:
-        columns = [CompanyColumn(credentials_path, ticker, kind, period, who) for ticker in tickers]
-        notes = []
+        columns, notes, given_prices = given_companies(credentials_path, tickers, kind, period, given_prices, source, who)
     market_notes = share_prices(credentials_path, given_prices, columns, stocks, database, who)
     if estimates:
         if not all(column.price is not None for column in columns):

@@ -776,7 +776,10 @@ price to tangible book: a table of `ticker`, `name`, `state`, `assets ($M)`, `ma
 `price/tangible book`, `price/earnings` (on the banks' net income for the year to date, at a year's rate), `return on assets
 %`, `return on tangible equity %`, `tangible equity/assets %`, `nonperforming %`, `reserves/noncurrent %`, `net charge-offs
 %`, `CRE/capital %`, `construction/capital %`, `uninsured deposits %`, `brokered deposits %`, `loans/deposits %`, `efficiency
-%` (noninterest expense over revenue), `warnings` (how many signs) and `warning signs` (which), `book from`, `dollar volume a
+%` (noninterest expense over revenue), `warnings` (how many signs) and `warning signs` (which), `book from`, `SEC` (1 if the
+company files with the SEC, so that `compare-companies` and `three-statement-model` can read its statements; 0 for a bank that
+reports only to the FDIC, found by the name Schwab gives it -- look at those with `fdic-financials` and the certificate numbers),
+`dollar volume a
 day` and `spread %` (the bid and ask, as a percent of their middle; both from Schwab, the spread only while the market is open -- outside its hours Schwab's bid and ask are placeholders), `price from` (`"Schwab"` or
 `"database"`), `exchange`, `report date`, and `certs` (the banks' FDIC certificate numbers, for `fdic-financials` and
 `fdic-loan-losses`). `:states` is a state or a list of them; `:all #t` keeps the holding companies with no ticker too;
@@ -788,6 +791,10 @@ day` and `spread %` (the bid and ask, as a percent of their middle; both from Sc
                              '("ticker" "name" "state" "price/tangible book" "return on tangible equity %"
                                "nonperforming %" "warning signs" "dollar volume a day")))
 (fdic-loan-losses creds 2312)          ; then look closer at one, by its certificate number
+; compare the cheapest that file with the SEC (compare-companies leaves out any it can't read, and says why)
+(define cheap (table-filter banks (vector-and (vector= (table-column banks "SEC") 1)
+                                             (vector< (table-column banks "price/tangible book") 0.8))))
+(compare-companies creds (table-column cheap "ticker") :basis "assets")
 ```
 
 #### `(mutual-banks creds [:least-assets 0 :states s])`
@@ -3866,7 +3873,10 @@ differently from the others shows.
 Makes the spreadsheet and returns its address, as a string. It needs what `three-statement-model` needs: the credentials file's
 `sec_user_agent` entry and a Google sign-in.
 
-- `tickers` is a list of two or more companies, such as `'("ACN" "EFX")` -- or, with `:peers`, one company.
+- `tickers` is a list (or vector) of two or more companies, such as `'("ACN" "EFX")` -- or, with `:peers`, one company. A company
+  the SEC hasn't is **left out**, with a line printed and a note on the Notes tab: a small bank that reports only to the FDIC,
+  say (`small-bank-screen`'s column `SEC` is 0 for it). It is an error if fewer than
+  two are left. With `:prices` given as a list, the prices of those left out are left out too.
 - `:basis` makes the numbers comparable. `"none"` (the default) shows the amounts in millions, which is only a comparison if the
   companies are the same size and report in the same currency (it is an error if they don't). `"revenue"` shows every amount
   as a **percentage of the company's top line** -- its revenue; a bank's *net revenue*, net interest income plus noninterest income;

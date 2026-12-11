@@ -399,7 +399,7 @@ SCREEN_COLUMNS = ["ticker", "name", "state", "assets ($M)", "market cap ($M)", "
                   "price/earnings", "return on assets %", "return on tangible equity %", "tangible equity/assets %",
                   "nonperforming %", "reserves/noncurrent %", "net charge-offs %", "CRE/capital %",
                   "construction/capital %", "uninsured deposits %", "brokered deposits %", "loans/deposits %",
-                  "efficiency %", "warnings", "warning signs", "book from", "dollar volume a day", "spread %",
+                  "efficiency %", "warnings", "warning signs", "book from", "SEC", "dollar volume a day", "spread %",
                   "price from", "exchange", "report date", "certs"]
 
 
@@ -430,7 +430,8 @@ def screen_row(group, quote):
             percent(m["tangible-equity-ratio"]), percent(m["nonperforming"]), percent(m["reserves-to-noncurrent"]),
             percent(m["net-charge-offs"]), percent(m["cre-to-capital"]), percent(m["construction-to-capital"]),
             percent(m["uninsured"]), percent(m["brokered"]), percent(m["loans-to-deposits"]), percent(m["efficiency"]),
-            len(signs), ", ".join(signs), book_from, dollar_volume, spread,
+            len(signs), ", ".join(signs), book_from, 1 if filer is not None and filer.cik is not None else 0,
+            dollar_volume, spread,
             "" if quote is None else quote.source, group.exchange or "", group.report_date.isoformat(),
             " ".join(str(c) for c in group.certs))
 
@@ -504,7 +505,9 @@ def small_bank_screen(credentials_path, *options):
     and market cap ($ millions), price, price/tangible book, price/earnings, return on assets and on tangible equity,
     tangible equity/assets, nonperforming loans, reserves/noncurrent loans, net charge-offs, commercial real estate
     and construction loans as a percent of capital, uninsured and brokered deposits, loans/deposits, the efficiency
-    ratio (percents), the number of warning signs and their names, where the book value is from, the dollars traded
+    ratio (percents), the number of warning signs and their names, where the book value is from, SEC (1 if the company
+    files with the SEC, so that compare-companies and three-statement-model can read its statements; 0 for a bank
+    that reports only to the FDIC, found by the name Schwab gives it), the dollars traded
     a day and the bid-ask spread (from Schwab), and the FDIC certificate numbers of the banks. :most-assets and
     :least-assets are the holding company's banks' assets in dollars; :states a state or list of them; :all #t keeps
     those with no ticker too. :quotes #f uses only the database's last prices (no Schwab). :database is the database

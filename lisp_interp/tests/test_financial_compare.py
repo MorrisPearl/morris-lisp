@@ -296,6 +296,22 @@ class TestWhatCannotBeCompared(CompareTestCase):
         self.assertLispError("(compare-companies creds '(\"B1\" \"B2\"))", "B2: a model of a bank needs")
         self.assertLispError("(compare-companies creds '(\"B1\" \"B2\"))", 'with :kind "general"')
 
+    def test_a_company_the_sec_hasnt_is_left_out_with_a_note(self):
+        base = made_up_facts()
+        self.add("AAA", scaled(base, 1.0, "Alpha Inc."))
+        self.add("BBB", scaled(base, 2.0, "Beta Corp."))
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.compare(["AAA", "SRNN", "BBB"], ":prices '(10 20 30)")
+        self.assertIn("left out SRNN", out.getvalue())
+        title, tabs, _ = self.worked()
+        self.assertEqual(title, "AAA, BBB compared (annual)")
+        notes = [row[0][0] for row in tabs["Notes"] if row and row[0]]
+        self.assertIn("SRNN: the SEC has no company with the ticker SRNN.", notes)
+        # (the prices of those kept: AAA's 10 and BBB's 30)
+        self.assertIn("Share prices: as given.", notes)
+        self.assertLispError("(compare-companies creds '(\"AAA\" \"SRNN\" \"NOPE\"))",
+                             "fewer than two of the companies are at the SEC")
+
     def test_different_currencies_cannot_be_compared_as_they_are(self):
         base = made_up_facts()
         self.add("AAA", scaled(base, 1.0, "Alpha Inc."))
