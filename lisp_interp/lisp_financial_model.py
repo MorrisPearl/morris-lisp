@@ -71,7 +71,7 @@ import calendar
 import datetime
 import re
 
-from lisp_core import LispError, LispString, keyword_options
+from lisp_core import LispError, LispString, keyword_options, list_to_pairs
 import lisp_google
 import lisp_sec
 import lisp_sec_filings
@@ -397,6 +397,7 @@ class Model:
         self.segment_note = segment_note
         self.loan_book = loan_book                     # (a bank's loans by type from the FDIC: lisp_fdic.LoanBook)
         self.kind_note = ""                            # (why the model is of this kind of company, if that needs saying)
+        self.statements_source = "sec"                 # (or "fdic": its banks' Call Reports, lisp_fdic_facts)
         self.share_price = None                        # (today's, if given: for the DCF tab)
         self.share_volatility = None                   # (the implied volatility of its options, a year's, if given)
         self.company_name, self.ticker, self.period = company_name, ticker, period
@@ -1034,7 +1035,8 @@ class Model:
         """The Notes tab: how to read the sheet, then the concept each reported number came from."""
         notes = [
             "How to read this sheet",
-            "Blue numbers are typed in: reported by the company (from its filings with the SEC) or assumptions for you to change.",
+            "Blue numbers are typed in: reported by the company (%s) or assumptions for you to change." % (
+                "from its banks' Call Reports to the FDIC" if self.statements_source == "fdic" else "from its filings with the SEC"),
             "Black numbers are formulas. Green ones are links to another tab. Grey columns are forecast periods.",
             "Yellow cells on the Assumptions tab are the assumptions. In the first forecast period each is a formula of the reported periods (the last period's value, or an average, within limits); in each later period it is the period before's. Type a number, or a formula that depends on the period before (=G12*0.9), over any of them; everything to the right follows. The Balance Sheet's check line should read 0 in every period.",
             "Amounts are in millions of %s, except per-share amounts." % self.reported.currency,
@@ -1118,6 +1120,10 @@ class MissingLines(LispError):
     """The SEC's facts for a company lack numbers that a kind of model needs."""
 
 
+class TooFewPeriods(LispError):
+    """The SEC has too few periods of a company's statements to model it (a company that has just sold its stock)."""
+
+
 class Template:
     """A kind of company the model can lay out: the lines it takes from the SEC's facts (`items`, as in
     lisp_sec.LINE_ITEMS), the classes that arrange them (a History of the reported numbers and a Model of the
@@ -1192,8 +1198,8 @@ def build_model(facts, ticker, period, history_count, forecast_count, who="three
     periods = list(reversed(periods))
     needed = PERIODS_PER_YEAR[period] + 1
     if len(periods) < needed:
-        raise LispError("%s: the SEC has only %d %s periods for this company, and growth needs at least %d"
-                        % (who, len(periods), period, needed))
+        raise TooFewPeriods("%s: the SEC has only %d %s periods for this company, and growth needs at least %d"
+                            % (who, len(periods), period, needed))
     notes = []
     if template.needs_aum:
         import lisp_financial_asset_manager
@@ -1329,6 +1335,71 @@ def company_industry(credentials_path, company, who):
         return None, ""
 
 
+# What lisp_sec says of a company it hasn't (company_cik, company_facts).
+NOT_AT_THE_SEC = ("the SEC has no company with the ticker", "the SEC has no XBRL financial data")
+SOURCES = ("auto", "sec", "fdic")
+
+
+class CompanyData:
+    """What a model or a comparison is made from: the company's facts (the SEC's, or the FDIC's Call Reports in their
+    form, lisp_fdic_facts), its industry code (SIC) and description, a note on where they came from ("" for the
+    SEC), and, for a bank from the FDIC, its banks' certificate numbers (for its loans by type)."""
+
+    def __init__(self, facts, sic, description, note="", fdic_certs=None):
+        self.facts, self.sic, self.description = facts, sic, description
+        self.note, self.fdic_certs = note, fdic_certs
+
+
+def fdic_data(credentials_path, company, who):
+    import lisp_fdic_facts
+    bank = lisp_fdic_facts.fdic_company(credentials_path, company, who)
+    return CompanyData(bank.facts, lisp_fdic_facts.BANK_SIC, lisp_fdic_facts.BANK_INDUSTRY, bank.note,
+                       [cert for cert, _ in bank.banks])
+
+
+def company_data(credentials_path, company, source, who):
+    """A company's CompanyData, from source: "sec" (its statements to the SEC), "fdic" (its banks' Call Reports), or
+    "auto" -- the SEC's, or, for a company the SEC hasn't (a bank that reports only to the FDIC, as most small banks
+    do), the FDIC's. A certificate number is always the FDIC's. With "auto", a company neither has is an error that
+    says both (and begins as lisp_sec's does, so compare-companies leaves it out)."""
+    import lisp_fdic_facts
+    if source not in SOURCES:
+        raise LispError('%s: :source is "auto", "sec", or "fdic", not %s' % (who, source))
+    if source == "fdic" or lisp_fdic_facts.is_certificate(company):
+        return fdic_data(credentials_path, company, who)
+    try:
+        facts = lisp_sec.company_facts(credentials_path, company, who)
+    except LispError as problem:
+        if source == "sec" or problem.kind is not None or not any(words in str(problem) for words in NOT_AT_THE_SEC):
+            raise
+        try:
+            return fdic_data(credentials_path, company, who)
+        except LispError as fdic_problem:
+            if fdic_problem.kind is not None:
+                raise
+            raise LispError("%s; and %s" % (problem, str(fdic_problem).split(": ", 1)[-1]))
+    sic, description = company_industry(credentials_path, company, who)
+    return CompanyData(facts, sic, description)
+
+
+def bank_from_the_fdic(credentials_path, company, kind, source, data, problem, who):
+    """For a bank whose statements to the SEC can't be modeled -- they lack a bank's lines (problem, a MissingLines), as
+    small banks' often do, or there are too few periods of them (a TooFewPeriods: it has just sold its stock) -- its
+    banks' Call Reports, as a CompanyData whose note says why; None if it isn't such a bank (or :source isn't "auto",
+    or the FDIC hasn't it)."""
+    if kind != "bank" or source != "auto" or data.fdic_certs:
+        return None
+    try:
+        fdic = fdic_data(credentials_path, company, who)
+    except LispError as fdic_problem:
+        if fdic_problem.kind is not None:
+            raise
+        return None
+    fdic.note = ("The SEC's statements of this company can't be modeled as a bank's (%s), so its banks' Call Reports "
+                 "are used. %s" % (str(problem).split(": ", 1)[1], fdic.note))
+    return fdic
+
+
 def kind_for_industry(sic):
     """The name of the kind of model for a company in this industry (SIC code): "general" unless a template is for it."""
     for name, template in templates().items():
@@ -1339,7 +1410,8 @@ def kind_for_industry(sic):
 
 def three_statement_model(credentials_path, company, *options):
     """(three-statement-model creds ticker [:period "annual" :history n :forecast n :kind "auto"
-    :segments "auto" :aum a :flows f :price p :volatility v :sensitivity #t :fdic #t :title t]) -- a new Google spreadsheet with the company's income statement, balance sheet,
+    :segments "auto" :aum a :flows f :price p :volatility v :sensitivity #t :fdic #t :source "auto" :title t]) -- a new
+    Google spreadsheet with the company's income statement, balance sheet,
     and cash flow statement as reported to the SEC, for the last `:history` years (or quarters), and forecast
     for the next `:forecast`, by formulas that follow assumptions on an Assumptions tab. Returns the
     spreadsheet's address. :period is "annual" or "quarterly" (5 years each way, or 8 quarters, unless
@@ -1364,11 +1436,16 @@ def three_statement_model(credentials_path, company, *options):
     charge-offs follow: :fdic is #t (the default: look for the banks by the company's name), #f (none), the name of a
     bank or holding company as the FDIC has it, or a certificate number or a list of them (fdic-find-bank finds them). :segments, for an ordinary company: "auto" (the default) models revenue by business
     segment if the company reports them, or else by product; "business", "product", or "geography" asks
-    for that one; #f for total revenue only. You need to be signed in to Google: (google-login creds)."""
+    for that one; #f for total revenue only.
+    :source says where the statements come from: "sec" (the company's to the SEC), "fdic" (a bank's Call Reports to the
+    FDIC, its banks' added up: lisp_fdic_facts.py), or "auto" (the default: the SEC's, or, for a bank the SEC hasn't --
+    most small banks -- the FDIC's). company may then be a certificate number too. A bank from the FDIC has no cash flow
+    statement, and today's shares (from Schwab or the database) in every period; its Notes say so.
+    You need to be signed in to Google: (google-login creds)."""
     who = "three-statement-model"
     options = keyword_options(options, ["period", "history", "forecast", "kind", "aum", "flows", "price", "volatility",
                                         "segments", "sensitivity",
-                                        "fdic", "title"], who)
+                                        "fdic", "source", "title"], who)
     period = str(options.get("period", "annual"))
     if period not in DEFAULT_COUNTS:
         raise LispError('%s: :period is "annual" or "quarterly", not %s' % (who, period))
@@ -1400,23 +1477,51 @@ def three_statement_model(credentials_path, company, *options):
     if volatility is not None and price is None:
         raise LispError("%s: :volatility goes with :price (the range is around the share price)" % who)
     segments = options.get("segments", "auto")
-    facts = lisp_sec.company_facts(credentials_path, company, who)
-    ticker = str(company).upper()
-    finder = None if segments is False else segment_finder(credentials_path, company, str(segments), who)
-    fdic = options.get("fdic", True)
-    loans = None if fdic is False else loan_book_finder(credentials_path, fdic, who)
+    source = str(options.get("source", "auto"))
+    data = company_data(credentials_path, company, source, who)
+    facts = data.facts
+    ticker = str(company).upper() if data.fdic_certs is None or not str(company).strip().isdigit() else \
+        "FDIC %s" % company
+    finder = None if segments is False or data.fdic_certs else segment_finder(credentials_path, company, str(segments), who)
     rates = fed_funds_finder(who)
     kind_note = ""
+
+    def loan_finder(data):
+        """build_model's find_loan_book, as :fdic says: #f none; #t the banks of the company (looked for by its name,
+        or, for a bank from the FDIC, the banks it was made from); or the banks given."""
+        given = options.get("fdic", True)
+        if given is True and data.fdic_certs:
+            given = list_to_pairs(data.fdic_certs)
+        return None if given is False else loan_book_finder(credentials_path, given, who)
+
+    loans = loan_finder(data)
+
+    def finished_model(model):
+        """The spreadsheet of the model: its notes, its options, its address."""
+        model.kind_note = (data.note + " " + model.kind_note + " " + kind_note).strip()
+        model.statements_source = "fdic" if data.fdic_certs else "sec"
+        model.sensitivity = options.get("sensitivity", True) is not False
+        model.share_volatility = volatility
+        title = options.get("title") or "%s %s model" % (model.company_name, period)
+        return LispString(lisp_google.google_workbook(credentials_path, str(title), model.sheets()))
+
     if kind == "auto":
-        sic, description = company_industry(credentials_path, company, who)
+        sic, description = data.sic, data.description
         kind = kind_for_industry(sic)
         if aum is not None and kind == "general":              # (AUM given: an asset manager, if nothing else)
             kind = "asset-manager"
         try:
             model = build_model(facts, ticker, period, history_count, forecast_count, who, finder, kind, aum, price, loans,
                                 rates, flows)
-        except MissingLines as problem:
+        except (MissingLines, TooFewPeriods) as problem:
             if kind == "general":
+                raise
+            fdic = bank_from_the_fdic(credentials_path, company, kind, source, data, problem, who)
+            if fdic is not None:
+                data, model = fdic, build_model(fdic.facts, ticker, period, history_count, forecast_count, who, None, kind,
+                                                aum, price, loan_finder(fdic), rates, flows)
+                return finished_model(model)
+            if isinstance(problem, TooFewPeriods):
                 raise
             kind_note = ("The SEC classifies this company as %s, but it is modeled as an ordinary company because %s"
                          % (description or "another kind of company", str(problem).split(": ", 1)[1]))
@@ -1424,11 +1529,7 @@ def three_statement_model(credentials_path, company, *options):
     else:
         model = build_model(facts, ticker, period, history_count, forecast_count, who, finder, kind, aum, price, loans,
                             rates, flows)
-    model.kind_note = (model.kind_note + " " + kind_note).strip()
-    model.sensitivity = options.get("sensitivity", True) is not False
-    model.share_volatility = volatility
-    title = options.get("title") or "%s %s model" % (model.company_name, period)
-    return LispString(lisp_google.google_workbook(credentials_path, str(title), model.sheets()))
+    return finished_model(model)
 
 
 BUILTINS = {

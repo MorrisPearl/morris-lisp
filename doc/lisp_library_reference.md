@@ -3375,7 +3375,7 @@ It needs what `sec-income-statement` and `google-sheet` need: the credentials fi
 Google sign-in (`(google-login creds)`, once; "Google Sheets" says how to set it up). The sheet is made in your own
 Drive, and shared with no one.
 
-#### `(three-statement-model creds ticker [:period p :history n :forecast n :kind k :aum a :flows f :price p :volatility v :segments s :sensitivity b :fdic f :title t])`
+#### `(three-statement-model creds ticker [:period p :history n :forecast n :kind k :aum a :flows f :price p :volatility v :segments s :sensitivity b :fdic f :source s :title t])`
 Makes the spreadsheet and returns its address, as a string.
 
 - `:period` is `"annual"` (the default) or `"quarterly"`.
@@ -3416,6 +3416,10 @@ Makes the spreadsheet and returns its address, as a string.
   loan, and scenarios" below). `#t`, the default, looks for the company's banks at the FDIC by its name; a string is the
   name of a bank or holding company as the FDIC has it; a number, or a list of them, is the banks' FDIC certificate numbers
   (`fdic-find-bank` finds them); `#f` leaves the tabs out.
+- `:source` is where the statements come from: `"sec"` (the company's to the SEC), `"fdic"` (a bank's Call Reports to the
+  FDIC), or `"auto"`, the default: the SEC's, or, for a bank, the FDIC's when the SEC hasn't the company, or its SEC
+  facts can't be modeled as a bank's (see "Banks from the FDIC's Call Reports", below). `ticker` may then also be an FDIC
+  certificate number, or a bank's name as the FDIC has it.
 - `:title` is the spreadsheet's name; the default is the company's, and "annual" or "quarterly".
 
 **The tabs.** Every tab has the same periods in the same columns, so a period's revenue, in column E of the income
@@ -3611,6 +3615,39 @@ name the banks with `:fdic`.
 (three-statement-model creds "WAL" :fdic 57512)              ; the bank given by its certificate number
 (display-table (fdic-loan-losses creds "KeyCorp"))           ; the same numbers as a table, without a spreadsheet
 ```
+
+**Banks from the FDIC's Call Reports.** Most small banks don't file with the SEC -- they report only to the FDIC -- and
+many that do tag too little of their statements for a bank's model (no loans, or no interest expense, in their SEC data).
+Their banks' Call Reports have it all, every quarter, and `lisp_fdic_facts.py` lays them out as the SEC's facts are laid
+out: each Call Report field under the concept the bank model reads (`INTINC`, total interest income, as
+`InterestAndDividendIncomeOperating`), in dollars, each December's report as a year and the others as quarters, the banks
+of a holding company added up (a bank is left out of the dates before it began to report, and a date not every bank's
+report is in for yet is left out). So the model, its Credit Losses and Valuation tabs, and `compare-companies` work the same
+on them. With `:source "auto"` they are used for a bank the SEC hasn't (a ticker that `small-bank-screen` finds, such as an
+over-the-counter bank's), and for one whose SEC facts lack a bank's lines or have too few periods (a bank that has just sold
+its stock); the Notes say so. What they differ in:
+
+- They are the **banks'**, not the holding company's: a holding company's own debt, its cash (a bank that has just sold its
+  stock may keep much of the money at the holding company), and its other businesses are not in them.
+- A Call Report has **no cash flow statement** (dividends paid are there), so the Cash Flow tab's reported periods are
+  empty.
+- A Call Report has **no shares**: today's shares outstanding -- from Schwab, or the database's market value over its
+  price -- are used for every period, so earnings per share in the past are as if there had always been as many. For a
+  bank whose stock doesn't trade (a mutual, say), there are no shares, and the per-share values are blank.
+
+```lisp
+(three-statement-model creds "SRNN")                         ; Southern Banc: an over-the-counter bank, from the FDIC
+(three-statement-model creds 29731)                          ; the same bank, by its certificate number
+(three-statement-model creds "Ridgewood Savings Bank")       ; a mutual: no stock, so no per-share values
+(three-statement-model creds "ASRV" :source "fdic")          ; AmeriServ's banks' Call Reports, not its SEC filings
+(fdic-company-facts creds "SRNN")                            ; what the model reads, concept by concept
+```
+
+#### `(fdic-company-facts creds bank)`
+(In `lisp_fdic_facts.py`.) A bank's Call Reports since 2000 as `three-statement-model` and `compare-companies` read them:
+a hash table of each concept, as the SEC names it (`"Deposits"`, `"NetIncomeLoss"`, ...), to a table of its values --
+`end`, `start` (for income, which is for the year to date), `value` (dollars), and `form` (`10-K` for a December report,
+`10-Q` for the others). `bank` is a ticker, a certificate number or a list of them, or a name as the FDIC has it.
 
 Banks tag their statements in more different ways than other companies, and the model needs interest income and
 expense and their parts on loans and deposits, noninterest income and expense, loans, deposits, total assets, and equity.
@@ -3869,14 +3906,19 @@ differently from the others shows.
 (compare-companies creds "KEY" :peers 5)       ; KeyCorp, and the five banks nearest to it in size: what it is worth beside them
 ```
 
-#### `(compare-companies creds tickers [:basis b :period p :kind k :prices p :estimates e :peers n :industry i :database path :title t])`
+#### `(compare-companies creds tickers [:basis b :period p :kind k :prices p :estimates e :peers n :industry i :database path :source s :title t])`
 Makes the spreadsheet and returns its address, as a string. It needs what `three-statement-model` needs: the credentials file's
 `sec_user_agent` entry and a Google sign-in.
 
-- `tickers` is a list (or vector) of two or more companies, such as `'("ACN" "EFX")` -- or, with `:peers`, one company. A company
-  the SEC hasn't is **left out**, with a line printed and a note on the Notes tab: a small bank that reports only to the FDIC,
-  say (`small-bank-screen`'s column `SEC` is 0 for it). It is an error if fewer than
-  two are left. With `:prices` given as a list, the prices of those left out are left out too.
+- `tickers` is a list (or vector) of two or more companies, such as `'("ACN" "EFX")` -- or, with `:peers`, one company. A bank
+  may also be an FDIC certificate number.
+- `:source` is where the statements come from, as for `three-statement-model`: `"auto"` (the default) takes a bank's from
+  its Call Reports when the SEC hasn't it -- a small bank that reports only to the FDIC (`small-bank-screen`'s column `SEC`
+  is 0 for it) -- or when its SEC facts lack a bank's lines, and the Notes tab says which; `"fdic"` takes every bank's from
+  its Call Reports, so that all are on the same footing (the SEC's numbers are a holding company's, the Call Reports its
+  banks'); `"sec"` only the SEC's. A company whose statements aren't found is **left out**, with a line printed and a note
+  on the Notes tab; it is an error if fewer than two are left. With `:prices` given as a list, the prices of those left out
+  are left out too.
 - `:basis` makes the numbers comparable. `"none"` (the default) shows the amounts in millions, which is only a comparison if the
   companies are the same size and report in the same currency (it is an error if they don't). `"revenue"` shows every amount
   as a **percentage of the company's top line** -- its revenue; a bank's *net revenue*, net interest income plus noninterest income;
@@ -3890,7 +3932,8 @@ Makes the spreadsheet and returns its address, as a string. It needs what `three
   (a bank's loans are then "other assets"). A company the SEC's numbers do not describe in its kind's lines is named in the error.
 - `:prices` says where the **share prices** for the valuation rows (below) come from. By default, the closing prices in the table
   `stock_returns` of the database `financial_data.db` (see "A database of market history" and `industry_returns.lsp`: the day of
-  the prices is in the Notes), if it has one for every company; if not, there are no valuation rows, and the Notes say so. `#t` gets
+  the prices is in the Notes), and Schwab's last price for any it hasn't (if you are signed in to Schwab: small banks' stocks
+  are often not in the database); if a company has neither, there are no valuation rows, and the Notes say so. `#t` gets
   the latest from Alpha Vantage (`alpha-vantage-price`: a request for each company, and the free key allows 25 a day); `"database"`
   insists on the database's (an error if it lacks one); a list with a price for each company in the order given (`'(310 88 70)`)
   gives them; `#f` leaves the valuation out.

@@ -322,13 +322,15 @@ BASIS_NAMES = {"general": "revenue", "bank": "net revenue (net interest income p
 class CompanyColumn:
     """One company's most recent period: its names, period, currency, and the value of every row."""
 
-    def __init__(self, credentials_path, company, kind_wanted, period, who):
-        facts = lisp_sec.company_facts(credentials_path, company, who)
+    def __init__(self, credentials_path, company, kind_wanted, period, who, source="auto"):
+        data = model.company_data(credentials_path, company, source, who)
+        facts = data.facts
         self.ticker = str(company).upper()
         self.cik = facts.get("cik")
         self.name = facts.get("entityName") or self.ticker
+        self.note = data.note           # (where its numbers came from, if not the SEC: its banks' Call Reports)
         self.market = {}                # what the market gives (a number for each of the keys): the price, analysts' estimates
-        sic, self.industry = model.company_industry(credentials_path, company, who)
+        sic, self.industry = data.sic, data.description
         guess = model.kind_for_industry(sic)
         self.industry_kind = "general" if guess == "asset-manager" else guess
         self.kind = kind_wanted if kind_wanted != "auto" else self.industry_kind
@@ -337,10 +339,22 @@ class CompanyColumn:
         self.reported = model.Reported(facts, periods, template.items)
         latest = len(periods) - 1
         missing = template.lacking(self.reported, latest)
+        if missing and self.kind == "bank" and source == "auto" and not data.fdic_certs:
+            # (a bank whose statements to the SEC lack a bank's lines, as small banks' often do: its Call Reports)
+            try:
+                self.__init__(credentials_path, company, kind_wanted, period, who, "fdic")
+            except LispError as problem:
+                if problem.kind is not None:
+                    raise
+            else:
+                self.note = ("The SEC's facts for %s lack %s, so its banks' Call Reports are used. %s"
+                             % (self.ticker, ", ".join(missing), self.note))
+                return
         if missing:
-            raise LispError('%s: %s: a model of %s needs %s, which the SEC\'s facts do not have for the latest %s period; '
+            raise LispError('%s: %s: a model of %s needs %s, which the %s facts do not have for the latest %s period; '
                             'compare it as an ordinary company with :kind "general", or leave it out'
-                            % (who, self.ticker, template.description, ", ".join(missing), period))
+                            % (who, self.ticker, template.description, ", ".join(missing),
+                               "FDIC's" if data.fdic_certs else "SEC's", period))
         self.history = template.history_class(self.reported)
         self.latest = latest
         end = periods[latest]
@@ -721,11 +735,11 @@ def build_comparison(columns, kind, basis, period, who, peers=False, estimates=F
 NOT_AT_THE_SEC = ("the SEC has no company with the ticker", "the SEC has no XBRL financial data")
 
 
-def given_companies(credentials_path, tickers, kind, period, given_prices, source, who):
+def given_companies(credentials_path, tickers, kind, period, given_prices, source, who, statements="auto"):
     """The CompanyColumns of the companies given, the lines for the Notes tab on those left out, and the :prices of
-    those kept. A company the SEC hasn't -- no company with the ticker, or no financial data -- such as a small bank that
-    doesn't file with the SEC (it reports to the FDIC: small-bank-screen's column "SEC" is 0 for it), is left out, and
-    the Notes tab and a line printed say so; it is an error if fewer than two are left. Any other problem with a
+    those kept. With statements "auto" (the :source), a bank the SEC hasn't is read from the FDIC's Call Reports
+    (model.company_data); a company that neither has -- or, with "sec", the SEC hasn't -- is left out, and the Notes tab
+    and a line printed say so; it is an error if fewer than two are left. Any other problem with a
     company (the SEC's numbers don't fit its kind, say) is an error that says what to do, as is a network error (the
     SEC can't be reached: it would leave every company out)."""
     if source == "list":
@@ -737,7 +751,7 @@ def given_companies(credentials_path, tickers, kind, period, given_prices, sourc
     columns, kept_prices, skipped = [], [], []
     for i, ticker in enumerate(tickers):
         try:
-            columns.append(CompanyColumn(credentials_path, ticker, kind, period, who))
+            columns.append(CompanyColumn(credentials_path, ticker, kind, period, who, statements))
         except LispError as problem:
             if problem.kind == NETWORK or not any(words in str(problem) for words in NOT_AT_THE_SEC):
                 raise
@@ -746,15 +760,15 @@ def given_companies(credentials_path, tickers, kind, period, given_prices, sourc
         if source == "list":
             kept_prices.append(prices[i])
     if len(columns) < 2:
-        raise LispError("%s: fewer than two of the companies are at the SEC: %s" % (
+        raise LispError("%s: the statements of fewer than two of the companies were found: %s" % (
             who, "; ".join("%s: %s" % (ticker, reason) for ticker, reason in skipped)))
     notes = []
     if skipped:
-        print("%s: left out %s -- the SEC hasn't %s statements (the Notes tab says so)" % (
+        print("%s: left out %s -- %s statements weren't found (the Notes tab says why)" % (
             who, ", ".join(ticker for ticker, _ in skipped), "its" if len(skipped) == 1 else "their"))
         notes = [("", "wrap"), ("Left out", "section"),
-                 ("These companies were given, and left out: the SEC hasn't their statements. A bank that doesn't file "
-                  "with the SEC reports to the FDIC (fdic-financials).", "wrap")]
+                 ("These companies were given, and left out: their statements weren't found (at the SEC, or, for a "
+                  "bank, the FDIC).", "wrap")]
         notes += [("%s: %s." % (ticker, reason), "wrap") for ticker, reason in skipped]
     return columns, notes, (list_to_pairs(kept_prices) if source == "list" else given_prices)
 
@@ -805,14 +819,14 @@ def money_text(dollars):
     return "$%.1f billion" % (dollars / 1e9) if dollars >= 1e9 else "$%.0f million" % (dollars / 1e6)
 
 
-def choose_peers(credentials_path, ticker, count, kind, period, stocks, database, industry, who):
+def choose_peers(credentials_path, ticker, count, kind, period, stocks, database, industry, who, statements="auto"):
     """The target's CompanyColumn, and its peers' (nearest in size first), and the lines for the Notes tab on how they
     were chosen: those in the target's industry (or :industry) in the table ticker_industry that trade now, nearest in
     market capitalization first, that the SEC's statements can be used for (see unfit); the others are skipped, and
     the notes say why."""
     target_stock = peers_module.find_target(stocks, ticker, who)
     industries = peers_module.chosen_industries(stocks, target_stock, industry, who)
-    target = CompanyColumn(credentials_path, ticker, kind, period, who)
+    target = CompanyColumn(credentials_path, ticker, kind, period, who, statements)
     seen = {target.cik: target.ticker} if target.cik is not None else {}
     chosen, chosen_stocks, skipped = [], [], []
     candidates = peers_module.nearest_in_size(stocks, target_stock, industries)
@@ -820,7 +834,7 @@ def choose_peers(credentials_path, ticker, count, kind, period, stocks, database
         if len(chosen) == count:
             break
         try:
-            column = CompanyColumn(credentials_path, stock.ticker, kind, period, who)
+            column = CompanyColumn(credentials_path, stock.ticker, kind, period, who, statements)
         except LispError as problem:
             skipped.append((stock, why_not(problem, stock.ticker)))
             continue
@@ -913,6 +927,14 @@ def share_prices(credentials_path, given, columns, stocks, database, who):
         return [("Share prices: as given.", "wrap")]
     found = [stocks.get(peers_module.normal(ticker)) for ticker in tickers]
     missing = [ticker for ticker, stock in zip(tickers, found) if stock is None or not stock.price or stock.price <= 0]
+    from_schwab = schwab_prices(credentials_path, missing, who) if missing and source == "auto" else {}
+    if missing and len(from_schwab) == len(missing):
+        # (small banks' stocks the database hasn't: Schwab's last prices for them, the database's for the others)
+        for column, stock in zip(columns, found):
+            column.market["price"] = from_schwab.get(column.ticker) or float(stock.price)
+        return [("Share prices: the closing prices on %s from the table stock_returns of %s, and Schwab's last price for "
+                 "%s, which the database hasn't." % (price_dates([s for s in found if s is not None]) if any(found) else
+                                                     "no day", database, ", ".join(missing)), "wrap")]
     if missing:
         if source == "database":
             raise LispError("%s: the database has no share price for %s (the table stock_returns: stock-returns-update "
@@ -925,6 +947,25 @@ def share_prices(credentials_path, given, columns, stocks, database, who):
         column.market["price"] = float(stock.price)
     return [("Share prices: the closing prices on %s from the table stock_returns of %s (:prices #t gets the latest from "
              "Alpha Vantage)." % (price_dates(found), database), "wrap")]
+
+
+def schwab_prices(credentials_path, tickers, who):
+    """Schwab's last prices of the stocks: {ticker: price}, for those Schwab knows; {} if Schwab doesn't answer (you
+    aren't signed in: schwab-login)."""
+    import lisp_schwab
+    try:
+        answer = lisp_schwab.api_get(credentials_path, "/marketdata/v1/quotes", who,
+                                     {"symbols": ",".join(lisp_schwab.market_data_symbol(t) for t in tickers),
+                                      "fields": "quote"}) or {}
+    except LispError:
+        return {}
+    prices = {}
+    for ticker in tickers:
+        quote = (answer.get(lisp_schwab.market_data_symbol(ticker)) or {}).get("quote") or {}
+        price = quote.get("lastPrice") or quote.get("closePrice")
+        if isinstance(price, (int, float)) and not isinstance(price, bool) and price > 0:
+            prices[ticker] = float(price)
+    return prices
 
 
 def add_estimates(credentials_path, columns, who):
@@ -963,8 +1004,8 @@ def compare_companies(credentials_path, companies, *options):
     invested capital; PEG; a bank's price over tangible book, return on tangible equity, and price over its profit
     before credit losses and its deposits; an insurer's price over premiums). They need share prices: :prices is a list
     of them, one for each company; #t, the latest from Alpha Vantage; "database", the closing prices in the table
-    stock_returns of the database financial_data.db; and #f, none. By default they are the database's, if it has them
-    all. :estimates #t adds what analysts expect (from Alpha Vantage) and the forward price over earnings.
+    stock_returns of the database financial_data.db; and #f, none. By default they are the database's, and Schwab's
+    last price for any the database hasn't (if you are signed in to Schwab). :estimates #t adds what analysts expect (from Alpha Vantage) and the forward price over earnings.
     :peers chooses the companies to compare with: given one company ("KEY"), n (or #t, for 5) peers -- the stocks in its
     industry in the table ticker_industry, nearest to it in market capitalization, that the SEC's statements can be used
     for. :industry (a name, or a list) looks in other industries than the company's own; :database is the database's
@@ -974,7 +1015,10 @@ def compare_companies(credentials_path, companies, *options):
     Returns the spreadsheet's address. You need to be signed in to Google: (google-login creds)."""
     who = "compare-companies"
     options = keyword_options(options, ["basis", "period", "kind", "prices", "estimates", "peers", "industry", "database",
-                                        "title"], who)
+                                        "source", "title"], who)
+    statements = str(options.get("source", "auto"))
+    if statements not in model.SOURCES:
+        raise LispError('%s: :source is "auto", "sec", or "fdic", not %s' % (who, statements))
     tickers = text_list(companies, who, "the companies")
     peers = peer_count(options.get("peers"), who)
     if peers is None:
@@ -1013,9 +1057,16 @@ def compare_companies(credentials_path, companies, *options):
     stocks = peers_module.load_stocks(database, who) if database and (peers is not None or source in ("auto", "database")) else {}
     if peers is not None:
         columns, notes = choose_peers(credentials_path, tickers[0], peers, kind, period, stocks, database,
-                                      options.get("industry"), who)
+                                      options.get("industry"), who, statements)
     else:
-        columns, notes, given_prices = given_companies(credentials_path, tickers, kind, period, given_prices, source, who)
+        columns, notes, given_prices = given_companies(credentials_path, tickers, kind, period, given_prices, source, who,
+                                                       statements)
+    from_fdic = [column for column in columns if column.note]
+    if from_fdic:
+        notes += [("", "wrap"), ("From the FDIC", "section")] + [(column.note, "wrap") for column in from_fdic]
+        if len(from_fdic) < len(columns):
+            notes.append(("The others' numbers are their holding companies' statements to the SEC: to compare all the "
+                          "banks on the same footing, their Call Reports, give :source \"fdic\".", "wrap"))
     market_notes = share_prices(credentials_path, given_prices, columns, stocks, database, who)
     if estimates:
         if not all(column.price is not None for column in columns):

@@ -13,6 +13,7 @@ from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mo
 import lisp_financial_compare as fc
 import lisp_financial_model as fm
 import lisp_financial_peers
+import lisp_fdic_facts
 import lisp_google
 import lisp_sec
 from sheet_formulas import Sheets
@@ -49,12 +50,20 @@ class CompareTestCase(LispTestCase):
         for patcher in (mock.patch.object(lisp_sec, "company_facts", lambda creds, company, who: self.facts_of(company)),
                         mock.patch.object(fm, "company_industry", lambda creds, company, who: self.companies[str(company)][1]),
                         mock.patch.object(lisp_financial_peers, "database_folders", lambda: [self.data_folder]),
+                        mock.patch.object(lisp_fdic_facts, "fdic_company", self.fdic_company),
                         mock.patch.object(fc, "today", lambda: datetime.date(2024, 6, 1)),
                         mock.patch.object(lisp_google, "google_workbook",
                                           lambda creds, title, sheets: self.written.append((title, sheets)) or "https://sheet")):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.env[lisp_core.Symbol("creds")] = lisp_core.LispString("creds.json")
+
+    fdic_banks = {}                              # ticker -> lisp_fdic_facts.FdicCompany, for the banks the fake FDIC has
+
+    def fdic_company(self, credentials_path, company, who):
+        if str(company) not in self.fdic_banks:
+            raise lisp_core.LispError("%s: the FDIC has no bank for %s" % (who, company))
+        return self.fdic_banks[str(company)]
 
     def facts_of(self, company):
         ticker = str(company)
@@ -302,15 +311,15 @@ class TestWhatCannotBeCompared(CompareTestCase):
         self.add("BBB", scaled(base, 2.0, "Beta Corp."))
         with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
             self.compare(["AAA", "SRNN", "BBB"], ":prices '(10 20 30)")
-        self.assertIn("left out SRNN", out.getvalue())
+        self.assertIn("left out SRNN", out.getvalue())             # (neither the SEC nor the FDIC has it)
         title, tabs, _ = self.worked()
         self.assertEqual(title, "AAA, BBB compared (annual)")
         notes = [row[0][0] for row in tabs["Notes"] if row and row[0]]
-        self.assertIn("SRNN: the SEC has no company with the ticker SRNN.", notes)
+        self.assertIn("SRNN: the SEC has no company with the ticker SRNN; and the FDIC has no bank for SRNN.", notes)
         # (the prices of those kept: AAA's 10 and BBB's 30)
         self.assertIn("Share prices: as given.", notes)
         self.assertLispError("(compare-companies creds '(\"AAA\" \"SRNN\" \"NOPE\"))",
-                             "fewer than two of the companies are at the SEC")
+                             "the statements of fewer than two of the companies were found")
 
     def test_different_currencies_cannot_be_compared_as_they_are(self):
         base = made_up_facts()

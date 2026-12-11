@@ -54,6 +54,7 @@ HOW THE CODE IS ORGANIZED
     lisp_sec_insiders.py  sec-insider-trades (what officers, directors, and large owners bought and sold: Form 4)
     lisp_fdic.py          fdic-balance-sheet, fdic-financials, fdic-loan-losses, fdic-get, ... (bank data from the FDIC)
     lisp_bank_screen.py   small-bank-screen, mutual-banks (small banks whose stock trades, by price to tangible book; mutual banks)
+    lisp_fdic_facts.py    fdic-company-facts (a bank's Call Reports as the SEC's facts: three-statement-model and compare-companies from the FDIC)
     lisp_baby_bond_terms.py  baby-bond-terms (a baby bond's calls, read from its prospectus at the SEC)
     lisp_census.py        census-get, census-profile, ... (demographic and economic data from the Census)
     lisp_bls.py           bls-series, bls-local-area, ... (prices, jobs, and pay from the BLS)

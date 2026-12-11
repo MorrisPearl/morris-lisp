@@ -152,10 +152,13 @@ class ExcessReturnValuation(dcf.Valuation):
         self.add("share-count", "Diluted shares, millions (the last period reported)",
                  self.one(lambda: "=" + self.at_last_reported(INCOME, "shares"), "decimal"))
         self.add("value-per-share", "Value per share",
-                 self.one(lambda: "=%s/%s" % (self.single("equity-value"), self.single("share-count")), "per-share", "total"),
+                 # (blank for a bank with no shares: one from the FDIC whose stock doesn't trade)
+                 self.one(lambda: '=IFERROR(%s/%s,"")' % (self.single("equity-value"), self.single("share-count")),
+                          "per-share", "total"),
                  ("total",))
         self.add("tangible-book-per-share", "Tangible book value per share",
-                 self.one(lambda: "=%s/%s" % (self.single("tangible-equity-now"), self.single("share-count")), "per-share"))
+                 self.one(lambda: '=IFERROR(%s/%s,"")' % (self.single("tangible-equity-now"), self.single("share-count")),
+                          "per-share"))
         self.add("price-to-tangible-book", "Value / tangible book value per share",
                  self.one(lambda: '=IFERROR(%s/%s,"")' % (self.single("value-per-share"),
                                                           self.single("tangible-book-per-share")), "decimal"))
@@ -226,8 +229,8 @@ class ExcessReturnValuation(dcf.Valuation):
                 after = "(%s-%s)*%s/(%s-%s)/(1+%s)^%s" % (
                     tangible_return, cost, self.at_last_forecast("tangible-equity"), cost, self.single("terminal-growth"),
                     cost, self.at_last_forecast("years-to-end"))
-                row[column] = self.styled("=(%s+%s+%s)/%s" % (self.single("tangible-equity-now"), present, after,
-                                                              self.single("share-count")), "per-share")
+                row[column] = self.styled('=IFERROR((%s+%s+%s)/%s,"")' % (self.single("tangible-equity-now"), present,
+                                                                          after, self.single("share-count")), "per-share")
             return row
         return cells
 

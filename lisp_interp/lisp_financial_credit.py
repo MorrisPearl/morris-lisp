@@ -75,7 +75,11 @@ def capital_period(book, the_model):
 
 
 def has_capital(book, the_model):
-    return all(value is not None for value in book.capital(capital_date(book, the_model)))
+    """Whether the banks report their common equity tier 1 capital and risk-weighted assets. A small bank that has chosen
+    the community bank leverage ratio (equity over assets, of 9% or more) reports no risk-weighted assets: it has no
+    risk-based ratio to show."""
+    common_equity, risk_weighted = book.capital(capital_date(book, the_model))
+    return common_equity is not None and bool(risk_weighted)
 
 
 # ---------------------------------------------------------------------------
@@ -555,7 +559,9 @@ def notes(the_model):
     book = the_model.loan_book
     lines = [
         "Credit losses by type of loan (the Credit Losses and FDIC Call Reports tabs)",
-        "The FDIC's Call Reports of the company's banks, added up: %s. The SEC's numbers are the holding company's, which may have loans outside its banks; the rates found from the banks' are used on the holding company's loans." % book.bank_names(),
+        ("The FDIC's Call Reports of the company's banks, added up: %s. The statements are from the same Call Reports." % book.bank_names()
+         if getattr(the_model, "statements_source", "sec") == "fdic" else
+         "The FDIC's Call Reports of the company's banks, added up: %s. The SEC's numbers are the holding company's, which may have loans outside its banks; the rates found from the banks' are used on the holding company's loans." % book.bank_names()),
         "The forecast's net charge-off rate (Assumptions tab) is the Credit Losses tab's: the chosen scenario's for the periods of stress, the base scenario's after. The provision is the charge-offs plus the growth of the allowance, so a worse scenario lowers net income, equity, and the common equity tier 1 ratio on the Balance Sheet.",
         "The allowance stays the percentage of loans assumed, though a bank expecting losses would raise it at the start (the provision would come sooner); interest is still earned on the loans that default. Both make the forecast a little kinder than it would be.",
         "A bank's history is the history of the banks it owns now, under their own certificates: banks it bought keep theirs, so the loans may jump in the year of a purchase. The rates are what matter here.",
