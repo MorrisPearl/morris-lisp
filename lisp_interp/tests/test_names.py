@@ -41,7 +41,10 @@ def defined_names(path, struct_slots):
 
 
 def lisp_files(directory):
-    return sorted(os.path.join(directory, name) for name in os.listdir(directory) if name.endswith(".lsp"))
+    """The paths of a directory's Lisp files, without hidden ones: while a file has unsaved changes in Emacs, there is a
+    link beside it named .#file.lsp, which leads nowhere."""
+    return sorted(os.path.join(directory, name) for name in os.listdir(directory)
+                  if name.endswith(".lsp") and not name.startswith("."))
 
 
 class TestNamesDontCollide(unittest.TestCase):

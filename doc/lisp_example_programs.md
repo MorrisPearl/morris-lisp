@@ -138,6 +138,7 @@ files in `examples/` and `lib/` from anywhere:
 | `note_option_example.lsp` | fitting the rate model to options on the 10-year note future: the model's prices next to the market's, and the volatility smile | tastytrade, the Treasury's curve |
 | `prepayment_demo.lsp` | loading pool data, a spline-logistic model, a held-out test, a chart | nothing |
 | `regression_kinds_example.lsp` | six kinds of regression on the same data, and cross-validation | nothing |
+| `e_means_example.lsp` | clustering by e-means, Meta's algorithm of November 2026, next to the usual k-means: a picture, and a race | nothing (half a minute) |
 | `baseball_example.lsp` | what an inning is worth, and a real game (Game 7 of the 2025 World Series) played 20,000 times, from Retrosheet's plays | the database `load_retrosheet_data/` makes |
 | `stratify_example.lsp` | stratification tables of 5,000 made-up loans | nothing |
 | `linear_programming_example.lsp` | investing $100 million in four pools, from a problem file | nothing |
@@ -1349,6 +1350,19 @@ a short script to copy from.
   data is generated, with `random-seed`, and the vector arithmetic of
   `(+ (vector-map s-curve incentive) noise)` is a good example of building test data
   without a loop.
+- **`e_means_example.lsp`.** e-means, which Meta's FAIR laboratory published in November 2026
+  ([arXiv 2611.09501](https://arxiv.org/abs/2611.09501)), divides points into clusters as k-means does, with
+  far fewer looks at the data. The example draws 5,000 points of a plane in 30 groups, with the centers that
+  each way finds from the same start: the usual way leaves some centers doubled up in one group and
+  others stranded between two, and e-means moves the doubled-up ones to where they're needed. Then a race, on
+  20,000 points with 24 coordinates: with groups well apart, one look at the data gives a lower loss
+  than all the usual way's; with more groups than clusters, blurred together, it takes three looks to do
+  as well as 25. The algorithm is in `lib/e_means.lsp`, written to be read: its header says the four ideas, and each
+  function names the equation of the paper it is. Two techniques to notice: a matrix is one flat
+  vector of rows, so the distances of every point from a center are one `matrix-vector-product`; and the test
+  (`tests/test_e_means.py`) is a **second program**, the paper's algorithm written one point at a time with no thought for
+  speed, which must agree with the fast one about every label. (See "Clustering by e-means" in the
+  [library manual](lisp_library_reference.md#clustering-by-e-means).)
 - **`baseball_example.lsp`.** A thin script over `lib/baseball.lsp` (the baseball manual, [lisp_baseball_manual.md](lisp_baseball_manual.md)): it fits the model to the 2015-2025 seasons
   (`fit-baseball-model`), shows the runs an inning is expected to bring from each number of outs and runners (`run-expectancy`), and plays one real game, with the batting orders
   and starting pitchers it had (`baseball-team-in-game`), 20,000 times (`simulate-baseball-games`). The game is Game 7 of the 2025 World Series, or another game if its Retrosheet id

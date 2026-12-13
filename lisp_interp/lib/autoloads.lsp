@@ -83,6 +83,11 @@
 ; Root finding and minimizing
 (lazy-load "solver.lsp" ridders nelder-mead)
 
+; Clustering by Meta's e-means, and by Lloyd's k-means to compare (see "Clustering by e-means" in lisp_library_reference.md)
+(lazy-load "e_means.lsp"
+  e-means lloyd-k-means clustering-loss clustering? clustering-centers clustering-labels clustering-columns clustering-epochs
+  clustering-losses clustering-batch-size clustering-peak-step clustering-revivals)
+
 ; Reports with control breaks: a table written as a text report, with a header, footer and totals for each group, and pages
 (lazy-load "report.lsp"
   write-report write-report-html report-text make-report-spec report-spec? copy-report-spec make-report-break report-break?

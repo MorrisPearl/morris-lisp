@@ -66,6 +66,7 @@ that use all this are described in
   - [Yield curves and paths of rates](#yield-curves-and-paths-of-rates)
   - [Regression models](#regression-models)
   - [Models fitted to Freddie Mac's loans](#models-fitted-to-freddie-macs-loans)
+  - [Clustering by e-means](#clustering-by-e-means)
   - [Linear programming](#linear-programming)
   - [Stratification tables](#stratification-tables)
   - [Hand-drawn charts](#hand-drawn-charts)
@@ -145,7 +146,7 @@ The functions for investment analysis, in the order an analysis uses them.
    (`lib/deal.lsp`).
 7. **Models.** Regression, in its own manual, [lisp_regression_manual.md](lisp_regression_manual.md) (least squares,
    least absolute deviation, quantiles, logistic, Poisson, ridge and lasso, nonlinear, and splines of them),
-   "Linear programming", and `lib/solver.lsp`. Baseball, as a chain of states played from Retrosheet's plays, is in its own manual,
+   "Clustering by e-means", "Linear programming", and `lib/solver.lsp`. Baseball, as a chain of states played from Retrosheet's plays, is in its own manual,
    [lisp_baseball_manual.md](lisp_baseball_manual.md) (`lib/baseball.lsp`).
 
 **Built in, or loaded.** Everything above is built in, and there whenever
@@ -4704,6 +4705,66 @@ is less than the severity, as not every default is sold at a loss.
 (plot-default-ltv-curves defaults)
 (display-table (default-outcomes conn))
 ```
+
+### Clustering by e-means
+
+(In `lib/e_means.lsp`.) **Clustering** divides the rows of a table into `k` groups of rows that are alike. Each row is a
+point, whose coordinates are its values in the columns you name; each cluster has a center; and the aim is a low
+**loss**, the average squared distance from a point to its nearest center. The usual way, *k-means* (Lloyd's
+algorithm), gives every point to its nearest center, moves each center to the average of its points, and
+repeats, looking at every point (an *epoch*) for each move of the centers, often 25 times.
+
+**e-means**, from Meta's FAIR laboratory ([arXiv 2611.09501](https://arxiv.org/abs/2611.09501), November 2026), moves the centers after each
+small batch of points instead. It keeps a moving average of each cluster's points, counts each new batch for less as it goes,
+so that the centers settle, and, every 5 batches, moves any center that is nearly useless into the cluster that is the most
+spread out, to divide it. The size of a batch, and how much the first one counts, come from formulas the
+authors fitted to many clusterings, so there's nothing to tune. The library's header explains each step.
+
+What to expect, from `examples/e_means_example.lsp` (20,000 points with 24 coordinates, 100 clusters):
+
+| Data | Lloyd's k-means | e-means, 1 epoch | 2 epochs | 3 epochs |
+|---|---|---|---|---|
+| 100 groups, well apart | 12.660 (19 epochs) | 11.720 | 11.693 | 11.693 |
+| 400 groups, blurred together | 31.316 (25 epochs) | 32.101 | 31.399 | 31.300 |
+
+So it's much better where the usual way gets stuck, with two centers in one group and one center between two others, and
+about as good, in three epochs, where it doesn't. The gain in time is smaller here than the gain in epochs, since a small
+batch has the overhead of a large one; the paper's times are for a program on a GPU. **For a few thousand rows**, the builtin
+[`table-cluster`](lisp_interpreter_reference.md#tables), which is Lloyd's way from 10 different starts, is the one to use.
+
+Not here: the paper's versions for even-sized clusters and for approximate nearest centers (for millions of clusters), and its
+other way of finishing (a slower moving average, for a lower loss on points it hasn't seen).
+
+#### `(e-means table columns k [:epochs 3] [:seed 0] [:batch-size b] [:peak-step a] [:revive #t])`
+The rows of `table` in `k` clusters: a **clustering**. `columns` is a list of the names of the columns to compare the rows by.
+They're compared as they are, so put columns in different units on the same scale first. A missing value is an error.
+`:epochs` is how many times to look at every row. `:batch-size` and `:peak-step` (from 0 to 1) replace the formulas'
+choices, and `:revive #f` leaves a useless center where it is, to see what moving them does. The same `:seed` gives the same clusters
+again; it is given to `random-seed`, so it also decides the random numbers drawn afterward.
+
+- `(clustering-centers c)`: a table with a row for each cluster: `cluster` (its number, from 1), `size`, and its center, in the columns' own names
+- `(clustering-labels c)`: a vector with the number of each row's cluster, to put in the table with `table-add-column`
+- `(clustering-losses c)`: the loss in each epoch, measured while the centers were moving
+- `(clustering-revivals c)`: how many times a center was moved to divide another cluster
+- `(clustering-epochs c)`, `(clustering-batch-size c)`, `(clustering-peak-step c)`, `(clustering-columns c)`: how it was made
+
+```lisp
+(define loans (make-table "balance" #(1.0 1.1 1.05 9.0 9.5 9.2 9.4)        ; in $100,000s
+                          "rate"    #(3.0 3.1 2.9 7.0 7.2 6.9 7.1)))
+(define found (e-means loans '("balance" "rate") 2))
+(sort (table-column (clustering-centers found) "size"))                    ; => #(3 4)
+(define labels (clustering-labels found))
+(= (vector-ref labels 0) (vector-ref labels 2))                            ; => #t
+(= (vector-ref labels 0) (vector-ref labels 3))                            ; => #f
+```
+
+#### `(lloyd-k-means table columns k [:epochs 25] [:seed 0])`
+The same by the usual way, to compare with. With the same `:seed` it starts from the same centers. It stops early if no row
+changes cluster; `clustering-epochs` says when.
+
+#### `(clustering-loss clustering table)`
+The average squared distance from the rows of `table` to the nearest of the clustering's centers: the lower, the better. The
+table may hold rows that the clustering wasn't made from, to see how well the centers fit new data.
 
 ### Linear programming
 

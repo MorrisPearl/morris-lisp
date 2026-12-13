@@ -1450,6 +1450,7 @@ class TestExampleScripts(unittest.TestCase):
         "metaprogramming_example.lsp",
         "prepayment_demo.lsp",
         "regression_kinds_example.lsp",
+        "e_means_example.lsp",
         "linear_programming_example.lsp",
         "debugging_example.lsp",
         "stratify_example.lsp",
@@ -1486,6 +1487,13 @@ class TestExampleScripts(unittest.TestCase):
         for name, r in self.results.items():
             with self.subTest(example=name):
                 self.assertEqual(r.returncode, 0, "%s failed:\n%s" % (name, r.stderr[-1500:]))
+
+    def test_the_e_means_example_gets_closer_in_fewer_epochs(self):
+        out = self.results["e_means_example.lsp"].stdout
+        for title in ["100 groups, well apart:", "400 groups, blurred together:"]:
+            rows = out.split(title)[1].strip().split("\n")[2:6]                 # after the headings: Lloyd's, then 1 to 3 epochs
+            lloyd_loss, three_epochs_loss = float(rows[0].split()[-2]), float(rows[3].split()[-2])
+            self.assertLess(three_epochs_loss, lloyd_loss)
 
     def test_the_stratify_example_makes_its_tables(self):
         out = self.results["stratify_example.lsp"].stdout
