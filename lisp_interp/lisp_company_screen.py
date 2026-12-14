@@ -98,8 +98,6 @@ OTHER_CONCEPTS = {"leases": ["OperatingLeaseLiability"], "leases-noncurrent": ["
                   "interest": ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt", "InterestAndDebtExpense",
                                "InterestPaidNet", "InterestPaid"]}
 
-SCALE_MISTAKE = 0.01                    # a year less than this part of its quarters is in the wrong units
-SIGN_MISTAKE = 0.25                     # a year this near to minus what its quarters say has the wrong sign
 INCOME_CHECK_FACTOR = 2.0               # net incomes from the SEC and Schwab agree if they are within this factor
 LEAST_INTEREST = 0.005                  # a company that pays this part of its assets in interest a year has debt
 
@@ -171,13 +169,9 @@ def near(one_day, another):
 
 
 def contradicted(year, quarters):
-    """Whether a year's amount can't be right, by three of its own quarters': it is a hundredth of them or less (typed in the wrong
-    units), or about minus what they say the year is (typed without its minus sign). False if there aren't three of them."""
+    """Whether a year's amount can't be right, by three of its own quarters' (lisp_sec.year_mistake)."""
     inside = [q.value for q in quarters if q.start >= year.start - SLACK and q.end <= year.end + SLACK]
-    if len(inside) != QUARTERS_PER_YEAR - 1 or sum(inside) == 0:
-        return False
-    expected = sum(inside) * QUARTERS_PER_YEAR / len(inside)
-    return abs(year.value) < SCALE_MISTAKE * abs(expected) or abs(year.value + expected) < SIGN_MISTAKE * abs(expected)
+    return lisp_sec.year_mistake(year.value, inside) is not None
 
 
 def last_four_quarters(years, quarters):
@@ -325,6 +319,24 @@ def schwab_quotes(credentials_path, tickers, who):
 # A company's measures
 # ---------------------------------------------------------------------------
 
+def incomes_agree(ours, schwabs):
+    """Whether two measures of the same income, the SEC's and Schwab's, have the same sign and are within INCOME_CHECK_FACTOR."""
+    return schwabs != 0 and 1 / INCOME_CHECK_FACTOR <= ours / schwabs <= INCOME_CHECK_FACTOR
+
+
+def estimated_debt(fundamental, equity, leases, interest, assets):
+    """A company's debt by Schwab's ratio of debt to debt and equity (in its `fundamental` data), less its operating leases, which
+    Schwab counts as debt for some companies. None if that can't be worked out, or leaves nothing and yet the company pays
+    interest (a year's, or None)."""
+    share = (positive(fundamental.get("totalDebtToCapital")) or 0.0) / PERCENT
+    if equity is None or equity <= 0 or share >= 1:
+        return None
+    estimate = max(0.0, share / (1 - share) * equity - leases)
+    if estimate == 0 and (interest or 0.0) > LEAST_INTEREST * (assets or 0.0):
+        return None
+    return estimate
+
+
 class Company:
     """One stock's row: its names, and what Schwab and the SEC have for it, as numbers (None for what is missing)."""
 
@@ -376,16 +388,11 @@ class Company:
         current, long_term = sec.balance(self.cik, "current-debt"), sec.balance(self.cik, "long-term-debt")
         if long_term is not None or (current is not None and not positive(self.fundamental.get("ltDebtToEquity"))):
             return (current or 0.0) + (long_term or 0.0), "SEC"
-        share = (positive(self.fundamental.get("totalDebtToCapital")) or 0.0) / PERCENT           # (debt / debt and equity)
-        if self.equity is None or self.equity <= 0 or share >= 1:
-            return None, ""
         leases = sec.balance(self.cik, "leases")
         if leases is None:
             leases = (sec.balance(self.cik, "leases-noncurrent") or 0.0) + (sec.balance(self.cik, "leases-current") or 0.0)
-        estimate = max(current or 0.0, share / (1 - share) * self.equity - leases)
-        if estimate == 0 and (self.interest or 0.0) > LEAST_INTEREST * self.assets:
-            return None, ""
-        return estimate, "Schwab"
+        estimate = estimated_debt(self.fundamental, self.equity, leases, self.interest, self.assets)
+        return (None, "") if estimate is None else (max(estimate, current or 0.0), "Schwab")
 
     def income_check(self):
         """1 if the net income agrees with Schwab's earnings per share, 0 if it doesn't, None if one of them is missing. Schwab's is
@@ -393,8 +400,7 @@ class Company:
         ours, earnings, price = self.earnings_yield(), self.from_schwab("epsTTM"), self.price
         if ours is None or ours == 0 or earnings is None or price is None:
             return None
-        ratio = ours / (earnings / price)
-        return int(1 / INCOME_CHECK_FACTOR <= ratio <= INCOME_CHECK_FACTOR)
+        return int(incomes_agree(ours, earnings / price))
 
     def from_schwab(self, field):
         """One of Schwab's percentages (None for 0, which is how Schwab says it hasn't one)."""

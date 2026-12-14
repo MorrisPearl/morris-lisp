@@ -32,6 +32,7 @@ class QuotesTestCase(ValuationTestCase):
     def setUp(self):
         super().setUp()
         self.quotes = {"ABC": quote(39.5, 300, 40.0, 1200, 39.8), "BIG": quote(89.0, 100, 90.0, 7000, 89.5)}
+        self.fundamentals = {}                                                    # (what Schwab has of their earnings and debt)
         self.optionable = {"ABC": True, "BIG": False}
         patcher = mock.patch.object(lisp_schwab, "new_york_now", lambda: NOW)
         patcher.start()
@@ -40,6 +41,9 @@ class QuotesTestCase(ValuationTestCase):
         self.add("BIG", scaled(made_up_facts(), 2.0, "Big Co"))
 
     def schwab_answer(self, credentials_path, path, who, parameters):
+        if path.endswith("/instruments"):
+            return {"instruments": [{"symbol": symbol, "fundamental": self.fundamentals[symbol]}
+                                    for symbol in parameters["symbol"].split(",") if symbol in self.fundamentals]}
         return {symbol: {"quote": self.quotes[symbol], "reference": {"optionable": self.optionable.get(symbol)}}
                 for symbol in parameters["symbols"].split(",") if symbol in self.quotes}
 
@@ -134,6 +138,40 @@ class TestTheValuationAtTheAsk(QuotesTestCase):
         self.compare(["ABC"], ":peers 2")
         self.assertAlmostEqual(self.value("That median against the share price", 1, exact=False),
                                self.value("Median of these prices", 1) / 40.0 - 1)
+
+
+class TestAgainstSchwabsFigures(QuotesTestCase):
+
+    def test_schwabs_earnings_are_beside_the_companys_and_a_disagreement_is_printed(self):
+        self.compare(["ABC", "BIG"])
+        ours = self.value("Earnings per share, diluted, of the four quarters", 1)
+        self.fundamentals = {"ABC": {"epsTTM": ours * 1.1}, "BIG": {"epsTTM": -3.0}}
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.compare(["ABC", "BIG"])
+        self.assertAlmostEqual(self.value("Schwab's earnings per share, to check that against", 1), ours * 1.1)
+        self.assertIn("the earnings of BIG (", out.getvalue())
+        self.assertIn("Schwab has -3.00) disagree with Schwab's: look into them", out.getvalue())
+        self.assertNotIn("ABC", out.getvalue())
+        self.assertIn("Checks of the numbers", self.notes())
+
+    def test_debt_under_another_name_is_estimated_and_is_in_the_enterprise_value(self):
+        del self.companies["ABC"][0]["facts"]["us-gaap"]["LongTermDebtNoncurrent"]
+        self.fundamentals = {"ABC": {"totalDebtToCapital": 50.0, "ltDebtToEquity": 80.0}, "BIG": {"totalDebtToCapital": 50.0, "ltDebtToEquity": 80.0}}
+        self.compare(["ABC", "BIG"])
+        equity, current = self.value("Stockholders' equity (with minority interests)", 1), self.value("Current debt", 1)
+        self.assertAlmostEqual(self.value("Memo: debt that isn't in the debt lines", 1, exact=False), equity - current)     # (debt is half)
+        self.assertEqual(self.value("Memo: debt that isn't in the debt lines", 2, exact=False), 0)         # (BIG's debt lines have it)
+        self.assertAlmostEqual(self.value("Debt / equity", 1), 1.0)
+        cash = self.value("Cash and equivalents", 1) + self.value("Short-term investments", 1)
+        self.assertAlmostEqual(self.value("Enterprise value, millions", 1, exact=False),
+                               self.value("Market value of the shares", 1, exact=False) + equity - cash)
+        self.assertIn("ABC: the long-term debt isn't under any of the names this looks for", self.notes())
+
+    def test_a_company_schwab_says_has_no_debt_has_none(self):
+        del self.companies["ABC"][0]["facts"]["us-gaap"]["LongTermDebtNoncurrent"]
+        self.fundamentals = {"ABC": {"totalDebtToCapital": 0.0, "ltDebtToEquity": 0.0}}
+        self.compare(["ABC", "BIG"])
+        self.assertEqual(self.value("Memo: debt that isn't in the debt lines", 1, exact=False), 0)
 
 
 class TestWithoutQuotes(QuotesTestCase):

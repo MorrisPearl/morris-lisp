@@ -4059,6 +4059,24 @@ price over earnings: a negative one means nothing); a **yield** is the inverse, 
 A multiple is only as comparable as the companies: a company that grows faster, or earns more on its capital, deserves a higher
 one, which is what the PEG and the return on invested capital are there to say.
 
+**Checks of the numbers.** A company's figures come from the data in its filings, and some filings have mistakes typed into them that
+aren't on the pages people read. Three checks are made, and the Notes tab, under "Checks of the numbers", says what they found:
+
+- **An amount that contradicts the company's own quarters isn't used**: a year that is a hundredth of what its first three quarters say
+  or less (the wrong units: Arista's net income for 2025 is $3,511 in its filing, not $3,511 million), or about minus it (a loss without its
+  minus sign). The same line under another name is used, or, for net income, income before taxes less the taxes. If there is neither, an amount that
+  seems to have the wrong sign is kept, since three good quarters and a very bad fourth look the same. `three-statement-model` and the
+  `sec-` statements read the filings this way too.
+- **Earnings are compared with Schwab's.** A row below the last four quarters' earnings per share has Schwab's, and if they have
+  another sign, or one is more than twice the other, a line printed says so.
+- **Debt that isn't in the debt lines is estimated.** Some companies, such as Ford and Deere, report their long-term debt only under
+  names for each of their businesses. If Schwab's ratios say there is some, a memo line below the equity has an estimate of it (from the ratio of
+  debt to capital, less operating leases), and the enterprise value and the debt ratios use it. Type a better number over it if you have one: the debt
+  of a manufacturer with a finance business is far more than the estimate.
+
+The last two need a sign-in to Schwab. A company that reports neither its operating income nor its cost of revenue (Deere, Lennar) has its
+income before taxes and interest as its operating income.
+
 **Choosing the peers.** Who a company is compared with decides what the comparison says: a bank held up against a software company says
 nothing. `:peers` takes the stocks the user's own table `ticker_industry` (ticker, industry: 97 industries, with the names of Value
 Line's) has in the **same industry** as the company, that **trade now** (the table `stock_returns` has a market capitalization and a

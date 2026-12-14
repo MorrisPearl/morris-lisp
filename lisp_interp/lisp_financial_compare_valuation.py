@@ -125,6 +125,7 @@ def four_quarters_rows(kind):
         ("four-quarters", prefix + "shares", "shares"),
         ("formula", prefix + "eps", "Earnings per share, diluted, of the four quarters",
          quotient(four_quarters(INCOME_KEY[kind]), key(prefix + "shares")), "per-share"),
+        ("absolute", "schwab-eps", "Schwab's earnings per share, to check that against", None, "per-share"),
     ]
 
 
@@ -179,8 +180,8 @@ def general_rows():
 
     return [
         ("ratio", "enterprise-value", "Enterprise value, millions (market value + debt - cash and short-term investments)",
-         lambda cell, year: '=IFERROR(%s+%s+%s-%s-%s,"")' % (cell("market-value"), cell("current-debt"), cell("long-term-debt"),
-                                                             cell("cash"), cell("short-term-investments"))),
+         lambda cell, year: '=IFERROR(%s+%s+%s+%s-%s-%s,"")' % (cell("market-value"), cell("current-debt"), cell("long-term-debt"),
+                                                                cell("unlisted-debt"), cell("cash"), cell("short-term-investments"))),
         ("ratio", "ev-to-ebitda", "Enterprise value / four quarters' EBITDA (operating income + depreciation and amortization)",
          multiple(enterprise, ebitda)),
         ("ratio", "ev-to-ebit", "Enterprise value / four quarters' operating income (EBIT)",
@@ -296,9 +297,9 @@ def priced_at(median_key, metric, per_share=False):
 def priced_at_enterprise(median_key, metric):
     """The same for a multiple of the enterprise value: the median times the metric, less the debt, plus the cash."""
     def formula(cell, median, year):
-        return '=IFERROR(IF((%s)>0,(%s*(%s)-%s-%s+%s+%s)/%s,""),"")' % (
+        return '=IFERROR(IF((%s)>0,(%s*(%s)-%s-%s-%s+%s+%s)/%s,""),"")' % (
             metric(cell, year), median(median_key), metric(cell, year), cell("current-debt"), cell("long-term-debt"),
-            cell("cash"), cell("short-term-investments"), cell(FOUR_QUARTERS_PREFIX + "shares"))
+            cell("unlisted-debt"), cell("cash"), cell("short-term-investments"), cell(FOUR_QUARTERS_PREFIX + "shares"))
     return formula
 
 

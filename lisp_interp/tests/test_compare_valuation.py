@@ -194,6 +194,80 @@ class TestTheLastFourQuarters(ValuationTestCase):
         self.assertNotIn("BIG's amounts for the fiscal year", notes)
 
 
+def with_quarters(facts, year=2023, shares=(0.24, 0.25, 0.25)):
+    """The facts with the first three quarters of a year reported alone, each a share of the year's flows."""
+    quarters = (("01-01", "03-31", "Q1"), ("04-01", "06-30", "Q2"), ("07-01", "09-30", "Q3"))
+    for data in facts["facts"]["us-gaap"].values():
+        for unit, values in data["units"].items():
+            whole = next(f for f in values if f["end"] == "%d-12-31" % year)
+            if "start" not in whole:
+                continue
+            for (start, end, name), share in zip(quarters, shares):
+                values.append({"start": "%d-%s" % (year, start), "end": "%d-%s" % (year, end), "form": "10-Q", "fy": year, "fp": name,
+                               "filed": "%d-11-01" % year, "accn": "%s-%d" % (name, year),
+                               "val": whole["val"] * (1.0 if unit == "shares" else share)})
+    return facts
+
+
+class TestMistakesInTheFilings(ValuationTestCase):
+
+    def mistaken(self, change):
+        """ABC's facts with quarters, and its net income for 2023 changed as given, after they were made from it."""
+        facts = with_quarters(made_up_facts())
+        year = next(f for f in facts["facts"]["us-gaap"]["NetIncomeLoss"]["units"]["USD"]
+                    if f["end"] == "2023-12-31" and f["start"] == "2023-01-01")
+        right = year["val"] / 1e6
+        year["val"] = change(year["val"])
+        return facts, right
+
+    def compared(self, facts):
+        self.add("ABC", facts)
+        self.add("BIG", scaled(made_up_facts(), 2.0, "Big Co"))
+        self.compare(["ABC", "BIG"], ":prices '(40 90)")
+        return "\n".join(self.labels("Notes"))
+
+    def test_a_net_income_in_the_wrong_units_is_worked_out_from_the_income_before_taxes(self):
+        facts, right = self.mistaken(lambda value: value / 1e6)
+        notes = self.compared(facts)
+        self.assertAlmostEqual(self.value("Net income", 1), right)
+        self.assertIn("ABC: Net income for the period to 2023-12-31: NetIncomeLoss has the wrong units in the company's filing", notes)
+
+    def test_a_net_income_with_the_wrong_sign(self):
+        facts, right = self.mistaken(lambda value: -value)
+        self.assertIn("has the wrong sign", self.compared(facts))
+        self.assertAlmostEqual(self.value("Net income", 1), right)
+
+    def test_a_loss_that_nothing_contradicts_is_kept_as_filed(self):
+        """Three good quarters and a bad fourth look like a wrong sign, if there is nothing else to work the income out from."""
+        facts, right = self.mistaken(lambda value: -value)
+        del facts["facts"]["us-gaap"]["IncomeTaxExpenseBenefit"]
+        notes = self.compared(facts)
+        self.assertAlmostEqual(self.value("Net income", 1), -right)
+        self.assertNotIn("has the wrong sign", notes)
+
+    def test_a_right_year_has_no_note(self):
+        facts, right = self.mistaken(lambda value: value)
+        self.assertNotIn("Checks of the numbers", self.compared(facts))
+        self.assertAlmostEqual(self.value("Net income", 1), right)
+
+    def test_a_year_is_checked_against_quarters_reported_under_another_name(self):
+        facts = with_quarters(made_up_facts())
+        research = facts["facts"]["us-gaap"]["ResearchAndDevelopmentExpense"]["units"]["USD"]
+        other = [dict(f) for f in research]                                    # (the other name has the year and its quarters)
+        facts["facts"]["us-gaap"]["ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"] = {"units": {"USD": other}}
+        research[:] = [dict(f, val=1.0) for f in research if f["end"] == "2023-12-31"]
+        self.compared(facts)
+        self.assertAlmostEqual(self.value("Research and development", 1), 50 * 1.21)
+
+    def test_a_company_with_no_operating_income_or_cost_of_revenue_has_its_income_before_taxes_and_interest(self):
+        facts = made_up_facts()
+        for concept in ("OperatingIncomeLoss", "CostOfRevenue"):
+            del facts["facts"]["us-gaap"][concept]
+        self.compared(facts)
+        self.assertAlmostEqual(self.value("Operating income", 1),
+                               self.value("Income before taxes", 1) + self.value("Interest expense", 1))
+
+
 class TestAMultipleThatMeansNothing(ValuationTestCase):
 
     def test_a_company_that_lost_money_has_no_price_to_earnings_but_a_negative_earnings_yield(self):

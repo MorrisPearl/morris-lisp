@@ -104,7 +104,7 @@ LINE_ITEMS = [
      ["IncomeTaxExpenseBenefit", "ifrs-full:IncomeTaxExpenseContinuingOperations"], None),
     ("net-income", "Net income", "income",
      ["NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic", "ProfitLoss",
-      "ifrs-full:ProfitLossAttributableToOwnersOfParent", "ifrs-full:ProfitLoss"], None),
+      "ifrs-full:ProfitLossAttributableToOwnersOfParent", "ifrs-full:ProfitLoss"], ("pretax-income", "income-tax")),
     ("eps-basic", "Earnings per share, basic", "income",
      ["EarningsPerShareBasic", "ifrs-full:BasicEarningsLossPerShare"], None),
     ("eps-diluted", "Earnings per share, diluted", "income",
@@ -295,6 +295,12 @@ class ConceptFacts:
                     if fact_start is not None and abs((fact_start - start).days) <= slack]
         return latest_filed(matching)["val"] if matching else None
 
+    def first_quarters(self, year_start, year_end):
+        """The amounts of a year's first three quarters, each reported alone (fewer, if some weren't)."""
+        ends = [end for end in self.by_end if year_start < end < year_end - datetime.timedelta(days=QUARTER_DAYS[0])]
+        amounts = [self.flow_alone(end, QUARTER_DAYS) for end in sorted(ends)]
+        return [amount for amount in amounts if amount is not None]
+
     def flow_near(self, start, end, slack):
         """The value for a period whose start and end are each within slack days of these."""
         for days in sorted(range(-slack, slack + 1), key=abs):
@@ -308,6 +314,24 @@ class ConceptFacts:
         matching = [fact for start, fact in self.by_end.get(end, [])
                     if start is not None and length[0] <= (end - start).days <= length[1]]
         return latest_filed(matching)["val"] if matching else None
+
+
+SCALE_MISTAKE = 0.01                    # a year less than this part of what its quarters say is in the wrong units
+SIGN_MISTAKE = 0.25                     # a year this near to minus what its quarters say has the wrong sign
+WRONG_UNITS, WRONG_SIGN = "the wrong units", "the wrong sign"
+
+
+def year_mistake(year, quarters):
+    """Whether a year's amount contradicts its first three quarters' amounts: WRONG_UNITS, if it is a hundredth of them or less (a
+    net income of $3,511 million typed as $3,511); WRONG_SIGN, if it is about minus what they say the year is (a loss typed without
+    its minus sign); or None. Some companies' filings have such mistakes in their data, though not in the pages people read.
+    None if there aren't three quarters."""
+    if len(quarters) != 3 or sum(quarters) == 0:
+        return None
+    expected = sum(quarters) * 4 / 3
+    if abs(year) < SCALE_MISTAKE * abs(expected):
+        return WRONG_UNITS
+    return WRONG_SIGN if abs(year + expected) < SIGN_MISTAKE * abs(expected) else None
 
 
 def latest_filed(facts):
@@ -462,11 +486,35 @@ def flow_value(concept, period):
     return to_date_now - to_date_before
 
 
-def line_item_values(facts, periods, statement=None, items=None):
+def flow_mistake(concept, period, line_concepts):
+    """The mistake (year_mistake) in the fiscal year's amount that a flow_value of the period is worked out from, or None: the
+    year's own, the fourth quarter's (the year less nine months), or the last four quarters'. The year is compared with the
+    concept's own quarters, or, if the company reports the line's quarters under another name, those of the first of
+    line_concepts (the ConceptFacts a line may be under) that has them."""
+    if period.fiscal_period == "FY":
+        start, end = period.year_start, period.end
+    elif period.fiscal_period == "Q4" and concept.flow_alone(period.end, QUARTER_DAYS) is None:
+        start, end = period.year_start, period.end
+    elif period.fiscal_period == FOUR_QUARTERS:
+        start, end = period.year.year_start, period.year.end
+    else:
+        return None
+    year = concept.flow(start, end)
+    if year is None or concept.unit == "shares" or "/" in (concept.unit or ""):      # (averages: not a sum of the quarters')
+        return None
+    quarters = next((found for found in (c.first_quarters(start, end) for c in [concept] + line_concepts) if len(found) == 3), [])
+    return year_mistake(year, quarters)
+
+
+def line_item_values(facts, periods, statement=None, items=None, mistakes=None):
     """For each line item (of one statement, or of all three), its value in
     each period: a list of (item, values, unit, sources), sources being
     the concepts the values came from. `items` is a list like LINE_ITEMS
-    (the default) for the lines of some other kind of company, a bank's."""
+    (the default) for the lines of some other kind of company, a bank's.
+    An amount that contradicts the company's own quarters (flow_mistake) is passed over for the line's next concept, or the
+    difference it can be worked out from. If there is neither, one in the wrong units is left out, and one that seems to have the
+    wrong sign is kept, since a large loss in the fourth quarter looks the same. `mistakes`, a list, is given a (label, the
+    period's end, the concept, what is wrong) for each one passed over."""
     items = LINE_ITEMS if items is None else items
     concepts_seen = {}
 
@@ -476,13 +524,18 @@ def line_item_values(facts, periods, statement=None, items=None):
         return concepts_seen[name]
 
     found = {}                                   # key -> [values, unit, sources]
+    doubtful = {}                                # (key, period's index) -> (value, concept's name, label, what is wrong with it)
     for key, label, item_statement, names, _ in items:
         values, unit, sources = [], None, []
-        for period in periods:
+        for i, period in enumerate(periods):
             value = None
             for name in names:
                 c = concept(name)
                 value = c.balance_at(period.end) if item_statement == "balance" else flow_value(c, period)
+                mistake = None if value is None or item_statement == "balance" else flow_mistake(c, period, [concept(other) for other in names])
+                if mistake:
+                    doubtful.setdefault((key, i), (value, name, label, mistake))
+                    value = None
                 if value is not None:
                     unit = unit or c.unit
                     if name not in sources:
@@ -503,6 +556,16 @@ def line_item_values(facts, periods, statement=None, items=None):
                 found[key][1] = unit or found[a][1]
                 if "%s - %s" % (a, b) not in sources:
                     sources.append("%s - %s" % (a, b))
+
+    for (key, i), (value, name, label, mistake) in doubtful.items():
+        values, unit, sources = found[key]
+        if values[i] is None and mistake == WRONG_SIGN:             # (nothing else says otherwise: as it was filed)
+            values[i] = value
+            found[key][1] = unit or concept(name).unit
+            if name not in sources:
+                sources.append(name)
+        elif mistakes is not None:
+            mistakes.append((label, periods[i].end, name, mistake))
 
     return [(item, found[item[0]][0], found[item[0]][1], found[item[0]][2])
             for item in items if statement is None or item[2] == statement]

@@ -209,8 +209,9 @@ class Reported:
         self.periods = periods
         self.items = GENERAL_ITEMS if items is None else items
         self.values, self.sources = {}, {}
+        self.mistakes = []                     # amounts not used: (label, period's end, concept, what is wrong), see lisp_sec
         currency = None
-        for item, values, unit, sources in lisp_sec.line_item_values(facts, periods, items=self.items):
+        for item, values, unit, sources in lisp_sec.line_item_values(facts, periods, items=self.items, mistakes=self.mistakes):
             key = item[0]
             per_share = bool(unit) and "/" in unit
             self.values[key] = [None if v is None else v if per_share else v / MILLION for v in values]
@@ -224,6 +225,11 @@ class Reported:
                 self.values[key] = fill_gaps(self.values[key])
             if not any(self.values["shares-diluted"]):
                 self.values["shares-diluted"] = self.values["shares-basic"]
+
+    def mistake_notes(self):
+        """Lines for the Notes on the amounts not used because the company's own quarters contradict them."""
+        return ["%s for the period to %s: %s has %s in the company's filing (its own quarters contradict it), so it is not used."
+                % (label, end.isoformat(), concept, mistake) for label, end, concept, mistake in self.mistakes]
 
     def zero_filled(self, key):
         """The key's numbers, with 0 where the company reported none."""
@@ -273,6 +279,11 @@ class History:
                 operating = r.values["operating-income"][i]
             elif r.values["operating-expenses"][i] is not None:
                 operating = self.gross_profit[i] - r.values["operating-expenses"][i]
+            elif r.values["cost-of-revenue"][i] is None and r.values["gross-profit"][i] is None \
+                    and r.values["pretax-income"][i] is not None:
+                # (Deere and Lennar report no operating income and no cost of revenue: their costs are under other names, and what
+                # is left of the revenue without them is no income. Their income before taxes and interest is near it.)
+                operating = r.values["pretax-income"][i] + z("interest-expense")[i]
             else:
                 operating = self.gross_profit[i] - self.research[i] - self.selling_and_administrative[i]
             self.operating_income.append(operating)
@@ -1055,6 +1066,8 @@ class Model:
                    and item[0] in concept_lines]
         if missing:
             notes += ["", "Lines the company has not reported in these periods, taken as zero: " + ", ".join(missing)]
+        if self.reported.mistakes:
+            notes += ["", "Mistakes in the company's filings"] + self.reported.mistake_notes()
         notes += ["", "Where the reported numbers came from (the company's XBRL tags)"]
         for item in self.reported.items:
             if item[0] in concept_lines and self.reported.sources[item[0]]:

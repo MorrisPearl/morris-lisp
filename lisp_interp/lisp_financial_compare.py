@@ -43,6 +43,7 @@ import math
 
 from lisp_core import NETWORK, LispError, LispString, keyword_options, list_to_pairs
 from lisp_data_common import text_list
+import lisp_company_screen
 import lisp_financial_compare_valuation as valuation
 import lisp_financial_model as model
 import lisp_financial_peers as peers_module
@@ -137,6 +138,8 @@ GENERAL_ROWS = [
     ("money", "total-liabilities", "Total liabilities",
      total(attr("current_liabilities"), attr("long_term_debt"), attr("other_noncurrent_liabilities")), ("total",)),
     ("money", "equity", "Stockholders' equity (with minority interests)", attr("equity"), ("total",)),
+    # (a number that isn't the company's own: see find_unlisted_debt)
+    ("money", "unlisted-debt", "Memo: debt that isn't in the debt lines (estimated; part of the other liabilities)", None, ("italic",)),
     ("section", "Cash flow statement"),
     ("money", "cf-net-income", "Net income", attr("net_income"), ()),
     ("money", "depreciation", "Depreciation (and amortization, if not reported apart)", attr("depreciation"), ()),
@@ -166,10 +169,12 @@ GENERAL_ROWS = [
     ("ratio", "return-on-equity", "Return on equity (a year's net income / equity)", ratio_of("net-income", "equity", annual=True)),
     ("ratio", "return-on-assets", "Return on assets (a year's net income / assets)", ratio_of("net-income", "total-assets", annual=True)),
     ("ratio", "debt-to-equity", "Debt / equity",
-     lambda cell, year: '=IFERROR((%s+%s)/%s,"")' % (cell("current-debt"), cell("long-term-debt"), cell("equity"))),
+     lambda cell, year: '=IFERROR((%s+%s+%s)/%s,"")' % (cell("current-debt"), cell("long-term-debt"), cell("unlisted-debt"),
+                                                        cell("equity"))),
     ("ratio", "net-debt-to-operating-income", "Net debt / a year's operating income",
-     lambda cell, year: '=IFERROR((%s+%s-%s-%s)/(%s*%s),"")' % (cell("current-debt"), cell("long-term-debt"), cell("cash"),
-                                                                 cell("short-term-investments"), cell("operating-income"), year)),
+     lambda cell, year: '=IFERROR((%s+%s+%s-%s-%s)/(%s*%s),"")' % (cell("current-debt"), cell("long-term-debt"),
+                                                                    cell("unlisted-debt"), cell("cash"),
+                                                                    cell("short-term-investments"), cell("operating-income"), year)),
     ("ratio", "current-ratio", "Current assets / current liabilities", ratio_of("current-assets", "current-liabilities")),
     ("ratio", "receivable-days", "Receivables, days of revenue",
      lambda cell, year: '=IFERROR(%s/(%s*%s)*365,"")' % (cell("receivables"), cell("revenue"), year)),
@@ -353,6 +358,7 @@ class FourQuartersAmounts:
                 reported.values[key][1] = in_the_year
                 if not key.startswith("eps"):               # (the model has no use for the per-share lines)
                     self.from_the_year.append(label)
+        self.mistakes = reported.mistake_notes()
         self.history = template.history_class(reported)
 
     def value(self, getter):
@@ -413,6 +419,39 @@ class CompanyColumn:
         else:
             self.days = (end.end - end.year_start).days + 1
         self.four_quarters = FourQuartersAmounts(facts, template)
+        self.facts = facts
+
+    def mistakes(self):
+        """Lines for the Notes tab on the amounts in the company's filing that its own quarters contradict."""
+        lines = self.reported.mistake_notes()
+        return ["%s: %s" % (self.ticker, line) for line in lines + [x for x in self.four_quarters.mistakes if x not in lines]]
+
+    def earnings_per_share(self):
+        """The last four quarters' earnings per share (a bank's are for the common shareholders), or None."""
+        getter = next(row[3] for row in ROWS[self.kind] if row[1] == valuation.INCOME_KEY[self.kind])
+        shares = self.four_quarters.value(attr("shares"))
+        return self.four_quarters.value(getter) / shares if shares else None
+
+    def find_unlisted_debt(self, fundamental):
+        """An estimate of the debt, in millions, of a company that reports no long-term debt under the names this looks for (Ford and
+        Deere, say, whose debt is under names for each of their businesses), when Schwab's ratios say it has some:
+        lisp_company_screen.estimated_debt. 0 if its debt lines have it all, or it has none; None if nothing says."""
+        values, latest = self.reported.values, self.latest
+        if self.kind != "general" or values["long-term-debt"][latest] is not None:
+            return 0.0
+        current = values["current-debt"][latest]
+        if current is not None and not lisp_company_screen.positive(fundamental.get("ltDebtToEquity")):
+            return 0.0
+
+        def balance(name):
+            return lisp_sec.ConceptFacts(self.facts, name).balance_at(self.period.end)
+        leases = balance("OperatingLeaseLiability")
+        if leases is None:
+            leases = (balance("OperatingLeaseLiabilityNoncurrent") or 0.0) + (balance("OperatingLeaseLiabilityCurrent") or 0.0)
+        estimate = lisp_company_screen.estimated_debt(
+            fundamental, self.history.equity[latest], leases / model.MILLION, values["interest-expense"][latest],
+            self.history.total_assets[latest])
+        return None if estimate is None else max(0.0, estimate - (current or 0.0))
 
     @property
     def price(self):
@@ -1062,6 +1101,48 @@ def add_quotes_and_options(credentials_path, columns, who):
     return lines
 
 
+def check_against_schwab(credentials_path, columns, who):
+    """Check each company's figures against Schwab's, and give the lines for the Notes tab: its earnings per share over the last
+    four quarters go in a row beside the company's own (column.market["schwab-eps"]), and a line printed says which disagree; and
+    a company whose debt isn't under the names looked for has an estimate of it (column.market["unlisted-debt"])."""
+    notes = [(line, "wrap") for column in columns for line in column.mistakes()]
+    try:
+        fundamentals = lisp_company_screen.schwab_fundamentals(credentials_path, [column.ticker for column in columns], who)
+    except LispError:
+        return notes                               # (add_quotes_and_options has said that Schwab doesn't answer)
+    disagree, estimated, unknown = [], [], []
+    for column in columns:
+        fundamental = fundamentals.get(column.ticker)
+        if fundamental is None:
+            continue
+        schwabs, ours = fundamental.get("epsTTM"), column.earnings_per_share()
+        if schwabs:
+            column.market["schwab-eps"] = float(schwabs)
+            if ours is not None and not lisp_company_screen.incomes_agree(ours, schwabs):
+                disagree.append("%s (%.2f a share; Schwab has %.2f)" % (column.ticker, ours, schwabs))
+        debt = column.find_unlisted_debt(fundamental)
+        if debt is None:
+            unknown.append(column.ticker)
+        elif debt > 0:
+            column.market["unlisted-debt"] = debt
+            estimated.append(column.ticker)
+    if disagree:
+        print("%s: the earnings of %s disagree with Schwab's: look into them" % (who, ", ".join(disagree)))
+        notes.append(("The last four quarters' earnings disagree with Schwab's (another sign, or more than %g times as large) for %s. "
+                      "Schwab's may be older, or of another class of shares, or the company's filing may have a mistake in it."
+                      % (lisp_company_screen.INCOME_CHECK_FACTOR, "; ".join(disagree)), "wrap"))
+    if estimated:
+        notes.append(("%s: the long-term debt isn't under any of the names this looks for in the company's filing, so the memo line "
+                      "below the equity has an estimate of what the debt lines lack, from Schwab's ratio of debt to capital, less "
+                      "operating leases. The enterprise value and the ratios of debt use it. Type a better number over it if you "
+                      "have one: a manufacturer with a finance business, such as Ford, owes far more than this can tell."
+                      % ", ".join(estimated), "wrap"))
+    if unknown:
+        notes.append(("%s: no long-term debt was found, and it is taken as zero, though the company may have some."
+                      % ", ".join(unknown), "wrap"))
+    return notes
+
+
 def value_at_the_ask(columns):
     """Make each company's share price the ask of its live quote, what buying the stock now would cost -- or, if it has
     no ask, the last price Schwab has. Gives the lines for the Notes tab, and the columns that have no price yet."""
@@ -1196,7 +1277,8 @@ def compare_companies(credentials_path, companies, *options):
     the median is of its peers alone, and the valuation ends with what the company would be worth at their median
     multiples. (comparable-companies lists the candidates.)
     What the valuation rows take from the statements is of the last four quarters reported, whatever :period is. The last
-    row says whether options on the stock are listed (from Schwab).
+    row says whether options on the stock are listed (from Schwab). An amount in a filing that the company's own quarters contradict
+    isn't used, and a line printed says whose earnings disagree with Schwab's.
     Returns the spreadsheet's address. You need to be signed in to Google: (google-login creds)."""
     who = "compare-companies"
     options = keyword_options(options, ["basis", "period", "kind", "prices", "estimates", "peers", "industry", "database",
@@ -1253,6 +1335,9 @@ def compare_companies(credentials_path, companies, *options):
             notes.append(("The others' numbers are their holding companies' statements to the SEC: to compare all the "
                           "banks on the same footing, their Call Reports, give :source \"fdic\".", "wrap"))
     market_notes = add_quotes_and_options(credentials_path, columns, who)
+    checks = check_against_schwab(credentials_path, columns, who)
+    if checks:
+        notes += [("", "wrap"), ("Checks of the numbers", "section")] + checks
     ask_notes, unpriced = [], columns
     if source == "auto" and any(column.has_ask for column in columns):
         ask_notes, unpriced = value_at_the_ask(columns)
