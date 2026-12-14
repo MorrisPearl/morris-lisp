@@ -1,0 +1,237 @@
+"""company-screen and rank-in-groups (lisp_company_screen.py), with a fake SEC, Schwab, and database -- no network.
+
+It is December 14, 2026. The fake industry "Widgets" has six ordinary companies, W1 to W6, of $100 million of revenue a quarter in 2025
+and $120 million in 2026; each earns more than the one before. "Bank" has one bank. Some of the companies are odd in one way each:
+see COMPANIES.
+"""
+
+import datetime
+import math
+
+from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
+
+import lisp_company_screen as screen
+import lisp_financial_peers
+import lisp_schwab
+import lisp_sec
+from lisp_core import LispError
+
+M = 1e6
+PRICE, SHARES = 50.0, 20 * M                    # so each company's market value is $1 billion
+QUARTER_ENDS = {1: "03-31", 2: "06-30", 3: "09-30", 4: "12-31"}
+QUARTER_STARTS = {1: "01-01", 2: "04-01", 3: "07-01", 4: "10-01"}
+# ticker -> (SEC number, net income a quarter in 2025 and in 2026)
+COMPANIES = {"W1": (1, 5 * M, 6 * M), "W2": (2, 7 * M, 8 * M), "W3": (3, 9 * M, 10 * M), "W4": (4, 11 * M, 12 * M),
+             "W5": (5, 13 * M, 14 * M), "W6": (6, -3 * M, -4 * M), "BNK": (7, 10 * M, 10 * M)}
+WRONG_UNITS, WRONG_SIGN, NO_DEBT_LINE, ONLY_LEASES, YEAR_END_DEBT = "W1", "W2", "W3", "W4", "W5"
+
+
+def flow_frames(concept, a_quarter_by_year, cik, frames, quarters_too=True):
+    """Put a flow of so much a quarter in the frames: 2025's year, and the quarters of both years to September 2026 (not the
+    fourth of 2025, which no company reports alone)."""
+    frames.setdefault((concept, "CY2025"), {})[cik] = {"cik": cik, "start": "2025-01-01", "end": "2025-12-31",
+                                                       "val": 4 * a_quarter_by_year[2025]}
+    for year in (2025, 2026) if quarters_too else ():
+        for quarter in (1, 2, 3):
+            frames.setdefault((concept, "CY%dQ%d" % (year, quarter)), {})[cik] = {
+                "cik": cik, "start": "%d-%s" % (year, QUARTER_STARTS[quarter]), "end": "%d-%s" % (year, QUARTER_ENDS[quarter]),
+                "val": a_quarter_by_year[year]}
+
+
+def balance_frame(concept, value, cik, frames, period="CY2026Q3I", end="2026-09-30"):
+    frames.setdefault((concept, period), {})[cik] = {"cik": cik, "end": end, "val": value}
+
+
+def made_up_frames():
+    frames = {}
+    for ticker, (cik, before, since) in COMPANIES.items():
+        flow_frames("NetIncomeLoss", {2025: before, 2026: since}, cik, frames)
+        flow_frames("RevenueFromContractWithCustomerExcludingAssessedTax", {2025: 100 * M, 2026: 120 * M}, cik, frames)
+        flow_frames("OperatingIncomeLoss", {2025: 1.5 * before, 2026: 1.5 * since}, cik, frames)
+        flow_frames("NetCashProvidedByUsedInOperatingActivities", {2025: 2 * before}, cik, frames, quarters_too=False)
+        flow_frames("PaymentsToAcquirePropertyPlantAndEquipment", {2025: 3 * M}, cik, frames, quarters_too=False)
+        flow_frames("DepreciationDepletionAndAmortization", {2025: 2 * M}, cik, frames, quarters_too=False)
+        flow_frames("InterestPaidNet", {2025: 1 * M}, cik, frames, quarters_too=False)
+        balance_frame("Assets", 800 * M, cik, frames)
+        balance_frame("StockholdersEquity", 400 * M, cik, frames)
+        balance_frame("CashAndCashEquivalentsAtCarryingValue", 50 * M, cik, frames)
+        if ticker not in (NO_DEBT_LINE, ONLY_LEASES, YEAR_END_DEBT):
+            balance_frame("LongTermDebtNoncurrent", 100 * M, cik, frames)
+    number = lambda ticker: COMPANIES[ticker][0]
+    frames[("NetIncomeLoss", "CY2025")][number(WRONG_UNITS)]["val"] /= 1e6
+    frames[("NetIncomeLoss", "CY2025")][number(WRONG_SIGN)]["val"] *= -1
+    flow_frames("ProfitLoss", {2025: 7 * M, 2026: 8 * M}, number(WRONG_SIGN), frames)               # (another name, without the mistake)
+    balance_frame("OperatingLeaseLiability", 100 * M, number(ONLY_LEASES), frames)
+    frames[("InterestPaidNet", "CY2025")].pop(number(ONLY_LEASES))
+    balance_frame("LongTermDebtNoncurrent", 150 * M, number(YEAR_END_DEBT), frames, "CY2025Q4I", "2025-12-31")
+    return frames
+
+
+class ScreenTestCase(LispTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.frames = made_up_frames()
+        self.earnings = {ticker: (before + 3 * since) / SHARES for ticker, (_, before, since) in COMPANIES.items()}
+        industries = [(ticker, "Widgets") for ticker in COMPANIES if ticker != "BNK"] + [("BNK", "Bank"), ("GONE", "Widgets")]
+        for target, name, fake in ((lisp_sec, "sec_download", self.sec_answer), (lisp_schwab, "api_get", self.schwab_answer),
+                                   (lisp_financial_peers, "find_database", lambda given, who, creds: "the database"),
+                                   (lisp_financial_peers, "read_tables", lambda database, who: (industries, [])),
+                                   (screen, "today", lambda: datetime.date(2026, 12, 14))):
+            patcher = mock.patch.object(target, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def sec_answer(self, url, credentials_path, who):
+        if url == lisp_sec.TICKERS_EXCHANGE_URL:
+            return {"fields": ["cik", "name", "ticker", "exchange"], "data": [[cik, t, t, "NYSE"] for t, (cik, _, _) in COMPANIES.items()]}
+        concept, _, period = url.split("/us-gaap/")[1][:-len(".json")].split("/")
+        if (concept, period) not in self.frames:
+            raise LispError("%s: returned HTTP 404" % who)
+        return {"data": list(self.frames[(concept, period)].values())}
+
+    def schwab_answer(self, credentials_path, path, who, parameters):
+        if path.endswith("/instruments"):
+            return {"instruments": [{"symbol": t, "fundamental": {
+                "symbol": t, "marketCap": PRICE * SHARES, "epsTTM": self.earnings[t], "high52": 2 * PRICE, "avg10DaysVolume": 1000,
+                "beta": 1.1, "dividendYield": 2.0, "revChangeTTM": 20.0, "epsChangePercentTTM": 10.0,
+                "totalDebtToCapital": 20.0, "ltDebtToEquity": 25.0}}                                # (debt of a fourth of the equity)
+                for t in parameters["symbol"].split(",") if t in COMPANIES]}
+        return {t: {"quote": {"lastPrice": PRICE, "closePrice": PRICE}, "reference": {"description": t + " INC", "optionable": t != "W1"}}
+                for t in parameters["symbols"].split(",")}
+
+    def rows(self, options=""):
+        table = self.run_lisp('(company-screen "creds.json" %s)' % options)
+        columns = [(str(pair.car), pair.cdr.items) for pair in lisp_core.pairs_to_list(table)]
+        return {str(dict(columns)["ticker"][i]): {name: values[i] for name, values in columns} for i in range(len(columns[0][1]))}
+
+
+class TestTheNumbers(ScreenTestCase):
+
+    def test_income_is_of_the_last_four_quarters_and_cash_flow_of_the_year(self):
+        row = self.rows()["W5"]
+        income = 13 * M + 3 * 14 * M                                        # (the last quarter of 2025, and three of 2026)
+        self.assertAlmostEqual(row["net income ($M)"], income / M)
+        self.assertAlmostEqual(row["revenue ($M)"], 100 + 3 * 120)
+        self.assertAlmostEqual(row["price/earnings"], round(1000 * M / income, 2))
+        self.assertAlmostEqual(row["free cash flow yield %"], round(100 * 4 * (2 * 13 - 3) / 1000, 2))
+        self.assertEqual(str(row["income to"]), "2026-09-30")
+        self.assertAlmostEqual(row["below 52-week high %"], 50.0)
+        self.assertEqual((row["options"], row["SEC"], row["income check"]), (1, 1, 1))
+
+    def test_enterprise_value_and_what_is_over_it(self):
+        row = self.rows()["W6"]
+        self.assertAlmostEqual(row["EV ($M)"], 1000 + 100 - 50)
+        self.assertAlmostEqual(row["debt/equity"], 0.25)
+        self.assertEqual(row["debt from"], "SEC")
+        self.assertTrue(math.isnan(row["price/earnings"]))                   # (it lost money: no multiple, but a yield below 0)
+        self.assertLess(row["earnings yield %"], 0)
+        self.assertTrue(math.isnan(row["EV/EBITDA"]))
+
+    def test_a_bank_has_no_enterprise_value_or_revenue(self):
+        row = self.rows()["BNK"]
+        for column in ("EV ($M)", "EV/EBITDA", "revenue ($M)", "free cash flow yield %", "debt/equity"):
+            self.assertTrue(math.isnan(row[column]), column)
+        self.assertAlmostEqual(row["return on equity %"], 10.0)
+
+    def test_a_stock_schwab_doesnt_know_is_left_out(self):
+        self.assertNotIn("GONE", self.rows())
+
+    def test_industries_and_sizes(self):
+        self.assertEqual(list(self.rows(":industries '(\"Bank\")")), ["BNK"])
+        self.assertEqual(self.rows(":least-market-cap 2e9"), {})
+        self.assertLispError('(company-screen "creds.json" :industries "Wigets")', "the database has no industry Wigets: it has Bank, Widgets")
+
+
+class TestMistakesInTheFilings(ScreenTestCase):
+
+    def test_a_year_in_the_wrong_units_is_not_used(self):
+        row = self.rows()["W1"]
+        self.assertTrue(math.isnan(row["net income ($M)"]))
+        self.assertTrue(math.isnan(row["price/earnings"]))
+        self.assertEqual(row["SEC"], 1)
+
+    def test_a_year_with_the_wrong_sign_is_taken_from_another_of_the_lines_names(self):
+        self.assertAlmostEqual(self.rows()["W2"]["net income ($M)"], 7 + 3 * 8)
+
+    def test_a_net_income_schwab_disagrees_with_is_marked_and_not_ranked(self):
+        before = self.rows()["W5"]
+        self.earnings["W5"] *= -1
+        row = self.rows()["W5"]
+        self.assertEqual(row["income check"], 0)
+        self.assertEqual(row["price/earnings"], before["price/earnings"])
+        self.assertLess(row["value rank"], before["value rank"] + 0.5)
+
+
+class TestDebt(ScreenTestCase):
+
+    def test_debt_under_no_name_looked_for_is_estimated_from_schwabs_ratio(self):
+        row = self.rows()[NO_DEBT_LINE]
+        self.assertEqual(row["debt from"], "Schwab")
+        self.assertAlmostEqual(row["debt/equity"], 0.25)                     # (debt is 20% of debt and equity)
+
+    def test_the_leases_schwab_counts_are_not_debt(self):
+        row = self.rows()[ONLY_LEASES]                                       # (its leases are the 100 that Schwab calls debt)
+        self.assertEqual((row["debt from"], row["debt/equity"]), ("Schwab", 0.0))
+
+    def test_a_company_that_pays_interest_has_some_debt_so_none_found_is_empty(self):
+        flow_frames("InterestPaidNet", {2025: 5 * M}, COMPANIES[ONLY_LEASES][0], self.frames, quarters_too=False)
+        self.assertTrue(math.isnan(self.rows()[ONLY_LEASES]["debt/equity"]))
+
+    def test_debt_given_only_at_the_end_of_the_year_is_that(self):
+        row = self.rows()[YEAR_END_DEBT]
+        self.assertEqual((row["debt from"], row["debt/equity"]), ("SEC", round(150 / 400, 2)))
+
+
+class TestLastFourQuarters(unittest.TestCase):
+
+    def amount(self, start, end, value):
+        return screen.Amount({"start": start, "end": end, "val": value})
+
+    def test_a_year_alone_if_a_quarter_between_is_missing(self):
+        year = self.amount("2025-01-01", "2025-12-31", 40.0)
+        second = self.amount("2026-04-01", "2026-06-30", 12.0)
+        second_before = self.amount("2025-04-01", "2025-06-30", 10.0)
+        self.assertEqual(screen.last_four_quarters([year], [second, second_before]), (40.0, datetime.date(2025, 12, 31)))
+
+    def test_a_fiscal_year_of_weeks(self):
+        year = self.amount("2025-09-28", "2026-09-26", 400.0)
+        first = self.amount("2026-09-27", "2026-12-26", 120.0)
+        first_before = self.amount("2025-09-28", "2025-12-27", 110.0)
+        self.assertEqual(screen.last_four_quarters([year], [first, first_before]), (410.0, datetime.date(2026, 12, 26)))
+
+    def test_the_quarters_contradict_a_year_that_is_tiny_or_of_the_other_sign(self):
+        quarters = [self.amount("2025-%s" % QUARTER_STARTS[q], "2025-%s" % QUARTER_ENDS[q], 10.0) for q in (1, 2, 3)]
+        for value, wrong in ((40.0, False), (5.0, False), (-10.0, False), (0.04, True), (-39.0, True)):
+            self.assertEqual(screen.contradicted(self.amount("2025-01-01", "2025-12-31", value), quarters), wrong, value)
+
+
+class TestRanks(ScreenTestCase):
+
+    def test_the_quality_rank_is_higher_for_the_better_business(self):
+        ranks = {ticker: row["quality rank"] for ticker, row in self.rows().items()}
+        self.assertGreater(ranks["W3"], ranks["W1"])
+        self.assertGreater(ranks["W1"], ranks["W6"])
+        self.assertTrue(math.isnan(ranks["BNK"]))                            # (one bank is too few to rank)
+
+    def test_rank_in_groups(self):
+        self.env[lisp_core.Symbol("numbers")] = lisp_core.LispVector([1.0, 2.0, 3.0, 4.0, 5.0, float("nan"), 9.0])
+        self.env[lisp_core.Symbol("groups")] = lisp_core.LispVector([lisp_core.LispString(g) for g in "aaaaaab"])
+        ranks = list(self.run_lisp("(rank-in-groups numbers groups)").items)
+        self.assertEqual(ranks[:5], [0.0, 25.0, 50.0, 75.0, 100.0])
+        self.assertTrue(math.isnan(ranks[5]) and math.isnan(ranks[6]))       # (a missing number, and a group of one)
+        self.assertEqual(list(self.run_lisp("(rank-in-groups numbers groups :lowest-best #t)").items)[:2], [100.0, 75.0])
+
+    def test_equal_numbers_share_a_rank(self):
+        self.assertEqual(screen.ranks_in_groups([1, 2, 2, 2, 3], ["a"] * 5), [0.0, 50.0, 50.0, 50.0, 100.0])
+
+    def test_bad_arguments(self):
+        self.env[lisp_core.Symbol("numbers")] = lisp_core.LispVector([1.0, 2.0])
+        self.env[lisp_core.Symbol("words")] = lisp_core.LispVector([lisp_core.LispString(g) for g in "ab"])
+        self.assertLispError("(rank-in-groups numbers (vector 1))", "2 numbers and 1 groups")
+        self.assertLispError("(rank-in-groups words words)", "must be of numbers")
+        self.assertLispError("(rank-in-groups 5 words)", "give two vectors")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -102,8 +102,6 @@ SUBTRACTED_CONCEPTS = [("us-gaap", "Goodwill", "USD"),
                        ("us-gaap", "IntangibleAssetsNetExcludingGoodwill", "USD"),
                        ("us-gaap", "PreferredStockValue", "USD")]
 SHARES_CONCEPT = ("dei", "EntityCommonStockSharesOutstanding", "shares")
-FRAMES_URL = "https://data.sec.gov/api/xbrl/frames/%s/%s/%s/CY%dQ%dI.json"
-TICKERS_EXCHANGE_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
 
 # The warning signs: (name, what it says, test on a holding company's measures). The guides are the regulators'
 # (commercial real estate, construction) or rules of thumb, as lisp_financial_credit.WARNING_SIGNS has them.
@@ -261,17 +259,10 @@ def latest_call_reports(credentials_path, who):
 # ---------------------------------------------------------------------------
 
 def frame(credentials_path, concept, date, who):
-    """The SEC's values of one concept for every company, at the end of the calendar quarter of date: {cik: record},
-    each record with entityName, loc (such as "US-PA"), end, and val. Empty if the SEC has none yet for the quarter."""
+    """The SEC's values of one concept for every company, at the end of the calendar quarter of date (lisp_sec.frame)."""
     taxonomy, name, unit = concept
     quarter = (date.month - 1) // MONTHS_PER_QUARTER + 1
-    try:
-        answer = lisp_sec.sec_download(FRAMES_URL % (taxonomy, name, unit, date.year, quarter), credentials_path, who)
-    except LispError as problem:
-        if "404" in str(problem):
-            return {}
-        raise
-    return {int(record["cik"]): record for record in answer.get("data", [])}
+    return lisp_sec.frame(credentials_path, name, "CY%dQ%dI" % (date.year, quarter), who, unit, taxonomy)
 
 
 class Filer:
@@ -288,7 +279,7 @@ def sec_filers(credentials_path, date, who):
     """The SEC's companies with tickers, with what its financial data has for each at the end of date's quarter: a
     list of Filer. The tangible book value is stockholders' equity less goodwill, other intangible assets, and
     preferred stock."""
-    answer = lisp_sec.sec_download(TICKERS_EXCHANGE_URL, credentials_path, who)
+    answer = lisp_sec.sec_download(lisp_sec.TICKERS_EXCHANGE_URL, credentials_path, who)
     listed = [dict(zip(answer["fields"], row)) for row in answer["data"]]
     assets = frame(credentials_path, ASSETS_CONCEPT, date, who)
     equity = frame(credentials_path, EQUITY_CONCEPT, date, who)

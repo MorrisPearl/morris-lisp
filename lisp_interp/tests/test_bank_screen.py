@@ -96,7 +96,7 @@ def frame_answer(index):
 
 
 def fake_sec_download(url, credentials_path, who):
-    if url == screen.TICKERS_EXCHANGE_URL:
+    if url == lisp_sec.TICKERS_EXCHANGE_URL:
         return {"fields": ["cik", "name", "ticker", "exchange"], "data": [list(c[:4]) for c in SEC_COMPANIES]}
     if "/StockholdersEquity/" in url:
         return frame_answer(6)

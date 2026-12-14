@@ -55,6 +55,8 @@ import lisp_http
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 COMPANY_FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK%010d.json"
+FRAMES_URL = "https://data.sec.gov/api/xbrl/frames/%s/%s/%s/%s.json"
+TICKERS_EXCHANGE_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
 CACHE_HOURS = 12
 
 ANNUAL_FORMS = {"10-K", "10-K/A", "10-KT", "10-KT/A", "20-F", "20-F/A", "40-F", "40-F/A"}
@@ -230,6 +232,19 @@ def company_facts(credentials_path, company, who):
         raise
     _parsed_facts[cik] = (time.time(), facts)
     return facts
+
+
+def frame(credentials_path, concept, period, who, unit="USD", taxonomy="us-gaap"):
+    """The SEC's values of one concept for every company (a "frame"): {cik: record}, each record with entityName, loc (such as
+    "US-PA"), end, val, and, for a flow, start. The period is a calendar one, "CY2025" (a year), "CY2026Q3" (a quarter alone), or
+    "CY2026Q3I" (a balance at its end), and a company's is the fiscal one nearest to it. Empty if the SEC has none for it."""
+    try:
+        answer = sec_download(FRAMES_URL % (taxonomy, concept, unit, period), credentials_path, who)
+    except LispError as problem:
+        if "404" in str(problem):
+            return {}
+        raise
+    return {int(record["cik"]): record for record in answer.get("data", [])}
 
 
 # ---------------------------------------------------------------------------

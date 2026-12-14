@@ -56,6 +56,7 @@ that use all this are described in
 - [Reporting](#reporting)
   - [Google Sheets](#google-sheets)
   - [Three-statement models](#three-statement-models)
+  - [Screening companies](#screening-companies)
   - [Comparing companies](#comparing-companies)
   - [Reports with control breaks](#reports-with-control-breaks)
 - [Dates and cash flows](#dates-and-cash-flows)
@@ -3893,6 +3894,85 @@ The macro's text, as a string: the same as the file `apps_script/sensitivity.gs`
 the correlations against sampled ones, and a whole run (including stopping and continuing, mistakes in the tab, and putting the inputs back); the tab has
 been made in a real spreadsheet and its formulas checked there. Running the macro inside Google -- how fast a recalculation is, and the permissions it asks for -- has not
 been.
+
+### Screening companies
+
+(In `lisp_company_screen.py`.) `compare-companies` looks closely at a few companies; `company-screen` is how to find the few. It is a
+table of **every company whose stock trades** -- the stocks of the database's table `ticker_industry` that Schwab knows, about
+4,600 -- with what each is priced at, what it earns, what it owes, and how it ranks in its own industry.
+
+```lisp
+(define stocks (company-screen creds))                       ; a minute or two the first time in a day, half a minute after
+(define good-and-cheap
+  (table-filter stocks
+                (vector-and (vector> (table-column stocks "market cap ($M)") 500)
+                            (vector> (table-column stocks "value rank") 80)
+                            (vector> (table-column stocks "quality rank") 80)
+                            (vector= (table-column stocks "income check") 1))))
+(display-table (table-select good-and-cheap '("ticker" "name" "industry" "market cap ($M)" "value rank" "quality rank"
+                                              "price/earnings" "EV/EBITDA" "free cash flow yield %" "debt/equity")))
+(compare-companies creds '("SFM" "WMT" "COST" "KR"))         ; then look closely at one, beside others in its business
+```
+
+#### `(company-screen creds [:industries i :least-market-cap m :most-market-cap m :database path])`
+The table, the largest company first. `:industries` is the name of an industry, or a list of them, as `ticker_industry` has them (an
+error lists them if one isn't there); `:least-market-cap` and `:most-market-cap` are in dollars; `:database` is as for
+`compare-companies`. You need to be signed in to Schwab (`schwab-login`), and the credentials file needs `sec_user_agent`.
+
+| Columns | What they are |
+|---|---|
+| `ticker`, `name`, `industry`, `exchange`, `market cap ($M)`, `price`, `dollar volume a day` | From Schwab. The market value is the whole company's, all its classes of shares; the volume is an average of 10 days |
+| `value rank`, `quality rank` | Its place in its industry, 0 to 100, the best 100: see below |
+| `price/earnings`, `price/book`, `price/sales`, `EV ($M)`, `EV/EBITDA`, `EV/operating income` | Multiples (EV is enterprise value: the market value plus debt, less cash and short-term investments). Empty where what they are of isn't above 0 |
+| `earnings yield %`, `free cash flow yield %`, `dividend yield %`, `buyback yield %` | Percentages of the market value. A yield isn't empty for a company that lost money: it is below 0 |
+| `revenue ($M)`, `net income ($M)`, `revenue growth %`, `EPS growth %` | Income over the last four quarters; the growth is Schwab's, over the four before (that of earnings is empty after a loss) |
+| `gross margin %`, `operating margin %`, `net margin %`, `return on equity %`, `return on assets %`, `operating return on capital %` | The last is operating income, before taxes, over equity and debt less cash |
+| `debt/equity`, `net debt/EBITDA`, `interest coverage`, `current ratio` | Interest coverage is operating income over a year's interest |
+| `beta`, `below 52-week high %`, `options` | `options` is 1 if options on the stock are listed, 0 if not |
+| `debt from`, `SEC`, `income check`, `income to` | What to trust: see below. `income to` is the day the last four quarters end |
+
+**Where the numbers come from, and what they are of.** Prices, growth, gross margin, the current ratio, and beta are Schwab's. The
+rest is worked out from what the companies reported to the SEC, read a line at a time for every company at once. Income is of
+**the last four quarters** reported, cash flows and interest of **the latest fiscal year** (the quarterly ones aren't to be had this
+way), and cash, debt, and equity at the latest quarter. Schwab has ratios of its own, but many are wrong (its operating margin is
+the net margin again for most companies), so they aren't used.
+
+**What to trust.** A screen of thousands of companies finds mistakes as surely as bargains, so look at these columns first:
+
+- `income check` is 1 if the net income agrees with Schwab's earnings per share (the same sign, and within a factor of 2), and 0 if
+  not (about one company in ten). Some companies' filings have mistakes typed into their data -- a net income in the wrong units,
+  a loss without its minus sign. The ones that their own quarters contradict are left out; this marks the rest. Many of the 0s are right,
+  and Schwab's the older number: look into it.
+- `debt from` is `"SEC"`, or `"Schwab"` for an **estimate** (about a third of the companies with debt to show report it under names
+  that aren't looked for): Schwab's ratio of debt to capital, less the company's operating leases, which Schwab counts as debt for some.
+- `SEC` is 0 for a company the SEC hasn't in dollars: a foreign company that reports in its own currency, mostly. It has only
+  Schwab's columns.
+
+Banks, insurers, and other financial companies have no enterprise value, operating income, or debt here: debt is their raw material. Banks
+have no revenue either; `small-bank-screen` has more of what matters for them.
+
+**The ranks** are in the company's own industry -- among all its companies, whatever sizes you ask for -- since what is a high price or a
+low margin depends on the business. Each is the average of the company's ranks by three measures (two, if one is missing):
+
+| | An ordinary company | A financial company |
+|---|---|---|
+| `value rank`: the highest is the cheapest | Earnings yield, free cash flow yield, operating income over enterprise value | Earnings yield, book value over market value |
+| `quality rank`: the highest is the best | Operating return on capital, operating margin, equity over equity and debt | Return on equity, return on assets |
+
+A net income that fails the income check is left out of them, and an industry with fewer than 5 companies has none.
+A rank says nothing of the industry: where most companies lose money, one at 400 times its earnings ranks high for value, so look at the
+multiples too. A company that is cheap
+and good by these is where to begin to look, not the end: a price is often low for a reason that last year's numbers don't show.
+
+#### `(rank-in-groups column groups [:lowest-best #t])`
+Ranks of your own: each number's rank among those of its group, from 0 (the worst) to 100 (the best), as a vector. The highest number is the
+best, or with `:lowest-best #t` the lowest; equal numbers share a rank; and it is NaN for a NaN, and in a group with fewer than 5.
+
+```lisp
+(rank-in-groups (vector 10 20 30 40 50 7) (vector "a" "a" "a" "a" "a" "b"))          ; => #(0.0 25.0 50.0 75.0 100.0 nan)
+(define growth-rank (rank-in-groups (table-column stocks "revenue growth %") (table-column stocks "industry")))
+(define debt-rank (rank-in-groups (table-column stocks "net debt/EBITDA") (table-column stocks "industry") :lowest-best #t))
+```
 
 ### Comparing companies
 

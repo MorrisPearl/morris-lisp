@@ -41,7 +41,6 @@ import datetime
 import re
 import urllib.parse
 
-import lisp_bank_screen
 import lisp_fdic
 import lisp_sec
 import lisp_sec_filings
@@ -132,7 +131,7 @@ def issuer_cik(credentials_path, note, who):
     """The SEC's number (CIK) for a note's issuer: from the SEC's list of companies and their tickers, which has many
     notes' own tickers, or else by the issuer's name (compared as lisp_fdic.name_key compares names). None if neither
     finds it."""
-    answer = lisp_sec.sec_download(lisp_bank_screen.TICKERS_EXCHANGE_URL, credentials_path, who)
+    answer = lisp_sec.sec_download(lisp_sec.TICKERS_EXCHANGE_URL, credentials_path, who)
     listed = [dict(zip(answer["fields"], row)) for row in answer["data"]]
     for company in listed:
         if str(company["ticker"]).upper() == sec_ticker(note.ticker).upper():
