@@ -564,8 +564,9 @@ def market_is_open():
     return now.weekday() < SATURDAY and MARKET_OPENS <= now.time() < MARKET_CLOSES
 
 
-# A stock's bid and ask now, with the number of shares wanted and offered at them, and the price it last traded at.
-LiveQuote = collections.namedtuple("LiveQuote", "bid bid_size ask ask_size last")
+# A stock's bid and ask now, with the number of shares wanted and offered at them, the price it last traded at, and whether
+# options on it are listed (True, False, or None if Schwab doesn't say).
+LiveQuote = collections.namedtuple("LiveQuote", "bid bid_size ask ask_size last optionable")
 WIDEST_REAL_QUOTE = 2.0                 # an ask more than this many times the bid is a placeholder (0.0001 and 2,000), not an offer
 
 
@@ -583,23 +584,26 @@ def quote_stands(quote):
 
 def live_quotes(credentials_path, symbols, who):
     """The stocks' quotes now: {symbol: LiveQuote}, for those Schwab knows. The bid and ask, and their sizes, are None if
-    nobody is quoting the stock, and the last price None if Schwab has none. For while the market is open."""
+    nobody is quoting the stock, and the last price None if Schwab has none. The bid and ask are only to be used while the
+    market is open."""
     quotes = {}
     for start in range(0, len(symbols), QUOTES_AT_ONCE):
         asked = symbols[start:start + QUOTES_AT_ONCE]
         answer = api_get(credentials_path, "/marketdata/v1/quotes", who,
-                         {"symbols": ",".join(market_data_symbol(s) for s in asked), "fields": "quote"}) or {}
+                         {"symbols": ",".join(market_data_symbol(s) for s in asked), "fields": "quote,reference"}) or {}
         for symbol in asked:
-            quote = (answer.get(market_data_symbol(symbol)) or {}).get("quote")
+            found = answer.get(market_data_symbol(symbol)) or {}
+            quote = found.get("quote")
             if not quote:
                 continue
+            optionable = (found.get("reference") or {}).get("optionable")
             last = first_number(quote, "lastPrice", "closePrice")
             last = float(last) if last and last > 0 else None
             if quote_stands(quote):
                 quotes[symbol] = LiveQuote(float(quote["bidPrice"]), float(quote["bidSize"]),
-                                           float(quote["askPrice"]), float(quote["askSize"]), last)
+                                           float(quote["askPrice"]), float(quote["askSize"]), last, optionable)
             else:
-                quotes[symbol] = LiveQuote(None, None, None, None, last)
+                quotes[symbol] = LiveQuote(None, None, None, None, last, optionable)
     return quotes
 
 

@@ -25,7 +25,9 @@ At the bottom of the sheet are the VALUATION rows (lisp_financial_compare_valuat
 company, against what it earns, owns, and pays out -- market value, enterprise value, and the multiples and yields they
 make. They need share prices, which :prices says where to get: a list of them, #t for Alpha Vantage's latest, or (the
 default) the asks, while the market is open, and otherwise the closing prices in the table stock_returns of the database
-financial_data.db, when it has them all. The last row is the days in the period, which makes a quarter's flows a year's.
+financial_data.db, when it has them all. What a company earns is of the last four quarters it has reported, whatever period
+the statements are of. The last rows are the days in the period, which the ratios use to make a quarter's flows a year's, and
+whether options on the stock are listed.
 :estimates adds what analysts expect the companies to earn (and the forward P/E that makes).
 
 :peers chooses the companies to compare with: given one company, it finds those in its industry, in the table
@@ -333,6 +335,31 @@ BASIS_NAMES = {"general": "revenue", "bank": "net revenue (net interest income p
 # One company's numbers
 # ---------------------------------------------------------------------------
 
+class FourQuartersAmounts:
+    """A company's amounts over the last four quarters reported (lisp_sec.last_four_quarters), read as its statements are:
+    `end`, the day they end; value(getter), a statement row's amount; and `from_the_year`, the labels of the lines whose
+    amounts are the fiscal year's instead, because the latest reports don't give them. (Many companies report some lines,
+    such as depreciation, only once a year, or change the concept they report one as.)"""
+
+    def __init__(self, facts, template):
+        period = lisp_sec.last_four_quarters(facts)
+        year = period.year if isinstance(period, lisp_sec.FourQuarters) else period
+        self.end = period.end
+        self.from_the_year = []
+        reported = model.Reported(facts, [year, period], template.items)
+        for key, label, statement, _, _ in template.items:
+            in_the_year, in_four_quarters = reported.values[key]
+            if statement != "balance" and in_four_quarters is None and in_the_year:
+                reported.values[key][1] = in_the_year
+                if not key.startswith("eps"):               # (the model has no use for the per-share lines)
+                    self.from_the_year.append(label)
+        self.history = template.history_class(reported)
+
+    def value(self, getter):
+        number = getter(self.history, 1)
+        return None if number is None else float(number)
+
+
 class CompanyColumn:
     """One company's most recent period: its names, period, currency, and the value of every row."""
 
@@ -346,6 +373,7 @@ class CompanyColumn:
         self.market = {}                # what the market gives (a number for each of the keys): the price, analysts' estimates
         self.quote = None               # its lisp_schwab.LiveQuote, while the market is open
         self.at_the_ask = False         # whether its price is that quote's ask
+        self.has_options = None         # whether options on its stock are listed (None: not known)
         sic, self.industry = data.sic, data.description
         guess = model.kind_for_industry(sic)
         self.industry_kind = "general" if guess == "asset-manager" else guess
@@ -384,6 +412,7 @@ class CompanyColumn:
             self.days = (end.end - end.previous_end).days
         else:
             self.days = (end.end - end.year_start).days + 1
+        self.four_quarters = FourQuartersAmounts(facts, template)
 
     @property
     def price(self):
@@ -401,6 +430,8 @@ class CompanyColumn:
             before = self.latest - 1
             shares = self.history.shares[before]
             return self.history.net_income[before] / shares if shares else None
+        if row[0] == "four-quarters":
+            return self.four_quarters.value(row[3])
         if row[3] is None:                       # (a number the market gives, and has not given)
             return None
         number = row[3](self.history, self.latest)
@@ -422,13 +453,25 @@ class Comparison:
         self.rows = list(ROWS[kind])
         self.valued = all(column.price is not None for column in columns)         # (the market's rows need every price)
         if self.valued:
-            self.rows += valuation.rows_for(kind, period, estimates, peers, any(column.at_the_ask for column in columns))
+            at_the_ask = any(column.at_the_ask for column in columns)
+            self.rows += [self.four_quarters_row(row) if row[0] == "four-quarters" else row
+                          for row in valuation.rows_for(kind, period, estimates, peers, at_the_ask)]
         self.count = len(columns)
         self.quoted = any(column.has_ask for column in columns)                  # (the quotes are at the top)
         self.quoted_at = lisp_schwab.new_york_now()
         self.row_of = {}                         # the sheet row number (counted from 1) of each key
         self.header_count = self.place_header()
         self.layout = self.layout_rows()
+
+    def four_quarters_row(self, row):
+        """A valuation.py row ("four-quarters", key, statement key), with what it takes from the statements' row of that key:
+        its label, the getter of its amount, and its number format."""
+        _, key, statement_key = row
+        statement_row = next(r for r in self.rows if r[0] in ("money", "absolute") and r[1] == statement_key)
+        kind, _, label, getter, styles = statement_row
+        if statement_key == "shares":
+            label += ", the latest quarter's"
+        return ("four-quarters", key, label, getter, "money" if kind == "money" else styles)
 
     # --- where things are
 
@@ -449,17 +492,17 @@ class Comparison:
 
     def layout_rows(self):
         """The rows of the tabs below the header and a blank line: a list of (the row, or None for a blank line); their
-        sheet row numbers are put in row_of. The days in the period are the last row."""
+        sheet row numbers are put in row_of. The last rows are the days in the period and whether options are listed."""
         self.implied_keys = []                       # the rows of what the target would be worth, in order
         position = self.header_count + 2
         result = []
-        for row in self.rows + [("days",)]:
+        for row in self.rows + [("days", "days"), ("options", "options")]:
             if row[0] in ("section", "days") and result:
                 result.append(None)
                 position += 1
             result.append(row)
             if row[0] != "section":
-                self.row_of[row[1] if row[0] != "days" else "days"] = position
+                self.row_of[row[1]] = position
             if row[0] == "implied":
                 self.implied_keys.append(row[1])
             position += 1
@@ -552,7 +595,21 @@ class Comparison:
                 row[0] = ("Days in the period", ())
                 for j, column in enumerate(self.columns):
                     row[FIRST_COMPANY_COLUMN + j] = (float(column.days), ("data", "decimal"))
-            elif kind in ("money", "absolute"):
+            elif kind == "options":
+                row[0] = ("Listed options", ())
+                for j, column in enumerate(self.columns):
+                    if column.has_options is not None:
+                        row[FIRST_COMPANY_COLUMN + j] = ("yes" if column.has_options else "no", ("data", "right"))
+            elif kind == "four-quarters-end":
+                row[0] = (line[2], ())
+                for j, column in enumerate(self.columns):
+                    row[FIRST_COMPANY_COLUMN + j] = (column.four_quarters.end, ("date",))
+            elif kind == "formula":
+                row[0] = (line[2], ())
+                for j in range(self.count):
+                    letter = self.column_letter(j)
+                    row[FIRST_COMPANY_COLUMN + j] = (line[3](self.cell_function(letter), None), (line[4],))
+            elif kind in ("money", "absolute", "four-quarters"):
                 row[0] = (line[2], line[4] if kind == "money" else ())
                 number_format = "money" if kind == "money" else line[4]
                 for j, column in enumerate(self.columns):
@@ -657,6 +714,12 @@ class Comparison:
                 row[0] = ("Days in the period", ())
                 for j in range(self.count):
                     row[FIRST_COMPANY_COLUMN + j] = ("=%s!%s%d" % (reported, self.column_letter(j), self.row_of["days"]), ("link", "decimal"))
+            elif kind == "options":
+                row[0] = ("Listed options", ())
+                for j, column in enumerate(self.columns):
+                    if column.has_options is not None:
+                        row[FIRST_COMPANY_COLUMN + j] = ("=%s!%s%d" % (reported, self.column_letter(j), self.row_of["options"]),
+                                                         ("link", "right"))
             elif kind in IMPLIED_KINDS:
                 row[0] = (line[2], self.implied_label_styles(kind))
                 row[FIRST_COMPANY_COLUMN] = ("=%s!%s%d" % (reported, self.column_letter(0), self.row_of[line[1]]),
@@ -669,8 +732,10 @@ class Comparison:
                     if kind == "money":
                         row[FIRST_COMPANY_COLUMN + j] = ('=IFERROR(%s/%s!%s$%d,"")' % (source, reported, letter, basis_row),
                                                          ("percent",) + tuple(s for s in line[4] if s in ("total", "bold", "italic")))
-                    elif kind == "absolute":
+                    elif kind in ("absolute", "four-quarters", "formula"):
                         row[FIRST_COMPANY_COLUMN + j] = ("=%s" % source, ("link", line[4]))
+                    elif kind == "four-quarters-end":
+                        row[FIRST_COMPANY_COLUMN + j] = ("=%s" % source, ("link", "date"))
                     else:
                         row[FIRST_COMPANY_COLUMN + j] = ("=%s" % source, ("link", self.ratio_format(line[1])))
                 if kind == "money":
@@ -710,11 +775,19 @@ class Comparison:
              "(A bank's or an insurer's debt is its raw material, so they have market value only.) A multiple is the price "
              "over what the company earns or owns, and is empty where that is not above 0: a company that lost money has no "
              "price / earnings. A yield is the inverse, and is not empty: it says what a company that lost money earns on its "
-             "price (less than nothing). A year's flows are a quarter's times 365 over its days.", "wrap"),
+             "price (less than nothing).", "wrap"),
+            ("What a company earns, sells, and pays out is of the last four quarters it has reported, which are more recent than "
+             "its fiscal year: the year, and the year to date since, less the year to date a year before. The shares are the "
+             "latest quarter's. What it owns and owes (book value, debt, cash, deposits) is at the end of the period at the top "
+             "of the sheet: :period \"quarterly\" makes that the latest quarter.", "wrap"),
             ("A multiple is only as comparable as the companies: a company that grows faster, earns more on its capital, or "
              "carries less risk deserves a higher one. The PEG and the return on invested capital are there to say so; the "
              "peers that were chosen for their size and industry are not twins.", "wrap"),
         ]
+        for column in self.columns:
+            if column.four_quarters.from_the_year:
+                lines.append(("%s's amounts for the fiscal year are used where its latest reports don't give the line: %s." % (
+                    column.ticker, ", ".join(column.four_quarters.from_the_year)), "wrap"))
         if self.peers:
             lines.append(("The last section is what %s would be worth per share if it traded at the median of its peers' "
                           "multiples, one way after another, and the median of those: the price it would have if it were "
@@ -738,7 +811,7 @@ class Comparison:
                       (self.median_note("The Median column is the middle company's value in each row."), "wrap")]
         else:
             lines.append((self.median_note("The Median column, for the ratios, is the middle company's value."), "wrap"))
-        lines.append(("Ratios use the period's end balances, and a year's flows (a quarter's times 365 over its days, the last row).", "wrap"))
+        lines.append(("Ratios use the period's end balances, and a year's flows (a quarter's times 365 over its days, at the bottom).", "wrap"))
         if self.valued:
             lines += self.valuation_notes()
         lines.append(("", "wrap"))
@@ -960,18 +1033,23 @@ def price_source(given):
     return "database" if isinstance(given, str) and str(given) == "database" else "list"
 
 
-def add_live_quotes(credentials_path, columns, who):
-    """While the market is open, put each stock's quote from Schwab in its column (column.quote), and give the lines for
-    the Notes tab on them. When it is closed there are none; and if Schwab doesn't answer (you aren't signed in, say), a
-    line printed says so, and the comparison is made without them."""
-    if not lisp_schwab.market_is_open():
-        return []
+def add_quotes_and_options(credentials_path, columns, who):
+    """Put in each stock's column, from Schwab, whether options on it are listed (column.has_options) and, while the market
+    is open, its quote (column.quote), and give the lines for the Notes tab on them. If Schwab doesn't answer (you aren't
+    signed in, say), a line printed says so, and the comparison is made without them."""
+    is_open = lisp_schwab.market_is_open()
     try:
         quotes = lisp_schwab.live_quotes(credentials_path, [column.ticker for column in columns], who)
     except LispError as problem:
         reason = str(problem).removeprefix(who + ": ")
-        print("%s: no live quotes, so no bids and asks: %s" % (who, reason))
-        return [("The market was open, but there are no live quotes: %s" % reason, "wrap")]
+        missing = "the bids and asks, or whether options are listed" if is_open else "whether options are listed"
+        print("%s: the sheet won't have %s: %s" % (who, missing, reason))
+        return [("Schwab didn't answer, so the sheet doesn't have %s: %s" % (missing, reason), "wrap")]
+    for column in columns:
+        if column.ticker in quotes:
+            column.has_options = quotes[column.ticker].optionable
+    if not is_open:
+        return []
     for column in columns:
         column.quote = quotes.get(column.ticker)
     without = [column.ticker for column in columns if not column.has_ask]
@@ -1117,6 +1195,8 @@ def compare_companies(credentials_path, companies, *options):
     path (the current folder, or the repository's data folder, if it is not given). The company is the first column,
     the median is of its peers alone, and the valuation ends with what the company would be worth at their median
     multiples. (comparable-companies lists the candidates.)
+    What the valuation rows take from the statements is of the last four quarters reported, whatever :period is. The last
+    row says whether options on the stock are listed (from Schwab).
     Returns the spreadsheet's address. You need to be signed in to Google: (google-login creds)."""
     who = "compare-companies"
     options = keyword_options(options, ["basis", "period", "kind", "prices", "estimates", "peers", "industry", "database",
@@ -1172,7 +1252,7 @@ def compare_companies(credentials_path, companies, *options):
         if len(from_fdic) < len(columns):
             notes.append(("The others' numbers are their holding companies' statements to the SEC: to compare all the "
                           "banks on the same footing, their Call Reports, give :source \"fdic\".", "wrap"))
-    market_notes = add_live_quotes(credentials_path, columns, who)
+    market_notes = add_quotes_and_options(credentials_path, columns, who)
     ask_notes, unpriced = [], columns
     if source == "auto" and any(column.has_ask for column in columns):
         ask_notes, unpriced = value_at_the_ask(columns)

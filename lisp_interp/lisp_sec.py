@@ -280,6 +280,14 @@ class ConceptFacts:
                     if fact_start is not None and abs((fact_start - start).days) <= slack]
         return latest_filed(matching)["val"] if matching else None
 
+    def flow_near(self, start, end, slack):
+        """The value for a period whose start and end are each within slack days of these."""
+        for days in sorted(range(-slack, slack + 1), key=abs):
+            value = self.flow(start, end + datetime.timedelta(days=days), slack)
+            if value is not None:
+                return value
+        return None
+
     def flow_alone(self, end, length):
         """The value for a period of about length days ending at end."""
         matching = [fact for start, fact in self.by_end.get(end, [])
@@ -307,6 +315,49 @@ class Period:
         self.previous_end = previous_end
         self.fiscal_year = fiscal_year
         self.fiscal_period = fiscal_period
+
+
+# A year and a quarter's dates are this many days from those a year earlier, at most: a fiscal year of 52 weeks is 364 days
+# and one of 53 weeks 371.
+A_YEAR = datetime.timedelta(days=365)
+YEAR_SLACK_DAYS = 7
+FOUR_QUARTERS = "four quarters"         # (the fiscal_period of FourQuarters)
+
+
+class FourQuarters(Period):
+    """The last four quarters reported, which end with a quarter after the latest fiscal year: that year, and the year to
+    date since, less the year to date a year before (which the latest 10-Q gives beside its own)."""
+
+    def __init__(self, year, quarter):
+        super().__init__(quarter.end, quarter.year_start, quarter.previous_end, quarter.fiscal_year, FOUR_QUARTERS)
+        self.year = year
+
+    def flow(self, concept):
+        """A flow over the four quarters. None if it can't be worked out: the concept isn't reported for the fiscal year
+        or since, as when the company has changed the concept it reports the line as. For an average number of shares,
+        the latest quarter's; a per-share amount isn't a sum of quarters', and is None."""
+        if "/" in (concept.unit or ""):
+            return None
+        since = concept.flow(self.year_start, self.end)
+        if concept.unit == "shares":
+            latest = concept.flow_alone(self.end, QUARTER_DAYS)
+            return since if latest is None else latest
+        year = concept.flow(self.year.year_start, self.year.end)
+        year_before = concept.flow_near(self.year_start - A_YEAR, self.end - A_YEAR, YEAR_SLACK_DAYS)
+        if since is None or (year is None and year_before is not None):
+            return None
+        return (year or 0.0) + since - (year_before or 0.0)         # (a line new this year has neither of the others)
+
+
+def last_four_quarters(facts):
+    """The last four quarters the company has reported, as a period: a FourQuarters, or, if it has reported no quarter since
+    its latest fiscal year, that year. None if the SEC has no fiscal year of it."""
+    years, quarters = fiscal_years(facts), fiscal_quarters(facts)
+    if not years:
+        return None
+    if not quarters or quarters[0].end <= years[0].end:
+        return years[0]
+    return FourQuarters(years[0], quarters[0])
 
 
 def main_periods(facts, forms, length):
@@ -380,6 +431,8 @@ def flow_value(concept, period):
     an average, not a sum, so a difference of two means nothing."""
     if period.fiscal_period == "FY":
         return concept.flow(period.year_start, period.end)
+    if period.fiscal_period == FOUR_QUARTERS:
+        return period.flow(concept)
     alone = concept.flow_alone(period.end, QUARTER_DAYS)
     if alone is not None:
         return alone

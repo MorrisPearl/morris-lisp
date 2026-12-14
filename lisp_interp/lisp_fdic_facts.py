@@ -143,6 +143,11 @@ def fact(report_date, value, kind):
     return entry
 
 
+def quarter_start(report_date):
+    """The first day of the quarter that ends on a report date (YYYYMMDD), as the SEC writes it."""
+    return datetime.date(int(report_date[:4]), int(report_date[4:6]) - MONTHS_PER_QUARTER + 1, 1).isoformat()
+
+
 def facts_from_reports(summed, name, shares=None):
     """The SEC-shaped facts of the summed Call Reports (see summed_reports) of a bank or holding company called name;
     shares, if given, are put in every period."""
@@ -153,7 +158,11 @@ def facts_from_reports(summed, name, shares=None):
             concepts[concept] = {"units": {"USD": values}}
     if shares:
         for concept, kind in SHARE_CONCEPTS:
-            concepts[concept] = {"units": {"shares": [fact(date, shares, kind) for date in sorted(summed)]}}
+            values = [fact(date, shares, kind) for date in sorted(summed)]
+            if kind == "income":
+                # (the average of each quarter alone too: unlike an amount, it isn't the year to date's less the quarter before's)
+                values += [dict(fact(date, shares, kind), start=quarter_start(date)) for date in sorted(summed)]
+            concepts[concept] = {"units": {"shares": values}}
     return {"cik": None, "entityName": name, "facts": {"us-gaap": concepts}, "source": "fdic"}
 
 

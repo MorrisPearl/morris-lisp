@@ -58,6 +58,18 @@ REPORTS = [
     report(10, "Epsilon Bank", "OK", "", "0", "", 150000),
 ]
 MUTUAL_CERTS = [9]
+NEW_BANK_CERT = 10                      # Epsilon Bank opened this year: it has no reports from last year
+
+
+def income_share(date):
+    """A report's income for the year to date, as a share of that of REPORT_DATE (three quarters of 2026): last year the
+    banks earned half as much a quarter, so the whole of 2025 is 4/3 of a half, and its first three quarters a half."""
+    return {REPORT_DATE: 1.0, "20251231": 0.5 * 4 / 3, "20250930": 0.5}[date]
+
+
+def latest_reports():
+    """The banks' latest reports, with their income over the last four quarters."""
+    return screen.latest_call_reports("creds.json", "test")
 
 # The SEC's companies with tickers: (cik, name, ticker, exchange), and what its frames have for each: state, assets,
 # stockholders' equity, goodwill, and shares.
@@ -101,7 +113,9 @@ def fake_fdic_records(credentials_path, dataset, params, who):
     if dataset == "financials" and params.get("limit") == 1:
         return [{"REPDTE": REPORT_DATE}]
     if dataset == "financials":
-        return [dict(r) for r in REPORTS]
+        date = params["filters"].split(":")[1]
+        return [dict(r, REPDTE=date, NETINC=r["NETINC"] * income_share(date), NTLNLS=r["NTLNLS"] * income_share(date))
+                for r in REPORTS if date == REPORT_DATE or r["CERT"] != NEW_BANK_CERT]
     if dataset == "institutions":
         return [{"CERT": c} for c in MUTUAL_CERTS]
     raise AssertionError("unexpected FDIC request: %s %s" % (dataset, params))
@@ -165,26 +179,34 @@ class BankScreenTestCase(LispTestCase):
 class TestBankGroups(BankScreenTestCase):
 
     def test_a_holding_companys_banks_are_added_up(self):
-        groups = {g.certs[0]: g for g in screen.bank_groups([dict(r) for r in REPORTS])}
+        groups = {g.certs[0]: g for g in screen.bank_groups(latest_reports())}
         alpha = groups[1]
         self.assertEqual(alpha.certs, [1, 2])
         self.assertEqual(alpha.assets, 1000000 * THOUSAND)
         self.assertEqual(alpha.state, "PA")
         self.assertEqual(groups[9].name, "Delta Savings Bank")      # (no holding company: the bank's own name)
 
-    def test_income_for_the_year_to_date_is_put_at_a_years_rate(self):
-        alpha = screen.bank_groups([dict(r) for r in REPORTS[:2]])[0]
-        # three quarters to September 30: net income of 0.75% of assets for them is 1% for a year
-        self.assertAlmostEqual(alpha.measures()["return-on-assets"], 0.0075 * 4 / 3)
+    def test_income_is_of_the_last_four_quarters(self):
+        groups = {g.certs[0]: g for g in screen.bank_groups(latest_reports())}
+        # three quarters at 0.25% of assets a quarter, and the last quarter of 2025 at half that
+        self.assertAlmostEqual(groups[1].measures()["return-on-assets"], 3 * 0.0025 + 0.5 * 0.0025)
+
+    def test_a_new_banks_income_is_put_at_a_years_rate(self):
+        groups = {g.certs[0]: g for g in screen.bank_groups(latest_reports())}
+        self.assertAlmostEqual(groups[NEW_BANK_CERT].measures()["return-on-assets"], 0.0075 * 4 / 3)
+
+    def test_a_december_report_is_the_four_quarters(self):
+        december = {"REPDTE": "20251231", "NETINC": 8.0}
+        self.assertEqual(screen.four_quarters_income(december, None, None)["NETINC"], 8.0)
 
     def test_a_bank_owned_abroad_is_foreign(self):
-        groups = {g.certs[0]: g for g in screen.bank_groups([dict(r) for r in REPORTS])}
+        groups = {g.certs[0]: g for g in screen.bank_groups(latest_reports())}
         self.assertTrue(groups[7].foreign)
         self.assertFalse(groups[1].foreign)
         self.assertFalse(groups[9].foreign)
 
     def test_warning_signs(self):
-        groups = {g.certs[0]: g for g in screen.bank_groups([dict(r) for r in REPORTS])}
+        groups = {g.certs[0]: g for g in screen.bank_groups(latest_reports())}
         self.assertEqual(groups[1].warnings(), [])
         # Beta: CRE (3% + 3% + 25% of assets on 11% of capital = 282%? no: 8% + 3% + 25% = 36% / 11% = 327%), the
         # allowance less than the noncurrent loans, noncurrent loans 3% of loans... and a loss

@@ -103,6 +103,24 @@ class TestFacts(unittest.TestCase):
         # the third quarter alone: the year to date at September less the year to date at June
         self.assertAlmostEqual(reported.values["net-income"][-1], 5.5 * (size_q3 * 3 / 4 - size_q2 * 2 / 4), places=6)
 
+    def test_every_quarter_has_the_shares(self):
+        facts = made_facts()
+        quarters = list(reversed(lisp_sec.chosen_periods(facts, {"period": "quarterly", "count": 4}, "test")))
+        reported = fm.Reported(facts, quarters, fm.templates()["bank"].items)
+        self.assertEqual(reported.values["shares-diluted"], [SHARES / 1e6] * 4)
+
+    def test_the_last_four_quarters_are_the_four_quarters_added_up(self):
+        facts = made_facts()
+        bank = fm.templates()["bank"]
+        quarters = lisp_sec.chosen_periods(facts, {"period": "quarterly", "count": 4}, "test")
+        by_quarter = fm.Reported(facts, quarters, bank.items).values
+        amounts = fc.FourQuartersAmounts(facts, bank)
+        self.assertEqual(amounts.end, datetime.date(2026, 9, 30))
+        self.assertAlmostEqual(amounts.value(lambda h, i: h.net_income[i]), sum(by_quarter["net-income"]), places=6)
+        self.assertAlmostEqual(amounts.value(lambda h, i: h.dividends[i]), -sum(by_quarter["dividends-paid"]), places=6)
+        self.assertEqual(amounts.value(lambda h, i: h.shares[i]), SHARES / 1e6)
+        self.assertEqual(amounts.from_the_year, [])
+
     def test_without_shares_there_are_no_share_lines(self):
         concepts = made_facts(shares=None)["facts"]["us-gaap"]
         self.assertNotIn("WeightedAverageNumberOfDilutedSharesOutstanding", concepts)
@@ -132,6 +150,7 @@ class FdicTestCase(LispTestCase):
                 (lisp_sec, "company_facts", fake_company_facts),
                 (fm, "company_industry", lambda creds, company, who: (6022, "State commercial banks")),
                 (lisp_schwab, "market_is_open", lambda: False),
+                (lisp_schwab, "api_get", lambda creds, path, who, parameters: {}),
                 (fm, "fed_funds_finder", lambda who: (lambda periods: (None, ""))),
                 (lisp_google, "google_workbook",
                  lambda creds, title, sheets: self.written.append((title, sheets)) or "https://sheet")):
@@ -231,6 +250,15 @@ class TestComparison(FdicTestCase):
         notes = self.notes()
         self.assertIn("ALPHA BCORP INC's numbers are the FDIC's Call Reports.", notes)
         self.assertIn(':source "fdic"', notes)              # (the others are the SEC's: how to put all on one footing)
+
+    def test_a_quarterly_comparison_has_a_price_to_earnings(self):
+        self.run_lisp('(compare-companies creds \'("ALPHA" 101) :source "fdic" :period "quarterly" :prices \'(20 20))')
+        _, tabs = self.written[-1]
+        cells, sheets = tabs[0]["cells"], Sheets(tabs)
+        values = {str(row[0][0]).split(" (")[0]: sheets.value(tabs[0]["name"], n, 1) for n, row in enumerate(cells) if row and row[0]}
+        self.assertEqual(values["Diluted shares, millions"], SHARES / 1e6)
+        self.assertGreater(values["Price / earnings per share of the last four quarters"], 0)
+        self.assertEqual(self.formula_errors(), [])
 
     def test_with_source_fdic_every_bank_is_the_fdics(self):
         self.run_lisp('(compare-companies creds \'("ALPHA" 101) :source "fdic" :prices #f)')

@@ -41,7 +41,10 @@ WARNING_SIGNS), and "warnings" counts those past the regulators' guide or a rule
   brokered: brokered deposits more than 10% of deposits
   loans/deposits: more loans than deposits
   thin capital: tangible equity less than 7% of tangible assets
-  losing money: a loss for the year to date
+  losing money: a loss over the last four quarters
+
+Income (and net charge-offs) are of the last four quarters reported. A Call Report's income is for the year to date, so
+that is last year's, and this year's to date, less last year's to the same date.
 
 mutual-banks lists the banks that have no stockholders -- owned, in effect, by their depositors -- and those held by a
 mutual holding company (MHC), which may have sold a minority of the bank's stock. When a mutual converts to stock, it
@@ -82,6 +85,8 @@ SUMMED_FIELDS = [
     "LNRECONS", "LNREMULT", "LNRENROT", "LNCOMRE",  # the commercial real estate of the concentration guidance
 ]
 CALL_REPORT_FIELDS = IDENTIFYING_FIELDS + SUMMED_FIELDS
+INCOME_FIELDS = ["NTLNLS", "NETINC", "NIM", "NONII", "NONIX"]      # those for the year to date
+FOUR_QUARTERS = "four quarters"         # (where a report keeps its income fields' amounts over the last four quarters)
 
 STATES = {"AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY",
           "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH",
@@ -125,6 +130,21 @@ def percent(fraction):
 # A holding company's banks, added up
 # ---------------------------------------------------------------------------
 
+def four_quarters_income(report, last_year, year_before):
+    """The income fields of a bank over the four quarters that end with `report`, its latest: {field: thousands of dollars}.
+    The other two are its reports of last December and of the same quarter a year before, or None if it made none (a new
+    bank): then its income since is put at a year's rate. A field that is missing is taken as 0."""
+    def amount(a_report, field):
+        return a_report.get(field) or 0
+
+    quarters = lisp_fdic.report_date(str(report["REPDTE"])).date.month // MONTHS_PER_QUARTER
+    if quarters == QUARTERS_PER_YEAR:
+        return {field: amount(report, field) for field in INCOME_FIELDS}
+    if last_year is None or year_before is None:
+        return {field: amount(report, field) * QUARTERS_PER_YEAR / quarters for field in INCOME_FIELDS}
+    return {field: amount(last_year, field) + amount(report, field) - amount(year_before, field) for field in INCOME_FIELDS}
+
+
 class BankGroup:
     """The banks of one holding company (or one bank that has none), from their latest Call Reports: their amounts
     added up, in dollars, and the measures of them."""
@@ -142,6 +162,7 @@ class BankGroup:
         self.certs = [int(r["CERT"]) for r in self.reports]
         self.report_date = lisp_fdic.report_date(str(largest["REPDTE"])).date
         self.amounts = {field: THOUSAND * sum(r.get(field) or 0 for r in self.reports) for field in SUMMED_FIELDS}
+        self.year_amounts = {field: THOUSAND * sum(r[FOUR_QUARTERS][field] for r in self.reports) for field in INCOME_FIELDS}
         self.ticker = self.exchange = None
         self.filer = None                   # the SEC's Filer of its ticker, if it has one
 
@@ -153,9 +174,8 @@ class BankGroup:
         return self.amount("ASSET")
 
     def annual(self, field):
-        """A year-to-date amount at a year's rate: the Call Report's income is for the year to date."""
-        quarters = self.report_date.month // MONTHS_PER_QUARTER
-        return self.amount(field) * QUARTERS_PER_YEAR / quarters
+        """An income field over the last four quarters."""
+        return self.year_amounts[field]
 
     @property
     def tangible_equity(self):
@@ -178,7 +198,7 @@ class BankGroup:
             "uninsured": ratio(self.amount("DEPUNINS"), self.amount("DEP")),
             "brokered": ratio(self.amount("BRO"), self.amount("DEP")),
             "loans-to-deposits": ratio(self.amount("LNLSGR"), self.amount("DEP")),
-            "efficiency": ratio(self.amount("NONIX"), self.amount("NIM") + self.amount("NONII")),
+            "efficiency": ratio(self.annual("NONIX"), self.annual("NIM") + self.annual("NONII")),
         }
 
     def warnings(self):
@@ -197,7 +217,7 @@ class BankGroup:
                  ("loans/deposits", past("loans-to-deposits", LOANS_TO_DEPOSITS_GUIDE)),
                  ("thin capital", m["tangible-equity-ratio"] is not None
                   and m["tangible-equity-ratio"] < TANGIBLE_EQUITY_GUIDE),
-                 ("losing money", self.amount("NETINC") < 0)]
+                 ("losing money", self.annual("NETINC") < 0)]
         return [name for name, shown in signs if shown]
 
 
@@ -212,14 +232,28 @@ def bank_groups(reports):
 
 
 def latest_call_reports(credentials_path, who):
-    """Every bank's latest Call Report: a list of dicts of CALL_REPORT_FIELDS."""
+    """Every bank's latest Call Report: a list of dicts of CALL_REPORT_FIELDS, each with its income over the last four
+    quarters as well, under FOUR_QUARTERS."""
     newest = lisp_fdic.fdic_records(credentials_path, "financials",
                                     {"fields": "REPDTE", "sort_by": "REPDTE", "sort_order": "DESC", "limit": 1}, who)
     if not newest:
         raise LispError("%s: the FDIC sent no Call Reports" % who)
-    date = str(newest[0]["REPDTE"])
-    return lisp_fdic.fdic_records(credentials_path, "financials",
-                                  {"filters": "REPDTE:%s" % date, "fields": ",".join(CALL_REPORT_FIELDS)}, who)
+    date = str(newest[0]["REPDTE"])                            # (YYYYMMDD)
+
+    def reports_of(date, fields):
+        return lisp_fdic.fdic_records(credentials_path, "financials",
+                                      {"filters": "REPDTE:%s" % date, "fields": ",".join(fields)}, who)
+
+    def income_by_bank(date):
+        return {report["CERT"]: report for report in reports_of(date, ["CERT", "REPDTE"] + INCOME_FIELDS)}
+
+    reports = reports_of(date, CALL_REPORT_FIELDS)
+    a_year_before = int(date[:4]) - 1
+    last_year = income_by_bank("%d1231" % a_year_before)
+    year_before = income_by_bank("%d%s" % (a_year_before, date[4:]))
+    for report in reports:
+        report[FOUR_QUARTERS] = four_quarters_income(report, last_year.get(report["CERT"]), year_before.get(report["CERT"]))
+    return reports
 
 
 # ---------------------------------------------------------------------------

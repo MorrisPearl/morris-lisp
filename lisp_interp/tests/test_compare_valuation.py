@@ -52,9 +52,9 @@ class TestAnOrdinaryCompanysValuation(ValuationTestCase):
     def test_the_valuation_is_at_the_bottom_below_the_ratios(self):
         labels = self.labels()
         self.assertGreater(labels.index("Valuation (at the share prices given)"), labels.index("Ratios"))
-        self.assertEqual(labels[-1], "Days in the period")
-        self.assertEqual(labels[-2], "PEG: price / earnings, over the growth of earnings per share in points (under 1 is "
-                                     "cheap for the growth)")
+        self.assertEqual(labels[-2:], ["Days in the period", "Listed options"])
+        self.assertEqual(labels[-3], "PEG: price / earnings, over the fiscal year's growth of earnings per share in points "
+                                     "(under 1 is cheap for the growth)")
 
     def test_market_value_and_enterprise_value(self):
         for column, price in ((1, 40.0), (2, 90.0)):
@@ -71,12 +71,12 @@ class TestAnOrdinaryCompanysValuation(ValuationTestCase):
             ebitda = operating + self.v("Depreciation (and amortization, if not reported apart)", column) \
                 + self.v("Amortization of intangible assets", column)
             free_cash_flow = self.v("Cash from operations", column) + self.v("Capital expenditures", column)
-            self.assertAlmostEqual(self.value("Enterprise value / a year's EBITDA", column, exact=False), enterprise / ebitda)
-            self.assertAlmostEqual(self.value("Enterprise value / a year's operating income", column, exact=False),
+            self.assertAlmostEqual(self.value("Enterprise value / four quarters' EBITDA", column, exact=False), enterprise / ebitda)
+            self.assertAlmostEqual(self.value("Enterprise value / four quarters' operating income", column, exact=False),
                                    enterprise / operating)
-            self.assertAlmostEqual(self.value("Enterprise value / a year's revenue", column, exact=False),
+            self.assertAlmostEqual(self.value("Enterprise value / four quarters' revenue", column, exact=False),
                                    enterprise / self.v("Revenue", column))
-            self.assertAlmostEqual(self.value("Enterprise value / a year's free cash flow", column, exact=False),
+            self.assertAlmostEqual(self.value("Enterprise value / four quarters' free cash flow", column, exact=False),
                                    enterprise / free_cash_flow)
 
     def test_the_price_multiples_and_yields(self):
@@ -88,7 +88,7 @@ class TestAnOrdinaryCompanysValuation(ValuationTestCase):
             cash_earnings = net_income + self.v("Depreciation (and amortization, if not reported apart)", column) \
                 + self.v("Amortization of intangible assets", column)
             self.assertAlmostEqual(self.value("Price / sales", column, exact=False), market / self.v("Revenue", column))
-            self.assertAlmostEqual(self.value("Price / a year's earnings per share", column, exact=False), price / eps)
+            self.assertAlmostEqual(self.value("Price / earnings per share of the last four quarters", column, exact=False), price / eps)
             self.assertAlmostEqual(self.value("Earnings yield", column, exact=False), eps / price)
             self.assertAlmostEqual(self.value("Price / cash earnings", column, exact=False), market / cash_earnings)
             free_cash_flow = self.v("Cash from operations", column) + self.v("Capital expenditures", column)
@@ -120,7 +120,7 @@ class TestAnOrdinaryCompanysValuation(ValuationTestCase):
     def test_peg_is_the_price_over_earnings_over_the_growth_in_points(self):
         for column in (1, 2):
             eps, before = self.v("Earnings per share, diluted", column), self.v("Earnings per share, diluted, the year before", column)
-            pe = self.value("Price / a year's earnings per share", column, exact=False)
+            pe = self.value("Price / earnings per share of the last four quarters", column, exact=False)
             self.assertAlmostEqual(self.value("PEG", column, exact=False), pe / ((eps / before - 1) * 100))
 
     def test_the_median_column_is_of_every_company_when_none_were_chosen(self):
@@ -132,14 +132,76 @@ class TestAnOrdinaryCompanysValuation(ValuationTestCase):
         self.assertEqual(len(cells["Comparison"][row]), 4)                   # (no column beside the median)
 
 
+class TestTheLastFourQuarters(ValuationTestCase):
+    """The companies' years are 2021 to 2023, with a quarter of 2024 added: the first three months, with the same of 2023."""
+
+    NOW, BEFORE, YEAR = 400.0, 250.0, 1210.0           # revenue: January to March 2024, the same of 2023, and 2023's
+
+    def with_a_quarter_of_2024(self, concepts=None):
+        """The made-up company's facts with a 10-Q of March 2024: of every flow (or only these concepts), NOW / YEAR of 2023's
+        for the quarter, and BEFORE / YEAR for the same quarter of 2023."""
+        facts = made_up_facts()
+        for concept, data in facts["facts"]["us-gaap"].items():
+            for unit, values in data["units"].items():
+                last = next(f for f in values if f["end"] == "2023-12-31")
+                if "start" not in last or (concepts is not None and concept not in concepts):
+                    continue
+                for year, share in ((2024, self.NOW / self.YEAR), (2023, self.BEFORE / self.YEAR)):
+                    values.append({"start": "%d-01-01" % year, "end": "%d-03-31" % year, "form": "10-Q", "filed": "2024-05-01",
+                                   "fy": 2024, "fp": "Q1", "accn": "q1-2024",
+                                   "val": 95e6 if unit == "shares" else last["val"] * share})
+        return facts
+
+    def compared(self, facts, options=""):
+        self.add("ABC", facts)
+        self.add("BIG", scaled(made_up_facts(), 2.0, "Big Co"))
+        self.compare(["ABC", "BIG"], ":prices '(40 90) " + options)
+
+    def four_quarters_value(self, label, column):
+        """A row's number in the section of the four quarters (the statements above have a row of the same name)."""
+        _, cells, sheets = self.worked()
+        rows = cells["Comparison"]
+        start = self.row(rows, "The last four quarters reported (what the valuation uses)")
+        return sheets.value("Comparison", start + self.row(rows[start:], label), column)
+
+    def test_the_year_and_the_quarter_since_less_the_same_quarter_a_year_before(self):
+        self.compared(self.with_a_quarter_of_2024())
+        self.assertAlmostEqual(self.value("Revenue", 1), self.YEAR)                        # (the statements are the year's)
+        self.assertAlmostEqual(self.four_quarters_value("Revenue", 1), self.YEAR + self.NOW - self.BEFORE)
+        share = (self.YEAR + self.NOW - self.BEFORE) / self.YEAR
+        net_income = self.value("Net income", 1) * share
+        self.assertAlmostEqual(self.four_quarters_value("Net income", 1), net_income)
+        self.assertAlmostEqual(self.value("Price / earnings per share of the last four quarters", 1, exact=False),
+                               40.0 / (net_income / 95.0))                                 # (the latest quarter's shares)
+        self.assertAlmostEqual(self.value("Price / sales", 1, exact=False), 40.0 * 95.0 / (self.YEAR * share))
+
+    def test_a_company_with_no_quarter_since_its_year_has_the_years_amounts(self):
+        self.compared(self.with_a_quarter_of_2024())
+        self.assertAlmostEqual(self.four_quarters_value("Revenue", 2), self.value("Revenue", 2))
+
+    def test_it_is_the_same_with_quarterly_statements(self):
+        self.compared(self.with_a_quarter_of_2024())
+        annual = self.value("Price / earnings per share of the last four quarters", 1, exact=False)
+        self.add("BIG", scaled(self.with_a_quarter_of_2024(), 2.0, "Big Co"))
+        self.compare(["ABC", "BIG"], ":prices '(40 90) :period \"quarterly\"")
+        self.assertAlmostEqual(self.value("Price / earnings per share of the last four quarters", 1, exact=False), annual)
+
+    def test_a_line_the_quarter_doesnt_give_is_the_years_and_the_notes_say_so(self):
+        self.compared(self.with_a_quarter_of_2024(concepts=("Revenues", "NetIncomeLoss", "OperatingIncomeLoss")))
+        self.assertAlmostEqual(self.four_quarters_value("Dividends paid", 1), self.value("Dividends paid", 1))
+        notes = "\n".join(self.labels("Notes"))
+        self.assertIn("ABC's amounts for the fiscal year are used where its latest reports don't give the line:", notes)
+        self.assertNotIn("BIG's amounts for the fiscal year", notes)
+
+
 class TestAMultipleThatMeansNothing(ValuationTestCase):
 
     def test_a_company_that_lost_money_has_no_price_to_earnings_but_a_negative_earnings_yield(self):
         self.add("ABC", made_up_facts())
         self.add("LOSS", scaled(made_up_facts(), 1.0, "Loss Co", {"NetIncomeLoss": -1.0}))
         self.compare(["ABC", "LOSS"], ":prices '(40 40)")
-        self.assertGreater(self.value("Price / a year's earnings per share", 1, exact=False), 0)
-        self.assertEqual(self.value("Price / a year's earnings per share", 2, exact=False), "")
+        self.assertGreater(self.value("Price / earnings per share of the last four quarters", 1, exact=False), 0)
+        self.assertEqual(self.value("Price / earnings per share of the last four quarters", 2, exact=False), "")
         self.assertLess(self.value("Earnings yield", 2, exact=False), 0)
         self.assertEqual(self.value("PEG", 2, exact=False), "")
         self.assertEqual(self.value("Price / cash earnings", 2, exact=False) == "" or
@@ -156,7 +218,7 @@ class TestAMultipleThatMeansNothing(ValuationTestCase):
         self.compare(["ABC", "FALL"], ":prices '(40 40)")
         self.assertGreater(self.value("PEG", 1, exact=False), 0)
         self.assertEqual(self.value("PEG", 2, exact=False), "")
-        self.assertGreater(self.value("Price / a year's earnings per share", 2, exact=False), 0)
+        self.assertGreater(self.value("Price / earnings per share of the last four quarters", 2, exact=False), 0)
 
 
 class TestABanksValuation(ValuationTestCase):
@@ -196,7 +258,7 @@ class TestABanksValuation(ValuationTestCase):
             self.assertAlmostEqual(self.value("Price / tangible book value", column, exact=False), market / tangible)
             self.assertAlmostEqual(self.value("Return on tangible common equity", column, exact=False), to_common / tangible)
             self.assertAlmostEqual(self.value("Price / book value", column, exact=False), market / equity)
-            self.assertAlmostEqual(self.value("Market value / a year's profit before credit losses", column, exact=False),
+            self.assertAlmostEqual(self.value("Market value / four quarters' profit before credit losses", column, exact=False),
                                    market / self.v("Profit before credit losses", column))
             self.assertAlmostEqual(self.value("Market value / deposits", column, exact=False), market / self.v("Deposits", column))
             self.assertAlmostEqual(self.value("Shareholder yield", column, exact=False),
@@ -218,7 +280,7 @@ class TestAnInsurersValuation(ValuationTestCase):
             tangible = equity - self.value("Goodwill", column) - self.value("Intangible assets", column)
             self.assertAlmostEqual(self.value("Tangible book value, millions", column, exact=False), tangible)
             self.assertAlmostEqual(self.value("Price / tangible book value", column, exact=False), market / tangible)
-            self.assertAlmostEqual(self.value("Market value / a year's premiums earned", column, exact=False),
+            self.assertAlmostEqual(self.value("Market value / four quarters' premiums earned", column, exact=False),
                                    market / self.value("Premiums earned", column))
             self.assertAlmostEqual(self.value("Price / book value", column, exact=False), market / equity)
 
@@ -396,9 +458,9 @@ class TestChoosingPeers(PeersTestCase):
         _, cells, _ = self.worked()
         by_label = {str(r[0][0]): r for r in cells["Comparison"] if r and r[0]}
         width = len(cells["Comparison"][2])
-        self.assertIsNotNone(by_label["Price / sales (market value / a year's revenue)"][width - 1])
+        self.assertIsNotNone(by_label["Price / sales (market value / four quarters' revenue)"][width - 1])
         self.assertIsNone(by_label["Gross margin"][width - 1])
-        self.assertIsNone(by_label["Dividend yield (a year's dividends paid / market value)"][width - 1])
+        self.assertIsNone(by_label["Dividend yield (four quarters' dividends paid / market value)"][width - 1])
 
     def test_what_the_target_would_be_worth_at_the_peers_median_multiples(self):
         self.compare(["ABC"], ":peers 3")
@@ -406,13 +468,13 @@ class TestChoosingPeers(PeersTestCase):
         median = lambda label: self.value(label, 5, exact=False)
         shares = self.value("Diluted shares, millions", 1)
         eps = self.value("Earnings per share, diluted", 1)
-        self.assertAlmostEqual(self.value("At the peers' median price / earnings", 1), median("Price / a year's earnings per share") * eps)
+        self.assertAlmostEqual(self.value("At the peers' median price / earnings", 1), median("Price / earnings per share of the last four quarters") * eps)
         ebitda = self.value("Operating income", 1) + self.value("Depreciation (and amortization, if not reported apart)", 1) \
             + self.value("Amortization of intangible assets", 1)
         debt = self.value("Current debt", 1) + self.value("Long-term debt", 1)
         cash = self.value("Cash and equivalents", 1) + self.value("Short-term investments", 1)
         self.assertAlmostEqual(self.value("At the peers' median enterprise value / EBITDA", 1),
-                               (median("Enterprise value / a year's EBITDA") * ebitda - debt + cash) / shares)
+                               (median("Enterprise value / four quarters' EBITDA") * ebitda - debt + cash) / shares)
         self.assertAlmostEqual(self.value("At the peers' median price / book value", 1),
                                median("Price / book value") * self.value("Stockholders' equity (with minority interests)", 1) / shares)
         implied = [self.value(label, 1) for label in (

@@ -520,6 +520,7 @@ CELL_STYLES = {
     "input-formula": {"backgroundColor": PALE_YELLOW},                      # one to change that is a formula: black
     "link": {"textFormat": {"foregroundColor": GREEN}},                     # a cell that is another tab's
     "forecast": {"backgroundColor": PALE_GREY},
+    "right": {"horizontalAlignment": "RIGHT"},                             # (a word in a column of numbers)
     "wrap": {"wrapStrategy": "WRAP", "verticalAlignment": "TOP"},
     "money": {"numberFormat": {"type": "NUMBER", "pattern": "#,##0.0;(#,##0.0)"}},
     "percent": {"numberFormat": {"type": "PERCENT", "pattern": "0.0%"}},

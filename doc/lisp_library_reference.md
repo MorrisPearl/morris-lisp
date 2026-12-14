@@ -768,13 +768,15 @@ Without Schwab, the banks that don't file with the SEC have no names to be match
 more than 300% of total risk-based capital), `construction` (more than 100%), `reserves` (an allowance smaller than the
 noncurrent loans), `nonperforming` (noncurrent loans and foreclosed real estate more than 3% of loans and foreclosed real
 estate), `uninsured` (more than half of deposits), `brokered` (more than 10% of deposits), `loans/deposits` (more loans than
-deposits), `thin capital` (tangible equity less than 7% of tangible assets), and `losing money` (a loss for the year to date).
-Income in a Call Report is for the year to date; it is put at a year's rate here.
+deposits), `thin capital` (tangible equity less than 7% of tangible assets), and `losing money` (a loss over the last four quarters).
+Income and net charge-offs are of **the last four quarters reported**: a Call Report's are for the year to date, so they are last
+year's, plus this year's to date, less last year's to the same date. (A bank that has opened since then has its income put at a
+year's rate.)
 
 #### `(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states s :all #f :quotes #t :database d])`
 The holding companies with banks of from `:least-assets` to `:most-assets` dollars in all whose stock trades, cheapest first by
 price to tangible book: a table of `ticker`, `name`, `state`, `assets ($M)`, `market cap ($M)`, `price`,
-`price/tangible book`, `price/earnings` (on the banks' net income for the year to date, at a year's rate), `return on assets
+`price/tangible book`, `price/earnings` (on the banks' net income over the last four quarters), `return on assets
 %`, `return on tangible equity %`, `tangible equity/assets %`, `nonperforming %`, `reserves/noncurrent %`, `net charge-offs
 %`, `CRE/capital %`, `construction/capital %`, `uninsured deposits %`, `brokered deposits %`, `loans/deposits %`, `efficiency
 %` (noninterest expense over revenue), `warnings` (how many signs) and `warning signs` (which), `book from`, `SEC` (1 if the
@@ -3957,16 +3959,21 @@ the quotes above for comparison. You need to be signed in to Schwab (`schwab-log
 there are no quotes, and the sheet is made without them. The sheet doesn't update itself: run it again for new quotes.
 
 **The valuation rows,** at the bottom of the sheet, are formulas of the rows above them, so a price or a share count can be
-changed and everything follows. A **multiple** is empty where its denominator is not above 0 (a company that lost money has no
-price over earnings: a negative one means nothing); a **yield** is the inverse, and is not empty. A year's flows are a quarter's
-times 365 over its days.
+changed and everything follows. What a company earns, sells, and pays out is of **the last four quarters it has reported**,
+whatever `:period` the statements above are of: the fiscal year, plus the year to date since, less the year to date a year before.
+A section above the valuation, "The last four quarters reported", has the amounts, the day the four quarters end, the latest
+quarter's diluted shares, and earnings per share; if the latest reports don't give a line (some companies report a few, such as
+amortization, only once a year), the fiscal year's is used, and the Notes tab says so. What a company owns and owes -- book value,
+debt, cash, deposits -- is at the end of the period at the top of the sheet, so `:period "quarterly"` gives the most recent
+valuation of all. A **multiple** is empty where its denominator is not above 0 (a company that lost money has no
+price over earnings: a negative one means nothing); a **yield** is the inverse, and is not empty.
 
 | For | The rows |
 |---|---|
-| Every company | The share price; the **market value** of the shares (price times diluted shares); price over earnings, and the **earnings yield** (a year's earnings per share over the price) |
-| An ordinary company | **Enterprise value** (market value plus debt, less cash and short-term investments: what the whole business is priced at, whoever finances it) over a year's EBITDA, operating income (EBIT), revenue, and free cash flow; **price over sales**, over **cash earnings** (net income plus depreciation and amortization: for a REIT, close to price over funds from operations, FFO); the **free cash flow yield**; the **dividend**, **buyback**, and **shareholder yield** (dividends and buybacks over market value); price over book value and over **tangible book value** (without goodwill and intangibles); the **return on invested capital** (a year's operating income after taxes over the plant, goodwill, intangibles, receivables, and inventory, less payables, that the business uses) and enterprise value over that capital; and, for annual periods, **PEG** |
-| A bank | Price over book value and over **tangible book value** (its tangible common equity: without preferred stock, minority interests, goodwill, and intangibles); the **return on tangible common equity**; market value over a year's **profit before credit losses**, and over its **deposits**; the dividend, buyback, and shareholder yields. (Its debt is its raw material, so it has no enterprise value.) |
-| An insurer | Price over book value and over tangible book value; market value over a year's **premiums earned**; the dividend, buyback, and shareholder yields |
+| Every company | The share price; the **market value** of the shares (price times the latest quarter's diluted shares); price over earnings, and the **earnings yield** (four quarters' earnings per share over the price) |
+| An ordinary company | **Enterprise value** (market value plus debt, less cash and short-term investments: what the whole business is priced at, whoever finances it) over four quarters' EBITDA, operating income (EBIT), revenue, and free cash flow; **price over sales**, over **cash earnings** (net income plus depreciation and amortization: for a REIT, close to price over funds from operations, FFO); the **free cash flow yield**; the **dividend**, **buyback**, and **shareholder yield** (dividends and buybacks over market value); price over book value and over **tangible book value** (without goodwill and intangibles); the **return on invested capital** (four quarters' operating income after taxes over the plant, goodwill, intangibles, receivables, and inventory, less payables, that the business uses) and enterprise value over that capital; and, for annual periods, **PEG** |
+| A bank | Price over book value and over **tangible book value** (its tangible common equity: without preferred stock, minority interests, goodwill, and intangibles); the **return on tangible common equity**; market value over four quarters' **profit before credit losses**, and over its **deposits**; the dividend, buyback, and shareholder yields. (Its debt is its raw material, so it has no enterprise value.) |
+| An insurer | Price over book value and over tangible book value; market value over four quarters' **premiums earned**; the dividend, buyback, and shareholder yields |
 | With `:estimates` | Earnings per share expected for the next two fiscal years; the growth they say; price over each (the forward price over earnings); the forward PEG |
 
 A multiple is only as comparable as the companies: a company that grows faster, or earns more on its capital, deserves a higher
@@ -4002,8 +4009,10 @@ company above or below its peers, not whether it should.
 **The sheet.** With `:basis "none"` the `Comparison` tab has the numbers themselves, in blue. With a basis it has **formulas**
 -- each amount over the basis, such as `='As reported'!B9/'As reported'!B$8` -- and a second tab, `As reported`, has the
 numbers in millions (in blue) and the ratios; change a number there and the comparison follows. Either way the last column is the
-**median** of the companies: what is typical, in every row of percentages and ratios. The last row is the days in the period,
-which the ratios use to make a quarter's flows a year's. The `Notes` tab lists the companies, their
+**median** of the companies: what is typical, in every row of percentages and ratios. The last two rows are the days in the period,
+which the ratios use to make a quarter's flows a year's, and **Listed options**: "yes" if options on the stock trade on an
+exchange, "no" if they don't (from Schwab, whether or not the market is open; empty if you aren't signed in, or Schwab doesn't
+know the stock). The `Notes` tab lists the companies, their
 industries and periods, where the share prices came from, and (with `:peers`) how the peers were chosen.
 
 **The rows.** The ordinary company's: revenue, cost of revenue, gross profit, research, selling, general and administrative,

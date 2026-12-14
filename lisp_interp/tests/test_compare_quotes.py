@@ -32,15 +32,16 @@ class QuotesTestCase(ValuationTestCase):
     def setUp(self):
         super().setUp()
         self.quotes = {"ABC": quote(39.5, 300, 40.0, 1200, 39.8), "BIG": quote(89.0, 100, 90.0, 7000, 89.5)}
-        for patcher in (mock.patch.object(lisp_schwab, "new_york_now", lambda: NOW),
-                        mock.patch.object(lisp_schwab, "api_get", self.schwab_answer)):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.optionable = {"ABC": True, "BIG": False}
+        patcher = mock.patch.object(lisp_schwab, "new_york_now", lambda: NOW)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.add("ABC", made_up_facts())
         self.add("BIG", scaled(made_up_facts(), 2.0, "Big Co"))
 
     def schwab_answer(self, credentials_path, path, who, parameters):
-        return {symbol: {"quote": self.quotes[symbol]} for symbol in parameters["symbols"].split(",") if symbol in self.quotes}
+        return {symbol: {"quote": self.quotes[symbol], "reference": {"optionable": self.optionable.get(symbol)}}
+                for symbol in parameters["symbols"].split(",") if symbol in self.quotes}
 
     def notes(self):
         return "\n".join(self.labels("Notes"))
@@ -67,10 +68,12 @@ class TestTheQuotesAtTheTop(QuotesTestCase):
         self.assertEqual(ask_row[2][0], "='As reported'!C7")
         self.assertEqual(self.value("Share price", 2, exact=False), 90.0)
 
-    def test_the_days_in_the_period_are_the_last_row(self):
-        self.compare(["ABC", "BIG"])
-        self.assertEqual(self.labels()[-1], "Days in the period")
-        self.assertEqual(self.value("Days in the period", 1), 365.0)
+    def test_the_days_in_the_period_and_the_listed_options_are_the_last_rows(self):
+        for options in ("", ':basis "revenue"'):
+            self.compare(["ABC", "BIG"], options)
+            self.assertEqual(self.labels()[-2:], ["Days in the period", "Listed options"])
+            self.assertEqual(self.value("Days in the period", 1), 365.0)
+            self.assertEqual([self.value("Listed options", column) for column in (1, 2)], ["yes", "no"])
 
 
 class TestTheValuationAtTheAsk(QuotesTestCase):
@@ -84,7 +87,7 @@ class TestTheValuationAtTheAsk(QuotesTestCase):
             self.assertAlmostEqual(self.value("Share price", column, exact=False), ask)
             self.assertAlmostEqual(self.value("Market value of the shares", column, exact=False), market)
             self.assertAlmostEqual(self.value("Price / sales", column, exact=False), market / self.value("Revenue", column))
-            self.assertAlmostEqual(self.value("Price / a year's earnings per share", column, exact=False),
+            self.assertAlmostEqual(self.value("Price / earnings per share of the last four quarters", column, exact=False),
                                    ask / self.value("Earnings per share, diluted", column))
         self.assertIn("Share prices: the ask prices at the top of the sheet", self.notes())
 
@@ -135,11 +138,11 @@ class TestTheValuationAtTheAsk(QuotesTestCase):
 
 class TestWithoutQuotes(QuotesTestCase):
 
-    def test_when_the_market_is_closed_schwab_isnt_asked_and_there_is_no_section(self):
+    def test_when_the_market_is_closed_there_is_no_section_but_the_listed_options_are_there(self):
         self.market_open = False
         self.make_database([("ABC", "Software", 10e9, 50.0), ("BIG", "Software", 20e9, 70.0)])
-        with mock.patch.object(lisp_schwab, "api_get", side_effect=AssertionError("Schwab was asked")):
-            self.compare(["ABC", "BIG"])
+        self.compare(["ABC", "BIG"])
+        self.assertEqual([self.value("Listed options", column) for column in (1, 2)], ["yes", "no"])
         self.assertNotIn("Ask price", self.labels())
         self.assertEqual(self.value("Share price", 1), 50.0)
         self.assertEqual(self.written[-1][1][0]["frozen_rows"], 5)
@@ -150,9 +153,10 @@ class TestWithoutQuotes(QuotesTestCase):
         with mock.patch.object(lisp_schwab, "api_get", side_effect=refused), \
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out:
             self.compare(["ABC", "BIG"])
-        self.assertIn("compare-companies: no live quotes, so no bids and asks: sign in to Schwab again", out.getvalue())
+        self.assertIn("compare-companies: the sheet won't have the bids and asks, or whether options are "
+                      "listed: sign in to Schwab again", out.getvalue())
         self.assertEqual(self.value("Share price", 1), 50.0)
-        self.assertIn("The market was open, but there are no live quotes", self.notes())
+        self.assertIn("Schwab didn't answer, so the sheet doesn't have the bids and asks", self.notes())
 
 
 class TestWhichQuotesAreReal(unittest.TestCase):

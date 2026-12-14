@@ -53,6 +53,7 @@ class CompareTestCase(LispTestCase):
                         mock.patch.object(lisp_financial_peers, "database_folders", lambda: [self.data_folder]),
                         mock.patch.object(lisp_fdic_facts, "fdic_company", self.fdic_company),
                         mock.patch.object(lisp_schwab, "market_is_open", lambda: self.market_open),
+                        mock.patch.object(lisp_schwab, "api_get", self.schwab_answer),
                         mock.patch.object(fc, "today", lambda: datetime.date(2024, 6, 1)),
                         mock.patch.object(lisp_google, "google_workbook",
                                           lambda creds, title, sheets: self.written.append((title, sheets)) or "https://sheet")):
@@ -67,6 +68,9 @@ class CompareTestCase(LispTestCase):
         if str(company) not in self.fdic_banks:
             raise lisp_core.LispError("%s: the FDIC has no bank for %s" % (who, company))
         return self.fdic_banks[str(company)]
+
+    def schwab_answer(self, credentials_path, path, who, parameters):
+        return {}                                # (Schwab knows none of the stocks)
 
     def facts_of(self, company):
         ticker = str(company)
@@ -362,5 +366,5 @@ class TestQuarterly(CompareTestCase):
         assets = sheets.value("Comparison", self.row(cells, "Total assets"), 1)
         self.assertAlmostEqual(sheets.value("Comparison", self.row(cells, "Return on assets (a year's net income / assets)"), 1),
                                net_income * 365 / 92 / assets)
-        self.assertEqual(cells[-1][0][0], "Days in the period")                        # (the last row)
-        self.assertIn("(a quarter's times 365 over its days, the last row)", "\n".join(row[0][0] for row in tabs["Notes"] if row and row[0]))
+        self.assertEqual([row[0][0] for row in cells[-2:]], ["Days in the period", "Listed options"])        # (the last rows)
+        self.assertIn("(a quarter's times 365 over its days, at the bottom)", "\n".join(row[0][0] for row in tabs["Notes"] if row and row[0]))
