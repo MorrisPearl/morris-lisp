@@ -50,6 +50,7 @@ including the ones its table leaves out; (schwab-get creds path) gets them.
 """
 
 import base64
+import collections
 import datetime
 import importlib.util
 import json
@@ -550,6 +551,56 @@ def quoted_in_market_hours(quote):
         return False
     when = datetime.datetime.fromtimestamp(milliseconds / MILLISECONDS_PER_SECOND, MARKET_TIME_ZONE)
     return when.weekday() < SATURDAY and MARKET_OPENS <= when.time() < MARKET_CLOSES
+
+
+def new_york_now():
+    return datetime.datetime.now(MARKET_TIME_ZONE)
+
+
+def market_is_open():
+    """Whether it is now 9:30 to 4, New York time, on a weekday. (On a holiday too: but then no quote is today's, so
+    live_quotes has no bids and asks.)"""
+    now = new_york_now()
+    return now.weekday() < SATURDAY and MARKET_OPENS <= now.time() < MARKET_CLOSES
+
+
+# A stock's bid and ask now, with the number of shares wanted and offered at them, and the price it last traded at.
+LiveQuote = collections.namedtuple("LiveQuote", "bid bid_size ask ask_size last")
+WIDEST_REAL_QUOTE = 2.0                 # an ask more than this many times the bid is a placeholder (0.0001 and 2,000), not an offer
+
+
+def quote_stands(quote):
+    """Whether a Schwab quote, asked for while the market is open, has a real bid and ask: posted today, with shares on
+    both sides, and not the placeholders of before the open. Unlike quoted_in_market_hours, it takes one posted before the
+    open: an over-the-counter stock's often is, and stands until the dealer changes it."""
+    milliseconds = quote.get("quoteTime")
+    bid, ask = (first_number(quote, name) or 0 for name in ("bidPrice", "askPrice"))
+    if not isinstance(milliseconds, (int, float)) or not quote.get("bidSize") or not quote.get("askSize"):
+        return False
+    posted = datetime.datetime.fromtimestamp(milliseconds / MILLISECONDS_PER_SECOND, MARKET_TIME_ZONE)
+    return posted.date() == new_york_now().date() and bid > 0 and 0 < ask <= WIDEST_REAL_QUOTE * bid
+
+
+def live_quotes(credentials_path, symbols, who):
+    """The stocks' quotes now: {symbol: LiveQuote}, for those Schwab knows. The bid and ask, and their sizes, are None if
+    nobody is quoting the stock, and the last price None if Schwab has none. For while the market is open."""
+    quotes = {}
+    for start in range(0, len(symbols), QUOTES_AT_ONCE):
+        asked = symbols[start:start + QUOTES_AT_ONCE]
+        answer = api_get(credentials_path, "/marketdata/v1/quotes", who,
+                         {"symbols": ",".join(market_data_symbol(s) for s in asked), "fields": "quote"}) or {}
+        for symbol in asked:
+            quote = (answer.get(market_data_symbol(symbol)) or {}).get("quote")
+            if not quote:
+                continue
+            last = first_number(quote, "lastPrice", "closePrice")
+            last = float(last) if last and last > 0 else None
+            if quote_stands(quote):
+                quotes[symbol] = LiveQuote(float(quote["bidPrice"]), float(quote["bidSize"]),
+                                           float(quote["askPrice"]), float(quote["askSize"]), last)
+            else:
+                quotes[symbol] = LiveQuote(None, None, None, None, last)
+    return quotes
 
 
 def schwab_day(text):

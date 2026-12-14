@@ -18,10 +18,14 @@ With a basis there are two tabs besides the Notes: "Comparison", which is formul
 and "As reported", the numbers from the SEC in millions (blue), which they refer to, with the ratios. Without a
 basis the numbers are on the "Comparison" tab itself.
 
+While the market is open, a section at the top, below the companies' names, has each stock's QUOTE from Schwab -- the bid, the
+ask, and how many shares are wanted and offered at them -- and the valuation is at the ask, what buying the stock now would cost.
+
 At the bottom of the sheet are the VALUATION rows (lisp_financial_compare_valuation.py): what the market pays for each
 company, against what it earns, owns, and pays out -- market value, enterprise value, and the multiples and yields they
 make. They need share prices, which :prices says where to get: a list of them, #t for Alpha Vantage's latest, or (the
-default) the closing prices in the table stock_returns of the database financial_data.db, when it has them all.
+default) the asks, while the market is open, and otherwise the closing prices in the table stock_returns of the database
+financial_data.db, when it has them all. The last row is the days in the period, which makes a quarter's flows a year's.
 :estimates adds what analysts expect the companies to earn (and the forward P/E that makes).
 
 :peers chooses the companies to compare with: given one company, it finds those in its industry, in the table
@@ -41,6 +45,7 @@ import lisp_financial_compare_valuation as valuation
 import lisp_financial_model as model
 import lisp_financial_peers as peers_module
 import lisp_google
+import lisp_schwab
 import lisp_sec
 
 COMPARISON, AS_REPORTED, NOTES = "Comparison", "As reported", "Notes"
@@ -48,6 +53,7 @@ BASES = ("none", "revenue", "assets")
 LABEL_WIDTH = 330
 COMPANY_WIDTH = 105
 FIRST_COMPANY_COLUMN = 1               # (column A has the labels)
+COMPANY_ROW = 3                        # the sheet row (counted from 1) of the companies' names, below the title and the units
 MOST_COMPANIES = 40
 DEFAULT_PEERS = 5                      # :peers #t
 MOST_PEERS = 15
@@ -310,6 +316,14 @@ INSURER_ROWS = [
 
 ROWS = {"general": GENERAL_ROWS, "bank": BANK_ROWS, "insurer": INSURER_ROWS}
 
+# The rows of the quotes at the top, while the market is open: (key, label, the field of a lisp_schwab.LiveQuote, format).
+QUOTE_ROWS = [
+    ("bid", "Bid price", "bid", "per-share"),
+    ("bid-size", "Bid size, shares", "bid_size", "count"),
+    ("ask", "Ask price", "ask", "per-share"),
+    ("ask-size", "Ask size, shares", "ask_size", "count"),
+]
+
 IMPLIED_KINDS = ("implied", "implied-median", "implied-gap")
 BASIS_NAMES = {"general": "revenue", "bank": "net revenue (net interest income plus noninterest income)",
                "insurer": "total revenues"}
@@ -330,6 +344,8 @@ class CompanyColumn:
         self.name = facts.get("entityName") or self.ticker
         self.note = data.note           # (where its numbers came from, if not the SEC: its banks' Call Reports)
         self.market = {}                # what the market gives (a number for each of the keys): the price, analysts' estimates
+        self.quote = None               # its lisp_schwab.LiveQuote, while the market is open
+        self.at_the_ask = False         # whether its price is that quote's ask
         sic, self.industry = data.sic, data.description
         guess = model.kind_for_industry(sic)
         self.industry_kind = "general" if guess == "asset-manager" else guess
@@ -373,6 +389,10 @@ class CompanyColumn:
     def price(self):
         return self.market.get("price")
 
+    @property
+    def has_ask(self):
+        return self.quote is not None and self.quote.ask is not None
+
     def value(self, row):
         """The value of a "money" or "absolute" row for this company: a number, or None."""
         if row[1] in self.market:
@@ -402,24 +422,39 @@ class Comparison:
         self.rows = list(ROWS[kind])
         self.valued = all(column.price is not None for column in columns)         # (the market's rows need every price)
         if self.valued:
-            self.rows += valuation.rows_for(kind, period, estimates, peers)
+            self.rows += valuation.rows_for(kind, period, estimates, peers, any(column.at_the_ask for column in columns))
         self.count = len(columns)
-        self.first_data_row = 0
+        self.quoted = any(column.has_ask for column in columns)                  # (the quotes are at the top)
+        self.quoted_at = lisp_schwab.new_york_now()
+        self.row_of = {}                         # the sheet row number (counted from 1) of each key
+        self.header_count = self.place_header()
         self.layout = self.layout_rows()
 
     # --- where things are
 
+    def place_header(self):
+        """Put the rows of the header below the companies' names in row_of -- the quotes (a section, with a blank line
+        after it), if there are any, the end of the period, and the fiscal period -- and give the number of rows the
+        header has."""
+        position = COMPANY_ROW + 1
+        if self.quoted:
+            self.row_of["quotes"] = position
+            for key, _, _, _ in QUOTE_ROWS:
+                position += 1
+                self.row_of[key] = position
+            position += 2                            # (a blank line)
+        self.row_of["period-end"] = position
+        self.row_of["fiscal-period"] = position + 1
+        return position + 1
+
     def layout_rows(self):
-        """The rows of the tabs below the header: a list of (the row, or None for a blank line), and the sheet row
-        number (counted from 1) of each key. The header is the five rows 1-5, a blank 6; the days, a row of its own."""
-        lines = [("days",)]
-        lines += self.rows
-        self.row_of = {}
+        """The rows of the tabs below the header and a blank line: a list of (the row, or None for a blank line); their
+        sheet row numbers are put in row_of. The days in the period are the last row."""
         self.implied_keys = []                       # the rows of what the target would be worth, in order
-        position = 7
+        position = self.header_count + 2
         result = []
-        for row in lines:
-            if row[0] == "section" and result:
+        for row in self.rows + [("days",)]:
+            if row[0] in ("section", "days") and result:
                 result.append(None)
                 position += 1
             result.append(row)
@@ -453,21 +488,47 @@ class Comparison:
 
     # --- the header
 
-    def header(self, title_text, units_text, with_median):
-        width = self.width
-        rows = [[None] * width for _ in range(5)]
+    def header(self, title_text, units_text, with_median, quotes_tab=None):
+        """The rows at the top of a tab. `quotes_tab`: the (quoted) name of the tab whose quotes this one's are links to;
+        without it they are the numbers."""
+        rows = [[None] * self.width for _ in range(self.header_count)]
         rows[0][0] = (title_text, ("title",))
         rows[1][0] = (units_text, ("italic",))
-        rows[2][0], rows[3][0], rows[4][0] = ("Company", ("bold",)), ("Period ends", ()), ("Fiscal period, currency", ())
+        companies = rows[COMPANY_ROW - 1]
+        period_ends, fiscal_periods = rows[self.row_of["period-end"] - 1], rows[self.row_of["fiscal-period"] - 1]
+        companies[0], period_ends[0], fiscal_periods[0] = ("Company", ("bold",)), ("Period ends", ()), ("Fiscal period, currency", ())
         for j, column in enumerate(self.columns):
-            rows[2][FIRST_COMPANY_COLUMN + j] = ("%s (%s)" % (column.name, column.ticker), ("header", "wrap"))
-            rows[3][FIRST_COMPANY_COLUMN + j] = (column.period.end, ("date",))
-            rows[4][FIRST_COMPANY_COLUMN + j] = ("%s, %s" % (column.label, column.currency), ("italic",))
+            companies[FIRST_COMPANY_COLUMN + j] = ("%s (%s)" % (column.name, column.ticker), ("header", "wrap"))
+            period_ends[FIRST_COMPANY_COLUMN + j] = (column.period.end, ("date",))
+            fiscal_periods[FIRST_COMPANY_COLUMN + j] = ("%s, %s" % (column.label, column.currency), ("italic",))
         if with_median:
-            rows[2][self.median_index] = ("Peers' median" if self.peers else "Median", ("header", "wrap"))
+            companies[self.median_index] = ("Peers' median" if self.peers else "Median", ("header", "wrap"))
             if self.peers:
-                rows[2][self.median_index + 1] = ("%s vs the peers' median" % self.columns[0].ticker, ("header", "wrap"))
+                companies[self.median_index + 1] = ("%s vs the peers' median" % self.columns[0].ticker, ("header", "wrap"))
+        if self.quoted:
+            self.add_quotes(rows, quotes_tab)
         return rows
+
+    def add_quotes(self, rows, quotes_tab):
+        """Put the section of quotes in the header's rows: each company's bid and ask, and their sizes (empty for a stock
+        nobody is quoting)."""
+        rows[self.row_of["quotes"] - 1] = self.section_row(
+            "Quotes (Schwab, %s New York time)" % self.quoted_at.strftime("%Y-%m-%d %H:%M"))
+        for key, label, field, number_format in QUOTE_ROWS:
+            row = rows[self.row_of[key] - 1]
+            row[0] = (label, ())
+            for j, column in enumerate(self.columns):
+                if not column.has_ask:
+                    continue
+                if quotes_tab:
+                    cell = ("=%s!%s%d" % (quotes_tab, self.column_letter(j), self.row_of[key]), ("link", number_format))
+                else:
+                    cell = (getattr(column.quote, field), ("data", number_format))
+                row[FIRST_COMPANY_COLUMN + j] = cell
+
+    def section_row(self, label):
+        """A section's heading: the label, and the color across the sheet."""
+        return [(label, ("section",))] + [(None, ("section",))] * (self.width - 1)
 
     # --- the numbers as reported, and the ratios
 
@@ -486,9 +547,7 @@ class Comparison:
                 continue
             kind = line[0]
             if kind == "section":
-                row[0] = (line[1], ("section",))
-                for j in range(1, width):
-                    row[j] = (None, ("section",))
+                row = self.section_row(line[1])
             elif kind == "days":
                 row[0] = ("Days in the period", ())
                 for j, column in enumerate(self.columns):
@@ -498,7 +557,9 @@ class Comparison:
                 number_format = "money" if kind == "money" else line[4]
                 for j, column in enumerate(self.columns):
                     number = column.value(line)
-                    if number is not None:
+                    if line[1] == "price" and column.at_the_ask:        # (the ask at the top: change it, and all follows)
+                        row[FIRST_COMPANY_COLUMN + j] = ("=%s%d" % (self.column_letter(j), self.row_of["ask"]), (number_format,))
+                    elif number is not None:
                         row[FIRST_COMPANY_COLUMN + j] = (number, ("data", number_format) + (line[4] if kind == "money" else ()))
             elif kind in IMPLIED_KINDS:                                 # what the first company would be worth
                 row[0] = (line[2], self.implied_label_styles(kind))
@@ -581,7 +642,7 @@ class Comparison:
         basis_name = BASIS_NAMES[self.kind] if self.basis == "revenue" else "total assets"
         cells = self.header("Companies side by side, as a percentage of %s" % basis_name,
                             "Each amount in the company's statements divided by its %s; shares and earnings per share as they are" % basis_name,
-                            True)
+                            True, quotes_tab=reported)
         cells.append([None] * len(cells[0]))
         width = len(cells[0])
         for line in self.layout:
@@ -591,9 +652,7 @@ class Comparison:
                 continue
             kind = line[0]
             if kind == "section":
-                row[0] = (line[1], ("section",))
-                for j in range(1, width):
-                    row[j] = (None, ("section",))
+                row = self.section_row(line[1])
             elif kind == "days":
                 row[0] = ("Days in the period", ())
                 for j in range(self.count):
@@ -679,7 +738,7 @@ class Comparison:
                       (self.median_note("The Median column is the middle company's value in each row."), "wrap")]
         else:
             lines.append((self.median_note("The Median column, for the ratios, is the middle company's value."), "wrap"))
-        lines.append(("Ratios use the period's end balances, and a year's flows (a quarter's times 365 over its days).", "wrap"))
+        lines.append(("Ratios use the period's end balances, and a year's flows (a quarter's times 365 over its days, the last row).", "wrap"))
         if self.valued:
             lines += self.valuation_notes()
         lines.append(("", "wrap"))
@@ -701,8 +760,10 @@ class Comparison:
         else:
             tabs = [{"name": COMPARISON, "cells": self.comparison_cells()},
                     {"name": AS_REPORTED, "cells": self.reported_cells(True)}]
+        # (the header stays in sight as the sheet is scrolled: with quotes in it, it is too tall, and only the names do)
+        frozen = COMPANY_ROW if self.quoted else self.header_count
         for tab in tabs:
-            tab.update(frozen_rows=5, frozen_columns=1, widths=width_settings)
+            tab.update(frozen_rows=frozen, frozen_columns=1, widths=width_settings)
         return tabs + [self.notes_tab()]
 
 
@@ -899,6 +960,49 @@ def price_source(given):
     return "database" if isinstance(given, str) and str(given) == "database" else "list"
 
 
+def add_live_quotes(credentials_path, columns, who):
+    """While the market is open, put each stock's quote from Schwab in its column (column.quote), and give the lines for
+    the Notes tab on them. When it is closed there are none; and if Schwab doesn't answer (you aren't signed in, say), a
+    line printed says so, and the comparison is made without them."""
+    if not lisp_schwab.market_is_open():
+        return []
+    try:
+        quotes = lisp_schwab.live_quotes(credentials_path, [column.ticker for column in columns], who)
+    except LispError as problem:
+        reason = str(problem).removeprefix(who + ": ")
+        print("%s: no live quotes, so no bids and asks: %s" % (who, reason))
+        return [("The market was open, but there are no live quotes: %s" % reason, "wrap")]
+    for column in columns:
+        column.quote = quotes.get(column.ticker)
+    without = [column.ticker for column in columns if not column.has_ask]
+    if len(without) == len(columns):
+        return [("The market was open, but Schwab had no bid and ask for any of the companies.", "wrap")]
+    lines = [("Quotes: the best bid and ask when the sheet was made, from Schwab, and how many shares are wanted and offered at "
+              "them. More shares than that cost more than the ask.", "wrap")]
+    if without:
+        lines.append(("Nobody was quoting %s (or Schwab doesn't know it)." % ", ".join(without), "wrap"))
+    return lines
+
+
+def value_at_the_ask(columns):
+    """Make each company's share price the ask of its live quote, what buying the stock now would cost -- or, if it has
+    no ask, the last price Schwab has. Gives the lines for the Notes tab, and the columns that have no price yet."""
+    at_last = []
+    for column in columns:
+        if column.has_ask:
+            column.market["price"], column.at_the_ask = column.quote.ask, True
+        elif column.quote is not None and column.quote.last is not None:
+            column.market["price"] = column.quote.last
+            at_last.append(column.ticker)
+    lines = []
+    if any(column.at_the_ask for column in columns):
+        lines.append(("Share prices: the ask prices at the top of the sheet, so the valuation is of buying the stock then. "
+                      "Change an ask there and the valuation follows.", "wrap"))
+    if at_last:
+        lines.append(("The share price of %s is Schwab's last price: there was no ask." % ", ".join(at_last), "wrap"))
+    return lines, [column for column in columns if column.price is None]
+
+
 def share_prices(credentials_path, given, columns, stocks, database, who):
     """Put each company's share price in its column (column.market["price"]), and give the lines for the Notes tab on
     where they came from. `given` is the option :prices (see price_source). From the database (the table stock_returns
@@ -952,7 +1056,6 @@ def share_prices(credentials_path, given, columns, stocks, database, who):
 def schwab_prices(credentials_path, tickers, who):
     """Schwab's last prices of the stocks: {ticker: price}, for those Schwab knows; {} if Schwab doesn't answer (you
     aren't signed in: schwab-login)."""
-    import lisp_schwab
     try:
         answer = lisp_schwab.api_get(credentials_path, "/marketdata/v1/quotes", who,
                                      {"symbols": ",".join(lisp_schwab.market_data_symbol(t) for t in tickers),
@@ -1004,8 +1107,10 @@ def compare_companies(credentials_path, companies, *options):
     invested capital; PEG; a bank's price over tangible book, return on tangible equity, and price over its profit
     before credit losses and its deposits; an insurer's price over premiums). They need share prices: :prices is a list
     of them, one for each company; #t, the latest from Alpha Vantage; "database", the closing prices in the table
-    stock_returns of the database financial_data.db; and #f, none. By default they are the database's, and Schwab's
-    last price for any the database hasn't (if you are signed in to Schwab). :estimates #t adds what analysts expect (from Alpha Vantage) and the forward price over earnings.
+    stock_returns of the database financial_data.db; and #f, none. By default they are, while the market is open, the ask
+    prices from Schwab, and otherwise the database's, and Schwab's last price for any the database hasn't (if you are
+    signed in to Schwab). :estimates #t adds what analysts expect (from Alpha Vantage) and the forward price over earnings.
+    While the market is open, each stock's bid and ask, and their sizes, are at the top, below the company's name.
     :peers chooses the companies to compare with: given one company ("KEY"), n (or #t, for 5) peers -- the stocks in its
     industry in the table ticker_industry, nearest to it in market capitalization, that the SEC's statements can be used
     for. :industry (a name, or a list) looks in other industries than the company's own; :database is the database's
@@ -1067,7 +1172,14 @@ def compare_companies(credentials_path, companies, *options):
         if len(from_fdic) < len(columns):
             notes.append(("The others' numbers are their holding companies' statements to the SEC: to compare all the "
                           "banks on the same footing, their Call Reports, give :source \"fdic\".", "wrap"))
-    market_notes = share_prices(credentials_path, given_prices, columns, stocks, database, who)
+    market_notes = add_live_quotes(credentials_path, columns, who)
+    ask_notes, unpriced = [], columns
+    if source == "auto" and any(column.has_ask for column in columns):
+        ask_notes, unpriced = value_at_the_ask(columns)
+    if unpriced:
+        market_notes += share_prices(credentials_path, given_prices, unpriced, stocks, database, who)
+    if all(column.price is not None for column in columns):
+        market_notes += ask_notes
     if estimates:
         if not all(column.price is not None for column in columns):
             raise LispError("%s: :estimates needs share prices (:prices), for the forward price over earnings" % who)

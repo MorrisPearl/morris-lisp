@@ -16,6 +16,7 @@ import lisp_fdic_facts as ff
 import lisp_financial_compare as fc
 import lisp_financial_model as fm
 import lisp_google
+import lisp_schwab
 import lisp_sec
 from lisp_core import LispError, NETWORK, lisp_error_of_kind
 from sheet_formulas import Sheets
@@ -130,6 +131,7 @@ class FdicTestCase(LispTestCase):
                 (ff, "fdic_company", fake_fdic_company),
                 (lisp_sec, "company_facts", fake_company_facts),
                 (fm, "company_industry", lambda creds, company, who: (6022, "State commercial banks")),
+                (lisp_schwab, "market_is_open", lambda: False),
                 (fm, "fed_funds_finder", lambda who: (lambda periods: (None, ""))),
                 (lisp_google, "google_workbook",
                  lambda creds, title, sheets: self.written.append((title, sheets)) or "https://sheet")):

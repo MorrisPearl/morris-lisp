@@ -94,12 +94,18 @@ def sum_of(*names):
     return expression
 
 
-# --- the rows every kind of company has: the price, the market value, and what it pays out
+# --- the rows every kind of company has: the price and the market value (first), and what it pays out
 
-def price_rows():
+def price_rows(at_the_ask=False):
+    """The share price and the market value. `at_the_ask`: the prices are the asks of live quotes (what buying the stock
+    now would cost), so the rows say so."""
+    if at_the_ask:
+        section, price_label = "Valuation (at the ask prices)", "Share price (the ask, or the last price if there is no ask)"
+    else:
+        section, price_label = "Valuation (at the share prices given)", "Share price"
     return [
-        ("section", "Valuation (at the share prices given)"),
-        ("absolute", "price", "Share price", None, "per-share"),
+        ("section", section),
+        ("absolute", "price", price_label, None, "per-share"),
         ("ratio", "market-value", "Market value of the shares, millions (price x diluted shares)",
          lambda cell, year: '=IFERROR(%s*%s,"")' % (cell("price"), cell("shares"))),
     ]
@@ -139,7 +145,7 @@ def general_rows():
         tax = "MIN(MAX(%s,0),%g)" % (cell("tax-rate"), TAX_RATE_MOST)
         return '=IFERROR(%s*(1-%s)/(%s),"")' % (per_year("operating-income")(cell, year), tax, capital_used(cell, year))
 
-    return price_rows() + [
+    return [
         ("ratio", "enterprise-value", "Enterprise value, millions (market value + debt - cash and short-term investments)",
          lambda cell, year: '=IFERROR(%s+%s+%s-%s-%s,"")' % (cell("market-value"), cell("current-debt"), cell("long-term-debt"),
                                                              cell("cash"), cell("short-term-investments"))),
@@ -187,7 +193,7 @@ def growth_rows():
 
 def bank_rows():
     tangible_equity = key("tangible-common-equity")
-    return price_rows() + earnings_rows() + [
+    return earnings_rows() + [
         ("ratio", "price-to-book", "Price / book value (market value / equity; empty if it is not above 0)",
          multiple(market_value(), key("equity"))),
         ("ratio", "tangible-common-equity", "Tangible common equity, millions (equity less preferred stock, minority "
@@ -207,7 +213,7 @@ def bank_rows():
 # --- an insurer
 
 def insurer_rows():
-    return price_rows() + earnings_rows() + [
+    return earnings_rows() + [
         ("ratio", "price-to-book", "Price / book value (market value / equity; empty if it is not above 0)",
          multiple(market_value(), key("equity"))),
         ("ratio", "tangible-book-value", "Tangible book value, millions (equity less goodwill and intangibles)",
@@ -323,11 +329,11 @@ VALUATION_ROWS = {"general": general_rows, "bank": bank_rows, "insurer": insurer
 IMPLIED_ROWS = {"general": implied_general_rows, "bank": implied_bank_rows, "insurer": implied_insurer_rows}
 
 
-def rows_for(kind, period, estimates, peers):
+def rows_for(kind, period, estimates, peers, at_the_ask=False):
     """The valuation rows to add to the bottom of a comparison of this kind: the market's rows, PEG (an ordinary
     company's, annual periods), the analysts' estimates (:estimates), and what the target would be worth at its peers'
-    medians (the target's peers having been chosen)."""
-    rows = VALUATION_ROWS[kind]()
+    medians (the target's peers having been chosen). `at_the_ask`: the share prices are live quotes' asks."""
+    rows = price_rows(at_the_ask) + VALUATION_ROWS[kind]()
     if kind == "general" and period == "annual":
         rows += growth_rows()
     if estimates:

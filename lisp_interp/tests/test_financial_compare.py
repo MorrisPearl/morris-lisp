@@ -15,6 +15,7 @@ import lisp_financial_model as fm
 import lisp_financial_peers
 import lisp_fdic_facts
 import lisp_google
+import lisp_schwab
 import lisp_sec
 from sheet_formulas import Sheets
 from test_financial_bank_insurer import bank_facts, insurer_facts
@@ -51,6 +52,7 @@ class CompareTestCase(LispTestCase):
                         mock.patch.object(fm, "company_industry", lambda creds, company, who: self.companies[str(company)][1]),
                         mock.patch.object(lisp_financial_peers, "database_folders", lambda: [self.data_folder]),
                         mock.patch.object(lisp_fdic_facts, "fdic_company", self.fdic_company),
+                        mock.patch.object(lisp_schwab, "market_is_open", lambda: self.market_open),
                         mock.patch.object(fc, "today", lambda: datetime.date(2024, 6, 1)),
                         mock.patch.object(lisp_google, "google_workbook",
                                           lambda creds, title, sheets: self.written.append((title, sheets)) or "https://sheet")):
@@ -58,6 +60,7 @@ class CompareTestCase(LispTestCase):
             self.addCleanup(patcher.stop)
         self.env[lisp_core.Symbol("creds")] = lisp_core.LispString("creds.json")
 
+    market_open = False                          # (test_compare_quotes.py opens it)
     fdic_banks = {}                              # ticker -> lisp_fdic_facts.FdicCompany, for the banks the fake FDIC has
 
     def fdic_company(self, credentials_path, company, who):
@@ -359,4 +362,5 @@ class TestQuarterly(CompareTestCase):
         assets = sheets.value("Comparison", self.row(cells, "Total assets"), 1)
         self.assertAlmostEqual(sheets.value("Comparison", self.row(cells, "Return on assets (a year's net income / assets)"), 1),
                                net_income * 365 / 92 / assets)
-        self.assertIn("(a quarter's times 365 over its days)", "\n".join(row[0][0] for row in tabs["Notes"] if row and row[0]))
+        self.assertEqual(cells[-1][0][0], "Days in the period")                        # (the last row)
+        self.assertIn("(a quarter's times 365 over its days, the last row)", "\n".join(row[0][0] for row in tabs["Notes"] if row and row[0]))

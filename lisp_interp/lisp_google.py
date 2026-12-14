@@ -526,6 +526,7 @@ CELL_STYLES = {
     "decimal": {"numberFormat": {"type": "NUMBER", "pattern": "0.0"}},
     "per-share": {"numberFormat": {"type": "NUMBER", "pattern": "0.00"}},
     "factor": {"numberFormat": {"type": "NUMBER", "pattern": "0.000"}},
+    "count": {"numberFormat": {"type": "NUMBER", "pattern": "#,##0"}},
     "date": {"numberFormat": {"type": "DATE", "pattern": DATE_PATTERN}},
 }
 ROWS_PER_REQUEST = 200          # how many rows of a tab are sent at a time

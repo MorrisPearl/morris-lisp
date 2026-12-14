@@ -52,7 +52,8 @@ class TestAnOrdinaryCompanysValuation(ValuationTestCase):
     def test_the_valuation_is_at_the_bottom_below_the_ratios(self):
         labels = self.labels()
         self.assertGreater(labels.index("Valuation (at the share prices given)"), labels.index("Ratios"))
-        self.assertEqual(labels[-1], "PEG: price / earnings, over the growth of earnings per share in points (under 1 is "
+        self.assertEqual(labels[-1], "Days in the period")
+        self.assertEqual(labels[-2], "PEG: price / earnings, over the growth of earnings per share in points (under 1 is "
                                      "cheap for the growth)")
 
     def test_market_value_and_enterprise_value(self):

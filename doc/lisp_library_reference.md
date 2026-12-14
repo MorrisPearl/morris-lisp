@@ -3931,7 +3931,8 @@ Makes the spreadsheet and returns its address, as a string. It needs what `three
   default) chooses for each company by the SEC's industry code, and **the companies must be all one kind**, because a bank's rows
   are not an industrial's: it is an error if they are not, and `:kind "general"` compares them all as ordinary companies
   (a bank's loans are then "other assets"). A company the SEC's numbers do not describe in its kind's lines is named in the error.
-- `:prices` says where the **share prices** for the valuation rows (below) come from. By default, the closing prices in the table
+- `:prices` says where the **share prices** for the valuation rows (below) come from. By default, **while the market is open they
+  are the ask prices** from Schwab (below: "The quotes"); when it is closed, or Schwab doesn't answer, the closing prices in the table
   `stock_returns` of the database `financial_data.db` (see "A database of market history" and `industry_returns.lsp`: the day of
   the prices is in the Notes), and Schwab's last price for any it hasn't (if you are signed in to Schwab: small banks' stocks
   are often not in the database); if a company has neither, there are no valuation rows, and the Notes say so. `#t` gets
@@ -3944,6 +3945,16 @@ Makes the spreadsheet and returns its address, as a string. It needs what `three
 - `:peers` chooses the companies to compare with, given one: `n` of them (1 to 15), or `#t` for 5. See "Choosing the peers" below.
   `:industry` (a name, or a list of names) looks for the peers in those industries of `ticker_industry` instead of the company's
   own; `:database` is the path of the database (the current folder, or the repository's `data` folder, if it is not given).
+
+**The quotes.** Run while the market is open (9:30 to 4, New York time, on a weekday), the sheet has a section at the top, just
+below the companies' names, with each stock's **bid price, bid size, ask price, and ask size** from Schwab (the sizes are in
+shares; the heading has the time). The share price in the valuation is then the **ask**, what buying the stock now would cost, so
+every multiple, yield, and (with `:peers`) implied price against the share price is at the ask. The share price is a formula that
+refers to the ask at the top: change the ask there and the valuation follows. For a small stock that matters: its ask can be
+several percent above its last price, and the size says how few shares that ask is good for. A stock that nobody is quoting has
+empty cells, and is valued at its last price; the Notes tab says which. If you gave `:prices`, the valuation is at those, with
+the quotes above for comparison. You need to be signed in to Schwab (`schwab-login`): if you aren't, a line printed says
+there are no quotes, and the sheet is made without them. The sheet doesn't update itself: run it again for new quotes.
 
 **The valuation rows,** at the bottom of the sheet, are formulas of the rows above them, so a price or a share count can be
 changed and everything follows. A **multiple** is empty where its denominator is not above 0 (a company that lost money has no
@@ -3989,9 +4000,10 @@ company above or below its peers, not whether it should.
 ```
 
 **The sheet.** With `:basis "none"` the `Comparison` tab has the numbers themselves, in blue. With a basis it has **formulas**
--- each amount over the basis, such as `='As reported'!B12/'As reported'!B$7` -- and a second tab, `As reported`, has the
+-- each amount over the basis, such as `='As reported'!B9/'As reported'!B$8` -- and a second tab, `As reported`, has the
 numbers in millions (in blue) and the ratios; change a number there and the comparison follows. Either way the last column is the
-**median** of the companies: what is typical, in every row of percentages and ratios. The `Notes` tab lists the companies, their
+**median** of the companies: what is typical, in every row of percentages and ratios. The last row is the days in the period,
+which the ratios use to make a quarter's flows a year's. The `Notes` tab lists the companies, their
 industries and periods, where the share prices came from, and (with `:peers`) how the peers were chosen.
 
 **The rows.** The ordinary company's: revenue, cost of revenue, gross profit, research, selling, general and administrative,
