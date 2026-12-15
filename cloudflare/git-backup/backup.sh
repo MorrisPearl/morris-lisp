@@ -22,9 +22,13 @@ month=$(date +%Y-%m)
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
 bundle="$folder/morris_lisp.bundle"
+cd "$folder"                                        # (wrangler keeps a cache where it runs, and launchd starts a job in /)
 
 git -C "$REPOSITORY" bundle create "$bundle" --all 2>/dev/null
-git -C "$REPOSITORY" bundle verify --quiet "$bundle" >/dev/null
+if ! checked=$(git -C "$REPOSITORY" bundle verify "$bundle" 2>&1); then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') the bundle is not right, so nothing was saved: $checked"
+    exit 1
+fi
 
 put() {
     npx --yes wrangler r2 object put "$BUCKET/$1" --file "$bundle" --content-type application/octet-stream --remote >/dev/null
