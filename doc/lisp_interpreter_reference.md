@@ -2,7 +2,7 @@
 
 A Lisp for investment analysis: getting data (prices, option chains, and
 accounts from Schwab and tastytrade; economic and financial data from FRED,
-the SEC, the FDIC, the BLS, the BEA, the Census Bureau, and Alpha Vantage;
+the SEC, the FDIC, the BLS, the BEA, the Census Bureau, Alpha Vantage, and Financial Modeling Prep;
 any web API, CSV files, and SQLite), working with it as tables and vectors,
 and modeling it: regression, simulated prices and portfolios, option
 prices, the volatility smile, rates and mortgages, charts, and maps. It is
@@ -6914,7 +6914,8 @@ The Python files:
 | `lisp_sec.py` | `sec-income-statement`, `sec-balance-sheet`, `sec-financials`, ...: financial statements from the SEC's XBRL data |
 | `lisp_fdic.py` | `fdic-balance-sheet`, `fdic-ratios`, `fdic-financials`, `fdic-get`, ...: banks' Call Report data from the FDIC |
 | `lisp_bank_screen.py` | `small-bank-screen`, `mutual-banks`: small banks whose stock trades, beside their Call Reports' measures and their price to tangible book; banks owned by their depositors |
-| `lisp_company_screen.py` | `company-screen`, `rank-in-groups`: every company whose stock trades, with its price (Schwab), what it earns and owes (the SEC), and its value and quality ranks in its industry |
+| `lisp_company_screen.py` | `company-screen`, `rank-in-groups`: every company whose stock trades, with its price (Schwab), what it earns and owes (the SEC), its value and quality ranks in its industry, and what analysts estimate and how many follow it (Financial Modeling Prep, from the database) |
+| `lisp_company_screen_fmp.py` | what Financial Modeling Prep says of each stock (analysts, price targets, earnings reports, debt, sector and industry), read from the database for `company-screen` |
 | `lisp_fdic_facts.py` | `fdic-company-facts`: a bank's Call Reports laid out as the SEC's facts, so that `three-statement-model` and `compare-companies` work from the FDIC (`:source`) |
 | `lisp_baby_bond_terms.py` | `baby-bond-terms`: a baby bond's calls, maturity, and interest days, read from the words of its prospectus at the SEC |
 | `lisp_census.py` | `census-get`, `census-profile`, `census-variables`, ...: demographic and economic data from the Census Bureau |
@@ -6922,6 +6923,7 @@ The Python files:
 | `lisp_bea.py` | `bea-series`, `bea-nipa`, `bea-regional`, `bea-get`, ...: the national and regional accounts from the Bureau of Economic Analysis |
 | `lisp_tastytrade.py` | `tastytrade-get`, `tastytrade-quotes`, `tastytrade-option-chain`, ... (data from tastytrade; read only) |
 | `lisp_alpha_vantage.py` | `alpha-vantage-dividends`, `alpha-vantage-price`, `alpha-vantage-estimates`: a stock's dividends, its latest price, and analysts' estimates, from Alpha Vantage, through `lisp_http.py` |
+| `lisp_fmp.py` | `fmp-dividends`, `dividend-history`, `fmp-prices`, `fmp-earnings`, `fmp-price-target`, `fmp-profile`: a stock's dividends, prices, earnings reports, price targets and profile, from Financial Modeling Prep, through `lisp_http.py`; and the total debt `compare-companies` uses |
 | `lisp_finra.py` | `finra-tba-prices`, `finra-mbs-prices`, `finra-arm-prices`, `finra-get`, `finra-datasets`: agency MBS prices reported to FINRA's TRACE, and FINRA's other datasets; `finra-corporate-market`: the corporate bond market each day; `finra-short-interest`: the shares of a stock sold short |
 | `lisp_sec_insiders.py` | `sec-insider-trades`: what a company's officers, directors, and large owners bought and sold (Form 4) |
 | `lisp_google.py` | `google-login`, `google-sheet`: tables sent to a new Google spreadsheet |

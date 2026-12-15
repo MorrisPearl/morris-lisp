@@ -176,7 +176,44 @@ for (const date of ["2026-12-03", "2026-12-04"]) {
   FINRA_ROWS.push({ ...base, settlement: "February Settlement", coupon: "6", price: 100.5, trades: 5 });
 }
 
-/** A fake of the four sources. `requests` collects the addresses; `failWith(url)` may give a status to fail with. */
+// Financial Modeling Prep: for each stock, estimates for 2025 (over), 2026 and 2027, ratings by three firms (one of them twice, and one more than a
+// year ago), a price target, two earnings reports (one to come), a balance sheet and a profile; for NOPRICES, nothing at all; for BRK-B (as FMP calls
+// BRK.B), a refusal, as for a stock the plan does not cover.
+export const FMP_KEY = "the-fmp-key";
+
+function fmpAnswer(path, symbol) {
+  if (symbol === "BRK.B") return new Response("not found", { status: 404 });
+  if (symbol === "BRK-B") return new Response("Premium Query Parameter: 'Special Endpoint : This value set for 'symbol' is not available", { status: 402 });
+  if (symbol === "NOPRICES") return Response.json([]);
+  if (path === "/stable/analyst-estimates") {
+    return Response.json(["2027-12-31", "2026-12-31", "2025-12-31"].map((date, index) => ({
+      symbol, date, epsAvg: 3 - index, epsLow: 2 - index, epsHigh: 4 - index, revenueAvg: 1e9, numAnalystsEps: 5 + index, numAnalystsRevenue: 4 + index })));
+  }
+  if (path === "/stable/price-target-consensus") return Response.json([{ symbol, targetHigh: 150, targetLow: 90, targetConsensus: 120, targetMedian: 118 }]);
+  if (path === "/stable/earnings") {
+    return Response.json([
+      { symbol, date: "2027-02-10", epsActual: null, epsEstimated: 0.7, revenueActual: null, revenueEstimated: 3e8 },
+      { symbol, date: "2026-11-05", epsActual: 0.8, epsEstimated: 0.75, revenueActual: 3.1e8, revenueEstimated: 3e8 },
+    ]);
+  }
+  if (path === "/stable/balance-sheet-statement") {
+    return Response.json([{ symbol, date: "2026-09-30", reportedCurrency: "USD", totalDebt: 5e8, capitalLeaseObligations: 1e8, netDebt: 4e8, cashAndShortTermInvestments: 1e8,
+                            totalAssets: 2e9, totalStockholdersEquity: 9e8 }]);
+  }
+  if (path === "/stable/profile") {
+    return Response.json([{ symbol, companyName: `${symbol} Inc.`, sector: "Industrials", industry: "Industrial - Machinery", exchange: "NYSE",
+                            country: "US", ipoDate: "2001-05-01", isActivelyTrading: true }]);
+  }
+  return Response.json([
+    { symbol, date: "2026-11-02", gradingCompany: "Firm A", previousGrade: "Hold", newGrade: "Buy", action: "upgrade" },
+    { symbol, date: "2026-03-02", gradingCompany: "Firm A", previousGrade: "Hold", newGrade: "Hold", action: "maintain" },
+    { symbol, date: "2026-06-01", gradingCompany: "Firm B", previousGrade: "", newGrade: "Underweight", action: "initialise" },
+    { symbol, date: "2026-05-01", gradingCompany: "Firm C", previousGrade: "", newGrade: "Market Perform", action: "initialise" },
+    { symbol, date: "2024-05-01", gradingCompany: "Firm D", previousGrade: "", newGrade: "Buy", action: "initialise" },
+  ]);
+}
+
+/** A fake of the four sources, and of FMP. `requests` collects the addresses; `failWith(url)` may give a status to fail with. */
 export function fakeMarket() {
   const requests = [];
   const behavior = { failWith: () => null };
@@ -197,6 +234,10 @@ export function fakeMarket() {
     }
     if (address.hostname === "ews.fip.finra.org") {
       return options.headers.Authorization === "Basic " + btoa("finra-id:finra-secret") ? Response.json({ access_token: "finra-token" }) : new Response("no", { status: 401 });
+    }
+    if (address.hostname === "financialmodelingprep.com") {
+      if (address.searchParams.get("apikey") !== FMP_KEY) return Response.json({ "Error Message": "Invalid API KEY." }, { status: 401 });
+      return fmpAnswer(address.pathname, address.searchParams.get("symbol"));
     }
     if (address.hostname === "api.finra.org") {
       const request = JSON.parse(options.body);

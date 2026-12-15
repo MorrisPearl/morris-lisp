@@ -7,6 +7,7 @@
 // A batch is a few requests to Schwab, spaced out because Schwab limits how fast it can be asked. A batch asks for as many stocks as fit, saves them, and
 // stops; daily.js, which goes on from batch to batch, takes the next ones. When every stock has been asked, a batch does nothing.
 
+import { fmpProgress } from "./fmp.js";
 import { DIVIDEND_BATCH, FREQUENCIES, MILLISECONDS_PER_SECOND, TABLE_OF, YEARS_OF_PRICES } from "./config.js";
 import { dayOfMilliseconds, endOfPeriod, firstPeriod, lastWholePeriod, marketToday, milliseconds } from "./dates.js";
 import { coverage } from "./coverage.js";
@@ -250,6 +251,7 @@ export async function summary(env, now = new Date()) {
     prices,
     returns: { end: returnsEnd(today), ...(await returnsProgress(env.DB, returnsEnd(today))) },
     dividendsDay: await getSetting(env.DB, DIVIDENDS_DAY_SETTING),
+    fmp: await fmpProgress(env.DB, today),
     coverage: await coverage(env.DB),
     runs: await recentRuns(env.DB),
   };

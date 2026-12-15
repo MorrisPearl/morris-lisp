@@ -7,10 +7,15 @@ see COMPANIES.
 
 import datetime
 import math
+import os
+import sqlite3
+import tempfile
+import types
 
 from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
 
 import lisp_company_screen as screen
+import lisp_company_screen_fmp
 import lisp_financial_peers
 import lisp_schwab
 import lisp_sec
@@ -72,11 +77,13 @@ class ScreenTestCase(LispTestCase):
     def setUp(self):
         super().setUp()
         self.frames = made_up_frames()
+        self.fmp = {}                           # (what the database has from FMP: nothing, unless a test gives some)
         self.earnings = {ticker: (before + 3 * since) / SHARES for ticker, (_, before, since) in COMPANIES.items()}
         industries = [(ticker, "Widgets") for ticker in COMPANIES if ticker != "BNK"] + [("BNK", "Bank"), ("GONE", "Widgets")]
         for target, name, fake in ((lisp_sec, "sec_download", self.sec_answer), (lisp_schwab, "api_get", self.schwab_answer),
                                    (lisp_financial_peers, "find_database", lambda given, who, creds: "the database"),
                                    (lisp_financial_peers, "read_tables", lambda database, who: (industries, [])),
+                                   (lisp_company_screen_fmp, "fmp_facts", lambda database, today, who: self.fmp),
                                    (screen, "today", lambda: datetime.date(2026, 12, 14))):
             patcher = mock.patch.object(target, name, fake)
             patcher.start()
@@ -204,6 +211,107 @@ class TestLastFourQuarters(unittest.TestCase):
         quarters = [self.amount("2025-%s" % QUARTER_STARTS[q], "2025-%s" % QUARTER_ENDS[q], 10.0) for q in (1, 2, 3)]
         for value, wrong in ((40.0, False), (5.0, False), (-10.0, False), (0.04, True), (-39.0, True)):
             self.assertEqual(screen.contradicted(self.amount("2025-01-01", "2025-12-31", value), quarters), wrong, value)
+
+
+def facts(**given):
+    """A StockFacts with the given values."""
+    made = lisp_company_screen_fmp.StockFacts()
+    for name, value in given.items():
+        setattr(made, name, value)
+    return made
+
+
+class TestWhatFmpSays(ScreenTestCase):
+
+    def test_analysts_and_the_usual_number_for_a_stocks_size(self):
+        self.fmp = {"W1": facts(analysts=0), "W2": facts(analysts=2, estimate=2.5, buying_share=0.5), "W3": facts(analysts=4, estimate=-1.0),
+                    "W4": facts(analysts=6, estimate=5.0, buying_share=0.0), "W5": facts(analysts=8, estimate=2.0, buying_share=0.25),
+                    "W6": facts(analysts=10, estimate=4.0)}                           # (BNK: the database hasn't it)
+        rows = self.rows()
+        self.assertEqual(rows["W2"]["analysts"], 2)
+        self.assertAlmostEqual(rows["W1"]["usual analysts"], 6.0)                         # (the median of 2, 4, 6, 8, 10)
+        self.assertAlmostEqual(rows["W6"]["usual analysts"], 4.0)                         # (of 0, 2, 4, 6, 8)
+        self.assertEqual((rows["W2"]["analysts buying %"], rows["W5"]["analysts buying %"]), (50.0, 25.0))
+        self.assertEqual((rows["W2"]["price/estimate"], rows["W4"]["price/estimate"]), (PRICE / 2.5, PRICE / 5.0))
+        self.assertTrue(math.isnan(rows["W3"]["price/estimate"]))                         # (a loss expected: no multiple)
+        self.assertTrue(math.isnan(rows["W1"]["analysts buying %"]) and math.isnan(rows["W1"]["price/estimate"]))
+        self.assertTrue(math.isnan(rows["BNK"]["analysts"]) and math.isnan(rows["BNK"]["usual analysts"]))
+
+    def test_sector_industry_target_and_earnings(self):
+        self.fmp = {"W2": facts(sector="Industrials", industry="Widgets & Gadgets", target=60.0, next_earnings=datetime.date(2027, 2, 1), beats=3)}
+        row = self.rows()["W2"]
+        self.assertEqual((str(row["FMP sector"]), str(row["FMP industry"]), str(row["industry"])), ("Industrials", "Widgets & Gadgets", "Widgets"))
+        self.assertAlmostEqual(row["to price target %"], 20.0)                            # (60 over a price of 50)
+        self.assertEqual((str(row["next earnings"]), row["beat estimates (last 4)"]), ("2027-02-01", 3))
+
+    def test_without_fmp_in_the_database_the_columns_are_empty(self):
+        rows = self.rows()
+        self.assertTrue(all(math.isnan(row["analysts"]) and math.isnan(row["to price target %"]) for row in rows.values()))
+
+    def test_debt_the_sec_figures_dont_show_is_fmps_before_schwabs_estimate(self):
+        self.fmp = {NO_DEBT_LINE: facts(debt=300 * M, debt_on=datetime.date(2026, 9, 30))}
+        rows = self.rows()
+        self.assertEqual(rows[NO_DEBT_LINE]["debt from"], "FMP")
+        self.assertAlmostEqual(rows[NO_DEBT_LINE]["debt/equity"], 300 / 400)              # (its equity is $400 million)
+        self.assertEqual(rows["W6"]["debt from"], "SEC", "the SEC's lines first")
+
+    def test_the_usual_number_is_of_the_companies_nearest_in_size(self):
+        sizes = list(range(1, 2 * screen.NEARBY_IN_SIZE + 20))
+        companies = [types.SimpleNamespace(market_value=float(size), fmp=facts(analysts=size)) for size in sizes]
+        usual = screen.usual_analysts(companies)
+        middle = screen.NEARBY_IN_SIZE + 5
+        self.assertEqual(usual[middle], float(sizes[middle]))         # (as many larger as smaller, each one more or less)
+        self.assertEqual(usual[0], float(np.median(sizes[1:1 + screen.NEARBY_IN_SIZE])))   # (the smallest: only larger ones)
+
+
+class TestReadingFmpFromTheDatabase(unittest.TestCase):
+
+    TODAY = datetime.date(2026, 12, 14)
+
+    def test_next_years_estimate(self):
+        estimate = lisp_company_screen_fmp.next_years_estimate
+        years = [(datetime.date(2026, 12, 31), 12, 3.0), (datetime.date(2027, 12, 31), 10, 4.0)]
+        self.assertEqual(estimate(years, self.TODAY), (10, 4.0), "the year ending in days is this year, not next")
+        self.assertEqual(estimate([(datetime.date(2027, 6, 30), 3, 1.0), (datetime.date(2028, 6, 30), 2, 1.5)], self.TODAY), (3, 1.0))
+        self.assertEqual(estimate([(datetime.date(2026, 12, 31), 4, 2.0)], self.TODAY), (4, 2.0), "only this year: that")
+        self.assertEqual(estimate([], self.TODAY), (0, None))
+
+    def test_the_next_report_and_how_many_beat(self):
+        day = datetime.date
+        reports = [(day(2025, 11, 1), 1.0, 0.9), (day(2026, 2, 1), 1.0, 1.1), (day(2026, 5, 1), 1.2, 1.0), (day(2026, 8, 1), 1.3, 1.2),
+                   (day(2026, 11, 1), 1.0, 1.0), (day(2027, 2, 1), None, 1.1)]
+        self.assertEqual(lisp_company_screen_fmp.earnings_facts(reports, self.TODAY), (day(2027, 2, 1), 2), "an equal one doesn't beat")
+        self.assertEqual(lisp_company_screen_fmp.earnings_facts(reports[-3:], self.TODAY), (day(2027, 2, 1), None), "fewer than four")
+
+    def test_the_tables_the_updater_makes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "financial_data.db")
+            with sqlite3.connect(path) as connection:
+                schema = open(os.path.join(os.path.dirname(__file__), "..", "..", "cloudflare", "schwab-updater", "schema.sql")).read()
+                connection.executescript(schema)
+                run = connection.executemany
+                run("INSERT INTO fmp_asked VALUES (?, ?, ?)", [("AAA", "2026-12-14", ""), ("BBB", "2026-12-14", "")])
+                run("INSERT INTO analyst_estimates VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [("AAA", "2026-11-20", "2027-12-31", 7, 6, 2.0, 1.5, 2.5, 1e9),        # (asked before: not used)
+                     ("AAA", "2026-12-14", "2027-12-31", 9, 8, 2.2, 1.6, 2.6, 1e9)])
+                run("INSERT INTO analyst_ratings VALUES (?, ?, ?, ?, ?, ?, ?)", [("AAA", "2026-12-14", 4, 3, 1, 0, 0), ("BBB", "2026-12-14", 0, 0, 0, 0, 0)])
+                run("INSERT INTO price_targets VALUES (?, ?, ?, ?, ?, ?)", [("AAA", "2026-12-14", 30.0, 29.0, 40.0, 20.0)])
+                run("INSERT INTO earnings_reports VALUES (?, ?, ?, ?, ?, ?)", [("AAA", "2027-01-30", None, 0.6, None, 2e8)])
+                run("INSERT INTO balance_sheets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [("AAA", "2026-06-30", "USD", 90.0, 0.0, 80.0, 10.0, 500.0, 200.0), ("AAA", "2026-09-30", "USD", 130.0, 30.0, 90.0, 10.0, 500.0, 200.0),
+                     ("BBB", "2026-09-30", "TWD", 100.0, None, 90.0, 10.0, 500.0, 200.0)])
+                run("INSERT INTO stock_profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [("AAA", "2026-12-14", "AAA Inc.", "Technology", "Software - Application", "NASDAQ", "US", "2010-01-01", 1)])
+            connection.close()
+            found = lisp_company_screen_fmp.fmp_facts(path, self.TODAY, "company-screen")
+            a, b = found["AAA"], found["BBB"]
+            self.assertEqual((a.analysts, a.estimate, a.buying_share, a.target), (9, 2.2, 0.75, 30.0))
+            self.assertEqual((a.next_earnings, a.debt, a.debt_on), (datetime.date(2027, 1, 30), 100.0, datetime.date(2026, 9, 30)))
+            self.assertEqual((a.sector, a.industry), ("Technology", "Software - Application"))
+            self.assertEqual((b.analysts, b.buying_share, b.debt), (0, None, None), "no estimates, no ratings, and debt not in dollars")
+            empty = os.path.join(folder, "empty.db")
+            sqlite3.connect(empty).close()
+            self.assertEqual(lisp_company_screen_fmp.fmp_facts(empty, self.TODAY, "company-screen"), {})
 
 
 class TestRanks(ScreenTestCase):

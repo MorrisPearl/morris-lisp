@@ -53,6 +53,7 @@ Never put it in a repository.
 | `sec_user_agent` | SEC. There's no key, but the SEC asks every program to send a name and an email address. | — |
 | `client_secret`, `refresh_token` | tastytrade, a brokerage account | see `tasty_api/README.md` |
 | `Schwab_Client_ID`, `Schwab_Client_Secret` | Charles Schwab, a brokerage account: your app's key and secret | https://developer.schwab.com; then sign in once a week with `(schwab-login creds)` |
+| `fmp_api_key` | Financial Modeling Prep (a paid plan): a stock's dividends, prices, earnings reports, price targets and profile (`fmp-` functions), and, through the updater on Cloudflare (`set-secrets.sh` gives it the key), what `company-screen` shows of analysts, sectors and industries | https://site.financialmodelingprep.com |
 | `google_client_id`, `google_client_secret` | Google Sheets (`google-sheet`): your app's client ID and secret | set up once at https://console.cloud.google.com ("Google Sheets", in `lisp_library_reference.md`, says how); then sign in with `(google-login creds)` |
 
 Maps' outlines (`census-shapes`) need no key.
@@ -290,7 +291,8 @@ out, as [section 6](#6-putting-sources-together) shows.
 | A company's income statement, balance sheet, or cash flows | `(sec-income-statement creds "AAPL")`, `(sec-balance-sheet creds "AAPL")`, `(sec-cash-flow-statement creds "AAPL")` | SEC |
 | All three statements, laid out for working out margins and returns | `(sec-financials creds "KO")` | SEC |
 | Several companies' latest statements side by side, as amounts or percentages of revenue or assets | `(compare-companies creds '("ACN" "EFX") :basis "revenue")` | SEC, Google |
-| Every company whose stock trades, to choose from: its price, ratios, debt, and ranks in its industry | `(company-screen creds :least-market-cap 300e6)` | Schwab, SEC |
+| Every company whose stock trades, to choose from: its price, ratios, debt, ranks in its industry, its sector and industry, and what analysts estimate and how many follow it | `(company-screen creds :least-market-cap 300e6)` | Schwab, SEC, Financial Modeling Prep (through the database on Cloudflare) |
+| A stock's dividends, daily prices, earnings reports (with the estimates), analysts' price targets, sector and industry | `(fmp-dividends creds "JNJ")`, `(fmp-prices creds "SRNN")`, `(fmp-earnings creds "SFM")`, `(fmp-price-target creds "SFM")`, `(fmp-profile creds "SFM")` | Financial Modeling Prep |
 | A forecast of all three statements, in a Google Sheet with assumptions to change (a bank's or insurer's has the lines that fit it) | `(three-statement-model creds "KO")` | SEC, Google |
 | Any other number a company reports | `(sec-concepts creds "AAPL")` to find it, then `sec-facts` | SEC |
 | Any numbers a company reports, a row per quarter or year | `(sec-values creds "NVDA" '("Revenues" "EquitySecuritiesFvNi") :period "quarterly")` | SEC |

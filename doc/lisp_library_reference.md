@@ -52,6 +52,7 @@ that use all this are described in
   - [The database on Cloudflare](#the-database-on-cloudflare)
   - [Do industries separate returns?](#do-industries-separate-returns)
   - [Alpha Vantage (dividends, prices, analysts' estimates)](#alpha-vantage-dividends-prices-analysts-estimates)
+  - [Financial Modeling Prep (dividends, prices, earnings, price targets, profiles)](#financial-modeling-prep-dividends-prices-earnings-price-targets-profiles)
   - [A parser framework](#a-parser-framework)
 - [Reporting](#reporting)
   - [Google Sheets](#google-sheets)
@@ -3135,6 +3136,52 @@ expect needs a reason.
 (display-table (table-where estimates "horizon" "fiscal year"))
 ```
 
+### Financial Modeling Prep (dividends, prices, earnings, price targets, profiles)
+
+(In `lisp_fmp.py`.) Financial Modeling Prep (FMP, https://site.financialmodelingprep.com) has, for nearly every stock that trades in
+the US (small ones over the counter too), what analysts estimate and how they rate it, its earnings reports and price targets, its
+statements, prices and dividends, and its sector and industry. It needs a key from a paid plan (the free one has only a few large
+companies), as the `"fmp_api_key"` entry of the credentials file. The plan allows 300 requests a minute and 20 GB a month; each answer is
+kept for a day (prices for an hour), as the other data functions' are (`(http-clear-cache)` deletes them).
+
+Two ways it is used: the updater on Cloudflare asks it about every stock in the database once every 28 days, a share each day, and
+`company-screen` shows what it got (see "Screening companies"); and these functions ask it about one stock, now. A share class is
+written `"BRK.B"`, `"BRK/B"` or `"BRK-B"`. Something the plan doesn't cover is an error that says so.
+
+#### `(fmp-dividends creds symbol)`
+The dividends a stock has paid: a table with a row for each, oldest first, of `ex-date`, `declaration-date`, `record-date`,
+`payment-date`, and `amount` per share: the same as `alpha-vantage-dividends`, with no limit a day.
+
+#### `(dividend-history creds symbol)`
+The same table, from FMP if the credentials file has an `"fmp_api_key"`, or else from Alpha Vantage (`alpha-vantage-dividends`, 25
+requests a day). The option libraries (`option-methods`, `check-option-prices`) use it.
+
+#### `(fmp-prices creds symbol [:from date :to date])`
+The stock's prices each trading day: a table of `date`, `open`, `high`, `low`, `close`, and `volume`, oldest first; the last year, or
+from `:from` to `:to` (dates, or `"YYYY-MM-DD"`). The prices are as they traded (adjusted for splits, not for dividends). It has the
+small stocks traded over the counter too.
+
+#### `(fmp-earnings creds symbol)`
+The stock's earnings reports, past and to come, oldest first: `date`, `eps-actual` (the earnings per share reported), `eps-estimated`
+(what analysts had estimated), `revenue-actual`, and `revenue-estimated`. The next report has its estimates and NaN for what is reported.
+After a report well above or below the estimate, a stock's price has tended to keep drifting the same way for weeks.
+
+#### `(fmp-price-target creds symbol)`
+The price analysts expect the stock to reach (in a year, mostly): a hash table of `"consensus"` (their average), `"median"`, `"high"`,
+and `"low"`; each `'()` if no analyst has given one.
+
+#### `(fmp-profile creds symbol)`
+What FMP knows of the company: a hash table of `"name"`, `"sector"`, `"industry"`, `"exchange"`, `"country"`, `"ipo date"`,
+`"employees"`, `"website"`, and `"description"`. FMP's sectors and industries are its own (`"Banks - Regional"`), not the database's.
+
+<!-- not run by the tests: it needs FMP -->
+```lisp
+(define profile (fmp-profile creds "SFM"))
+(hash-table-ref profile "industry")                ; "Grocery Stores"
+(hash-table-ref (fmp-price-target creds "SFM") "consensus")
+(display-table (table-tail (fmp-earnings creds "SFM") 4))
+```
+
 ### A parser framework
 
 `lib/parser.lsp` reads text in a small language -- a query language, a
@@ -3921,7 +3968,7 @@ error lists them if one isn't there); `:least-market-cap` and `:most-market-cap`
 
 | Columns | What they are |
 |---|---|
-| `ticker`, `name`, `industry`, `exchange`, `market cap ($M)`, `price`, `dollar volume a day` | From Schwab. The market value is the whole company's, all its classes of shares; the volume is an average of 10 days |
+| `ticker`, `name`, `industry`, `FMP sector`, `FMP industry`, `exchange`, `market cap ($M)`, `price`, `dollar volume a day` | `industry` is the database's (`ticker_industry`), which the ranks are within; `FMP sector` and `FMP industry` are as Financial Modeling Prep names them. The rest are from Schwab: the market value is the whole company's, all its classes of shares; the volume is an average of 10 days |
 | `value rank`, `quality rank` | Its place in its industry, 0 to 100, the best 100: see below |
 | `price/earnings`, `price/book`, `price/sales`, `EV ($M)`, `EV/EBITDA`, `EV/operating income` | Multiples (EV is enterprise value: the market value plus debt, less cash and short-term investments). Empty where what they are of isn't above 0 |
 | `earnings yield %`, `free cash flow yield %`, `dividend yield %`, `buyback yield %` | Percentages of the market value. A yield isn't empty for a company that lost money: it is below 0 |
@@ -3929,6 +3976,7 @@ error lists them if one isn't there); `:least-market-cap` and `:most-market-cap`
 | `gross margin %`, `operating margin %`, `net margin %`, `return on equity %`, `return on assets %`, `operating return on capital %` | The last is operating income, before taxes, over equity and debt less cash |
 | `debt/equity`, `net debt/EBITDA`, `interest coverage`, `current ratio` | Interest coverage is operating income over a year's interest |
 | `beta`, `below 52-week high %`, `options` | `options` is 1 if options on the stock are listed, 0 if not |
+| `analysts`, `usual analysts`, `analysts buying %`, `price/estimate`, `to price target %`, `next earnings`, `beat estimates (last 4)` | How many analysts estimate the company's earnings for next year, how many estimate those of the companies of about its size (the median of the 50 just larger and the 50 just smaller), the part of the firms that rated it in the last year who rate it a buy, the price over next year's average estimate of earnings per share, how far the analysts' average price target is above the price, the day of its next earnings report, and how many of its last four reports beat the estimate of earnings per share. From Financial Modeling Prep: see below |
 | `debt from`, `SEC`, `income check`, `income to` | What to trust: see below. `income to` is the day the last four quarters end |
 
 **Where the numbers come from, and what they are of.** Prices, growth, gross margin, the current ratio, and beta are Schwab's. The
@@ -3943,10 +3991,36 @@ the net margin again for most companies), so they aren't used.
   not (about one company in ten). Some companies' filings have mistakes typed into their data -- a net income in the wrong units,
   a loss without its minus sign. The ones that their own quarters contradict are left out; this marks the rest. Many of the 0s are right,
   and Schwab's the older number: look into it.
-- `debt from` is `"SEC"`, or `"Schwab"` for an **estimate** (about a third of the companies with debt to show report it under names
-  that aren't looked for): Schwab's ratio of debt to capital, less the company's operating leases, which Schwab counts as debt for some.
+- `debt from` is `"SEC"`; or, for a company whose debt isn't under the names looked for (about a third of those with debt), `"FMP"`: the
+  total debt on its latest balance sheet as Financial Modeling Prep has it, less the leases FMP counts in it (the SEC's debt lines leave
+  them out too); or, without that, `"Schwab"` for an **estimate**: Schwab's ratio of debt to capital, less the company's operating leases,
+  which Schwab counts as debt for some. FMP's total counts the debt of a finance arm: Ford's is $163 billion, most of it Ford Credit's,
+  and Deere's $61 billion. That debt is paid with the loans the finance arm makes, not with the EBITDA, so for such a company the enterprise
+  value and the ratios of debt look worse than the business is (Ford's EV/EBITDA is about 20).
 - `SEC` is 0 for a company the SEC hasn't in dollars: a foreign company that reports in its own currency, mostly. It has only
   Schwab's columns.
+
+**What FMP says.** The sectors and industries, what analysts say, the earnings reports, and some debt come from Financial Modeling Prep
+(a paid plan: see "Financial Modeling Prep" above), which the updater on Cloudflare (`cloudflare/schwab-updater`) asks about a share of the
+stocks each day, so that each stock is asked every 28 days. It keeps the answers in the database: `analyst_estimates` (the estimates for
+each fiscal year not over, and how many analysts made them), `analyst_ratings` (the firms that rated the stock in the year before, by
+their latest rating, as a buy, a hold or a sell), `price_targets`, `earnings_reports`, `balance_sheets`, and `stock_profiles` (sector and
+industry); `fmp_asked` has the day each stock was last asked. The estimates, ratings and price targets of each time are kept, so in time
+they show how they have changed. A database without these tables (the Mac's own) leaves the columns empty. The estimates `company-screen`
+uses are of **next year**: the first fiscal year that ends at least six months from today. A company that few analysts follow may be one
+the market has overlooked:
+
+- `analysts` is 0 for a stock no analyst estimates, and empty for one the database hasn't asked about (or a database without the tables, such as the
+  Mac's own). Small companies have few analysts (of companies under $300 million, the typical one has 1, and about a third none), so compare
+  `analysts` with `usual analysts`, not with a fixed number.
+- `to price target %`, `next earnings`, and `beat estimates (last 4)` are as `fmp-price-target` and `fmp-earnings` give them, as of the day
+  the stock was last asked about.
+- `price/estimate` is the price over the average estimate of next year's earnings per share: a price / earnings that looks past what the last four
+  quarters had in them. Blue Bird is 4 times its last four quarters' earnings, which had a gain in them, and 19.5 times next year's estimate. It is
+  empty if the estimate isn't above 0, or the SEC hasn't the company in dollars (a foreign company's estimates may be in its own currency).
+- **The studies disagree on whether few analysts means a bargain.** Early ones found neglected stocks did better; later ones found that was
+  their small size, and one (Lee and So, 2017) found that stocks with *more* analysts than usual for their size did better, perhaps because
+  analysts choose to follow stocks they think are cheap. It is a reason to look at a company that ranks well on the rest.
 
 Banks, insurers, and other financial companies have no enterprise value, operating income, or debt here: debt is their raw material. Banks
 have no revenue either; `small-bank-screen` has more of what matters for them.
@@ -4069,10 +4143,11 @@ aren't on the pages people read. Three checks are made, and the Notes tab, under
   `sec-` statements read the filings this way too.
 - **Earnings are compared with Schwab's.** A row below the last four quarters' earnings per share has Schwab's, and if they have
   another sign, or one is more than twice the other, a line printed says so.
-- **Debt that isn't in the debt lines is estimated.** Some companies, such as Ford and Deere, report their long-term debt only under
-  names for each of their businesses. If Schwab's ratios say there is some, a memo line below the equity has an estimate of it (from the ratio of
-  debt to capital, less operating leases), and the enterprise value and the debt ratios use it. Type a better number over it if you have one: the debt
-  of a manufacturer with a finance business is far more than the estimate.
+- **Debt that isn't in the debt lines is found.** Some companies, such as Ford and Deere, report their long-term debt only under
+  names for each of their businesses. If Schwab's ratios say there is some, a memo line below the equity has the rest of it: the total debt on
+  the same balance sheet as Financial Modeling Prep has it, less the debt lines (with an `"fmp_api_key"` in the credentials file), or else an
+  estimate from Schwab's ratio of debt to capital, less operating leases. The enterprise value and the debt ratios use it. The estimate is far
+  too low for a manufacturer with a finance business; FMP's total counts the finance arm's debt (Ford Credit's).
 
 The last two need a sign-in to Schwab. A company that reports neither its operating income nor its cost of revenue (Deere, Lennar) has its
 income before taxes and interest as its operating income.

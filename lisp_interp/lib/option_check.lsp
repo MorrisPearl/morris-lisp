@@ -344,11 +344,11 @@ values: they are not adjusted for risk."
                                                (volatility #f) (start-volatility '()))
   "Get an underlying's option chain (from tastytrade; months ahead, with
 the strikes nearest the price), its prices (from Schwab) and dividends
-(from Alpha Vantage), make paths, value every option from them, and check
-the chain's prices against the values: see check-option-chain, which
-takes the other arguments, and gives the result."
+(dividend-history: from FMP, or Alpha Vantage), make paths, value every
+option from them, and check the chain's prices against the values: see
+check-option-chain, which takes the other arguments, and gives the result."
   (let* ((chain (tastytrade-option-chain creds symbol months strikes))
-         (dividends (alpha-vantage-dividends creds symbol))
+         (dividends (dividend-history creds symbol))
          (returns (daily-returns (schwab-price-history creds symbol) :dividends dividends)))
     (check-option-chain chain returns :start-date start-date :start-price start-price :rate rate
                         :dividends dividends :paths paths :block-size block-size :seed seed

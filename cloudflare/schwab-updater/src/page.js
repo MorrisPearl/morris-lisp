@@ -75,6 +75,12 @@ function statusOf(key, summary) {
     const wholePeriods = key === "returns" ? `the year ending ${progress.end}` : `whole ${key === "weekly" ? "weeks" : "months"} only; the one starting ${nextPeriod(key, progress.last)} is not over`;
     return behind === 0 ? `up to date (${wholePeriods})` : `${countText(behind)} of ${countText(progress.stocks)} stocks behind (${wholePeriods})`;
   }
+  if (key === "fmp") {
+    const { stocks, never, share, oldest } = summary.fmp;
+    if (never === stocks) return "not yet asked about";
+    const started = never > 0 ? `${countText(never)} of ${countText(stocks)} stocks not yet asked about; ` : "";
+    return `${started}${countText(share)} stocks a day, the ones asked longest ago (the oldest on ${oldest})`;
+  }
   if (key === "dividends") return summary.dividendsDay ? `asked for on ${summary.dividendsDay}` : "not yet asked for";
   return "";
 }

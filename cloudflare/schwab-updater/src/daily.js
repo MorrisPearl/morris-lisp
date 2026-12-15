@@ -1,10 +1,12 @@
 // A day's update: first the market sources that need no sign-in (FINRA, the Treasury, the New York Fed, FRED), then the stocks from Schwab, in batches, one
-// after another, until every stock is up to date, Schwab has to be waited for, or the sign-in is needed.
+// after another, until every stock is up to date, Schwab has to be waited for, or the sign-in is needed; then what Financial Modeling Prep says of a
+// share of the stocks (a 28th each day: fmp.js), which needs no Schwab sign-in either.
 //
 // It is written for a Cloudflare Workflow (workflow.js), whose steps are remembered, so that an update that is stopped partway (Cloudflare moving the Worker, say)
 // goes on from the last step done, and whose steps may take as long as they like. `step` is the Workflow's: step.do(name, work) runs work once and keeps
 // its answer, and step.sleep(name, duration) waits. The tests give it a stand-in.
 
+import { runFmp } from "./fmp.js";
 import { BUSY_TRIES, MAX_BATCHES_PER_DAY, STUCK_BATCHES, WAIT_WHEN_BUSY, WAIT_WHEN_TOO_MANY } from "./config.js";
 import { marketToday } from "./dates.js";
 import { MARKET_SOURCES, updateSource } from "./market.js";
@@ -24,11 +26,12 @@ async function runMarket(env, step, today) {
   return lines;
 }
 
-/** Runs the market sources, then stock batches until there is nothing left to do. `clock` gives the time (the tests set it). Returns {batches, market: [a line for each source], saved: {"weekly
- *  prices": 4685, ...}, ended: why the stocks stopped}. */
+/** Runs the market sources, then stock batches until there is nothing left to do, then FMP. `clock` gives the time (the tests set it). Returns
+ *  {batches, market: [a line for each source], saved: {"weekly prices": 4685, ...}, ended: why the stocks stopped, fmp: a line on FMP}. */
 export async function runDay(env, step, clock = () => new Date()) {
   const started = await step.do("start", async () => clock().toISOString());
-  const market = await runMarket(env, step, marketToday(new Date(started)));
+  const today = marketToday(new Date(started));
+  const market = await runMarket(env, step, today);
   const saved = {};
   let batches = 0;
   let busyTries = 0;
@@ -61,11 +64,18 @@ export async function runDay(env, step, clock = () => new Date()) {
   }
   if (batches >= MAX_BATCHES_PER_DAY) ended = "too many batches for one day";
 
+  let fmp;
+  try {
+    fmp = await runFmp(env, step, clock);
+  } catch (error) {
+    fmp = `FAILED: ${error.message}`;
+  }
+
   const stocks = Object.entries(saved).map(([what, count]) => `${what}: ${count.toLocaleString("en-US")}`);
-  const line = [...market, ...stocks, `stocks: ${ended}`].join("; ");
+  const line = [...market, ...stocks, `stocks: ${ended}`, `FMP: ${fmp}`].join("; ");
   await step.do("write it down", async () => {
     await noteUpdate(env.DB, started, "daily update", line);
     if (ended === "up to date") await clearProblem(env.DB);
   });
-  return { batches, market, saved, ended };
+  return { batches, market, saved, ended, fmp };
 }

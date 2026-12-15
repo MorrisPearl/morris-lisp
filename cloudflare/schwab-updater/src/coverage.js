@@ -17,6 +17,7 @@ const TABLES = [
   { key: "monthly", name: "Monthly prices", sql: "SELECT MIN(period) AS first, MAX(period) AS last, COUNT(*) AS rows FROM monthly_prices" },
   { key: "returns", name: "Returns over a year", sql: "SELECT MIN(start_date) AS first, MAX(end_date) AS last, COUNT(*) AS rows FROM stock_returns" },
   { key: "dividends", name: "Dividends (ex-dates in the history)", sql: "SELECT MIN(ex_date) AS first, MAX(ex_date) AS last, COUNT(*) AS rows FROM stock_dividend_history" },
+  { key: "fmp", name: "What FMP says of the stocks (the days asked; rows of estimates)", sql: "SELECT MIN(asked) AS first, MAX(asked) AS last, COUNT(*) AS rows FROM analyst_estimates" },
   { key: "tba", name: "TBA prices (FINRA)", sql: "SELECT MIN(date) AS first, MAX(date) AS last, COUNT(*) AS rows FROM tba_prices" },
 ];
 

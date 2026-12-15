@@ -1396,7 +1396,7 @@ class TestOptionCheck(LispTestCase):
             asked.append(("chain", str(creds), str(symbol), months, strikes)) or self.env[lisp_core.Symbol("chain")])
         self.env[lisp_core.Symbol("schwab-price-history")] = lambda creds, symbol: (
             asked.append(("prices", str(creds), str(symbol))) or prices)
-        self.env[lisp_core.Symbol("alpha-vantage-dividends")] = lambda creds, symbol: (
+        self.env[lisp_core.Symbol("dividend-history")] = lambda creds, symbol: (
             asked.append(("dividends", str(creds), str(symbol))) or lisp_tables.make_table_value([
                 ("ex-date", lisp_core.LispVector([])), ("amount", lisp_vector_math.to_vector(np.array([], dtype=np.float64)))]))
         self.run_lisp('(define checked (check-option-prices "creds.json" "XYZ" :months 4 :strikes 9 :paths 3000 '
@@ -1478,7 +1478,7 @@ class TestOptionCheck(LispTestCase):
 
     def test_the_option_methods_example_takes_the_symbol_from_the_command_line(self):
         """examples/option_methods_example.lsp, with the made-up chain, prices, and no dividends in place of
-        tastytrade's, Schwab's, and Alpha Vantage's."""
+        tastytrade's, Schwab's, and the dividend history's."""
         today = datetime.date.today()
         self.make_chain(today)
         prices = self.made_up_prices(today)
@@ -1486,7 +1486,7 @@ class TestOptionCheck(LispTestCase):
         self.env[lisp_core.Symbol("tastytrade-option-chain")] = lambda creds, symbol, months, strikes: (
             asked.append(str(symbol)) or self.env[lisp_core.Symbol("chain")])
         self.env[lisp_core.Symbol("schwab-price-history")] = lambda creds, symbol: asked.append(str(symbol)) or prices
-        self.env[lisp_core.Symbol("alpha-vantage-dividends")] = lambda creds, symbol: (
+        self.env[lisp_core.Symbol("dividend-history")] = lambda creds, symbol: (
             asked.append(str(symbol)) or lisp_tables.make_table_value([
                 ("ex-date", lisp_core.LispVector([])), ("amount", lisp_vector_math.to_vector(np.array([], dtype=np.float64)))]))
         self.env[lisp_core.Symbol("creds")] = lisp_core.LispString("no-credentials-needed.json")

@@ -186,14 +186,14 @@ does on), and paths-probability (what share of them)."
                                           (seed 1000))
   "Get a stock's option chain (from tastytrade: months ahead, with the
 strikes nearest the price in each expiration), its prices (from Schwab),
-and its dividends (from Alpha Vantage), and value its liquid options three
-ways: see option-methods-for-chain, which takes the other options, and
-gives the result. Says so if the market is closed, when the bids and asks
+and its dividends (dividend-history: FMP, or Alpha Vantage), and value
+its liquid options three ways: see option-methods-for-chain, which takes
+the other options, and gives the result. Says so if the market is closed, when the bids and asks
 are the last close's."
   (unless (market-open?)
     (display "The market is closed now: the bids and asks are from its last close.\n\n"))
   (let* ((chain (tastytrade-option-chain creds symbol months strikes))
-         (dividends (alpha-vantage-dividends creds symbol))
+         (dividends (dividend-history creds symbol))
          (returns (daily-returns (schwab-price-history creds symbol) :dividends dividends)))
     (option-methods-for-chain chain returns :symbol symbol :dividends dividends :rate rate
                               :max-vol-spread max-vol-spread :paths paths :seed seed)))

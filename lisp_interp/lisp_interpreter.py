@@ -55,6 +55,7 @@ HOW THE CODE IS ORGANIZED
     lisp_fdic.py          fdic-balance-sheet, fdic-financials, fdic-loan-losses, fdic-get, ... (bank data from the FDIC)
     lisp_bank_screen.py   small-bank-screen, mutual-banks (small banks whose stock trades, by price to tangible book; mutual banks)
     lisp_company_screen.py  company-screen, rank-in-groups (every company whose stock trades, with its price, ratios, and ranks in its industry)
+    lisp_company_screen_fmp.py  what FMP says of each stock, as the database has it, for company-screen
     lisp_fdic_facts.py    fdic-company-facts (a bank's Call Reports as the SEC's facts: three-statement-model and compare-companies from the FDIC)
     lisp_baby_bond_terms.py  baby-bond-terms (a baby bond's calls, read from its prospectus at the SEC)
     lisp_census.py        census-get, census-profile, ... (demographic and economic data from the Census)
@@ -76,6 +77,7 @@ HOW THE CODE IS ORGANIZED
     lisp_financial_quality.py the Quality and Risk tab (leverage, quality of earnings, Altman Z'', Piotroski F-score)
     lisp_schwab.py        schwab-*  (your Schwab accounts: positions, quotes, prices, orders, transactions)
     lisp_alpha_vantage.py alpha-vantage-dividends, alpha-vantage-price, alpha-vantage-estimates  (dividends, the latest price, analysts' estimates)
+    lisp_fmp.py           fmp-dividends, dividend-history, fmp-prices, fmp-earnings, fmp-price-target, fmp-profile  (Financial Modeling Prep)
     lisp_finra.py         finra-tba-prices, finra-mbs-prices, ...  (agency MBS prices reported to FINRA's TRACE); finra-corporate-market, finra-datasets; finra-short-interest
     lisp_backgammon.py    backgammon-bearoff-chance  (the exact chance of winning a backgammon end game)
     lisp_baseball.py      transition-counts, simulate-games, ...  (baseball as a chain of states, from Retrosheet)

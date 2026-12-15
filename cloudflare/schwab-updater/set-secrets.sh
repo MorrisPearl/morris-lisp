@@ -1,5 +1,5 @@
 #!/bin/bash
-# Gives the Worker the five keys it uses, one at a time, from the credentials file of the Lisp interpreter. A key goes straight from the file to Cloudflare
+# Gives the Worker the six keys it uses, one at a time, from the credentials file of the Lisp interpreter. A key goes straight from the file to Cloudflare
 # (`wrangler secret put` reads it from this pipe): it is not shown, and the rest of the file, with its other keys, stays here.
 #
 #   ./set-secrets.sh /path/to/credentials.json
@@ -30,3 +30,4 @@ put SCHWAB_CLIENT_SECRET Schwab_Client_Secret
 put FINRA_CLIENT_ID finra_client_id
 put FINRA_CLIENT_SECRET finra_client_secret
 put FRED_API_KEY fred_api_key
+put FMP_API_KEY fmp_api_key

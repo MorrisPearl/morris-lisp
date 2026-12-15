@@ -15,6 +15,10 @@ Where the numbers come from:
       long-term debt for most, and its price / earnings for Berkshire's B shares is of the A shares' earnings.
   The SEC: what the companies reported, a line at a time for every company at once (its "frames"). The lines are found under
       the same names as three-statement-model's and compare-companies' (lisp_sec.LINE_ITEMS).
+  Financial Modeling Prep (FMP), as the database has it (lisp_company_screen_fmp.py): the sector and industry as FMP names them, what
+      analysts say, the next earnings report, and the debt of the companies whose SEC figures don't show it. The updater on Cloudflare
+      asks FMP about a share of the stocks each day, so that each is asked every 28 days; a database without its tables (the Mac's own)
+      leaves these columns empty.
 
 What periods they are of:
 
@@ -35,13 +39,31 @@ its own currency, say): "SEC" is 0 for it.
 Two things to know of the numbers:
 
   Debt. Companies report it under many names, and for about a third of them none of those looked for is there. Then "debt from" is
-      "Schwab": an estimate, from Schwab's ratio of debt to capital, less the company's operating leases (which Schwab counts as
-      debt for some companies and not for others). It is empty if that leaves nothing and yet the company pays interest.
+      "FMP": the total debt on the company's latest balance sheet (no older than a year) as FMP has it, less the leases FMP counts in
+      it. That counts the debt of a company's finance arm (Ford's is $163 billion, most of it Ford Credit's), which is paid with the loans
+      it makes, not with EBITDA, so such a company's EV/EBITDA looks high. Without that, it is "Schwab": an estimate, from Schwab's
+      ratio of debt to capital, less the company's operating leases (which Schwab counts as debt for some companies and not for
+      others), empty if that leaves nothing and yet the company pays interest.
   Mistakes in the filings. A company's figures are typed into its filing's data, and some are typed wrong: a net income in
       thousands called dollars, a loss without its minus sign. A year that contradicts its own quarters is not used; and "income check"
       compares the net income with Schwab's earnings per share: 1 if they agree (the same sign, and within a factor of 2), and 0
       if not. Some of the 0s are right, and Schwab's the older number; but a bargain whose income check is 0 is to be looked into first,
       and a net income that doesn't agree is left out of the ranks.
+
+What analysts say of it, and when it reports next, from FMP. The estimates are of "next year": the first fiscal year that ends at least
+six months from today.
+  "analysts" is how many analysts estimate its earnings for next year: 0 if none does, and empty if the database hasn't the stock (or the
+      tables). A stock followed by few may be one the market has overlooked, but small companies are followed by few, so "usual analysts"
+      is how many follow the companies of about its size: the median of the 50 just larger and the 50 just smaller, of the companies asked
+      for. The studies disagree on whether few analysts means a bargain: it is a reason to look at a company that ranks well on the rest.
+  "analysts buying %" is the part of the firms that rated it in the last year who rate it a buy (by their latest rating); a hold and a
+      sell are the rest.
+  "price/estimate" is the price over the average estimate of next year's earnings per share; empty if that isn't above 0, or the SEC hasn't
+      the company in dollars (a foreign company's estimates may be in its own currency).
+  "to price target %" is how far the analysts' average price target is above the price (below 0 if it is below).
+  "next earnings" is the day of its next earnings report, and "beat estimates (last 4)" how many of its last four reports had earnings per
+      share above what analysts had estimated.
+  "FMP sector" and "FMP industry" are as FMP names them; "industry" is the database's (ticker_industry), which the ranks are within.
 
 The ranks are in the company's own industry, from 0 to 100, the best 100: what is a high price or a low margin depends on the
 business. Each is the average of the ranks of three measures (two, if one is missing; empty with fewer):
@@ -60,6 +82,7 @@ import datetime
 
 import numpy as np
 
+import lisp_company_screen_fmp
 import lisp_financial_peers
 import lisp_schwab
 import lisp_sec
@@ -78,6 +101,7 @@ SLACK = datetime.timedelta(days=7)      # fiscal quarters a year apart, or one a
 LEAST_RANKED = 5                        # an industry with fewer companies than this with a measure has no ranks of it
 LEAST_MEASURES = 2                      # a company with fewer of a rank's measures than this hasn't the rank
 PERCENT = 100.0
+NAN = float("nan")
 
 # The industries of ticker_industry whose companies' debt is their raw material, and those of them that are banks.
 BANK_INDUSTRIES = {"Bank", "Bank (Regional)", "Thrift"}
@@ -98,6 +122,7 @@ OTHER_CONCEPTS = {"leases": ["OperatingLeaseLiability"], "leases-noncurrent": ["
                   "interest": ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt", "InterestAndDebtExpense",
                                "InterestPaidNet", "InterestPaid"]}
 
+NEARBY_IN_SIZE = 50                     # "usual analysts" is of the companies with this many just larger and this many just smaller
 INCOME_CHECK_FACTOR = 2.0               # net incomes from the SEC and Schwab agree if they are within this factor
 LEAST_INTEREST = 0.005                  # a company that pays this part of its assets in interest a year has debt
 
@@ -340,9 +365,10 @@ def estimated_debt(fundamental, equity, leases, interest, assets):
 class Company:
     """One stock's row: its names, and what Schwab and the SEC have for it, as numbers (None for what is missing)."""
 
-    def __init__(self, ticker, industry, fundamental, answer, sec):
+    def __init__(self, ticker, industry, fundamental, answer, sec, fmp=None):
         quote, reference = answer["quote"], answer.get("reference") or {}
         self.ticker, self.industry = ticker, industry
+        self.fmp = fmp                          # what FMP says of it (lisp_company_screen_fmp.StockFacts), or None if the database doesn't say
         self.name, self.exchange = str(reference.get("description") or ""), str(reference.get("exchangeName") or "")
         self.options = reference.get("optionable")
         self.financial = industry in FINANCIAL_INDUSTRIES
@@ -384,10 +410,13 @@ class Company:
 
     def find_debt(self, sec):
         """The company's debt, and where it is from: "SEC", if its long-term debt is under one of the names looked for (or it has
-        only current debt, and Schwab says no long-term debt), or else "Schwab", an estimate. (None, "") if neither says."""
+        only current debt, and Schwab says no long-term debt); or else "FMP", the total debt on its latest balance sheet as FMP has it;
+        or else "Schwab", an estimate. (None, "") if none says."""
         current, long_term = sec.balance(self.cik, "current-debt"), sec.balance(self.cik, "long-term-debt")
         if long_term is not None or (current is not None and not positive(self.fundamental.get("ltDebtToEquity"))):
             return (current or 0.0) + (long_term or 0.0), "SEC"
+        if self.fmp is not None and self.fmp.debt is not None:
+            return self.fmp.debt, "FMP"
         leases = sec.balance(self.cik, "leases")
         if leases is None:
             leases = (sec.balance(self.cik, "leases-noncurrent") or 0.0) + (sec.balance(self.cik, "leases-current") or 0.0)
@@ -444,27 +473,29 @@ class Company:
 
 
 SCREEN_COLUMNS = [
-    "ticker", "name", "industry", "exchange", "market cap ($M)", "price", "dollar volume a day",
+    "ticker", "name", "industry", "FMP sector", "FMP industry", "exchange", "market cap ($M)", "price", "dollar volume a day",
     "value rank", "quality rank",
     "price/earnings", "price/book", "price/sales", "EV ($M)", "EV/EBITDA", "EV/operating income",
     "earnings yield %", "free cash flow yield %", "dividend yield %", "buyback yield %",
     "revenue ($M)", "net income ($M)", "revenue growth %", "EPS growth %",
     "gross margin %", "operating margin %", "net margin %", "return on equity %", "return on assets %", "operating return on capital %",
     "debt/equity", "net debt/EBITDA", "interest coverage", "current ratio",
-    "beta", "below 52-week high %", "options", "debt from", "SEC", "income check", "income to",
+    "beta", "below 52-week high %", "options",
+    "analysts", "usual analysts", "analysts buying %", "price/estimate", "to price target %", "next earnings", "beat estimates (last 4)",
+    "debt from", "SEC", "income check", "income to",
 ]
 
 
-def screen_row(company, value_rank, quality_rank):
+def screen_row(company, value_rank, quality_rank, usual_analysts):
     """A company's row of the table (SCREEN_COLUMNS)."""
-    c = company
+    c, f = company, company.fmp
     volume = positive(c.fundamental.get("avg10DaysVolume"))
     high = positive(c.fundamental.get("high52"))
     income = c.net_income if c.net_income is not None and c.net_income > 0 else None
     net_debt = None if c.debt is None else c.debt - c.cash
     eps_growth = c.from_schwab("epsChangePercentTTM") if income is not None else None       # (from a loss, or to one, it means nothing)
     return (
-        c.ticker, c.name, c.industry, c.exchange, rounded(over(c.market_value, MILLION), 1), c.price,
+        c.ticker, c.name, c.industry, None if f is None else f.sector, None if f is None else f.industry, c.exchange, rounded(over(c.market_value, MILLION), 1), c.price,
         None if volume is None or c.price is None else round(volume * c.price),
         rounded(value_rank, 0), rounded(quality_rank, 0),
         rounded(over(c.market_value, c.net_income)), rounded(over(c.market_value, c.equity)), rounded(over(c.market_value, c.revenue)),
@@ -479,13 +510,34 @@ def screen_row(company, value_rank, quality_rank):
         rounded(over(c.debt, c.equity)), rounded(over(net_debt, c.ebitda)), rounded(over(c.operating_income, c.interest)),
         rounded(c.from_schwab("currentRatio")),
         rounded(c.from_schwab("beta")), percent(None if high is None or c.price is None else max(0.0, 1 - c.price / high)),
-        None if c.options is None else int(c.options), c.debt_from, int(c.in_sec), c.income_check(),
+        None if c.options is None else int(c.options),
+        # (NaN, not '(), for a number FMP hasn't, even when the database has none at all)
+        NAN if f is None else f.analysts, NAN if usual_analysts is None else round(usual_analysts, 1),
+        NAN if f is None or f.buying_share is None else rounded(PERCENT * f.buying_share, 0),
+        NAN if f is None or not c.in_sec else rounded(over(c.price, f.estimate), 1),
+        NAN if f is None or f.target is None or not c.price else rounded(PERCENT * (f.target / c.price - 1), 1),
+        None if f is None or f.next_earnings is None else f.next_earnings.isoformat(),
+        NAN if f is None or f.beats is None else f.beats,
+        c.debt_from, int(c.in_sec), c.income_check(),
         None if c.income_to is None else c.income_to.isoformat())
 
 
 # ---------------------------------------------------------------------------
 # Ranks
 # ---------------------------------------------------------------------------
+
+def usual_analysts(companies):
+    """For each company, how many analysts follow the companies of about its size: the median of the NEARBY_IN_SIZE companies just larger and
+    as many just smaller (fewer at the ends), among those whose analysts are known. None for a company whose analysts aren't known."""
+    known = sorted((i for i, c in enumerate(companies) if c.fmp is not None), key=lambda i: companies[i].market_value)
+    count = {i: companies[i].fmp.analysts for i in known}
+    usual = [None] * len(companies)
+    for place, i in enumerate(known):
+        nearby = known[max(0, place - NEARBY_IN_SIZE):place] + known[place + 1:place + 1 + NEARBY_IN_SIZE]
+        if nearby:
+            usual[i] = float(np.median([count[j] for j in nearby]))
+    return usual
+
 
 def ranks_in_groups(values, groups):
     """Each value's rank among those of its group, from 0 (the lowest) to 100 (the highest), equal values sharing the middle of
@@ -552,18 +604,22 @@ def chosen_industries(given, industries, who):
 
 
 def company_screen(credentials_path, *options):
-    """(company-screen creds [:industries '("Steel") :least-market-cap 0 :most-market-cap 1e15 :database path]) -- every
-    company whose stock trades, to choose from with table-filter: a table with a row for each stock of the database's table
-    ticker_industry that Schwab knows, the largest company first. Its columns are the stock's name, industry, market value, price, and
-    dollars traded a day; its value rank and quality rank (its place in its industry, 0 to 100, the best 100: how cheap it is for what
-    it earns, and how good a business); what it is priced at (price/earnings, price/book, price/sales, EV/EBITDA, EV/operating
-    income, and the yields of earnings, free cash flow, dividends, and buybacks); revenue and net income and their growth; margins and
-    returns; debt; beta; how far it is below its 52-week high; options (1 if options on it are listed); debt from ("SEC", or "Schwab" for an
-    estimate); SEC (1 if the SEC has its figures); income check (0 if Schwab's earnings disagree with the SEC's: look into it); and the day its last four quarters end. Missing numbers are NaN. Prices, growth, gross margin, and the current
-    ratio are Schwab's, the rest worked out from what the companies reported to the SEC: income over the last four quarters, cash
-    flows of the latest fiscal year, debt and equity at the latest quarter. :industries are names of industries, as the database has
-    them; the ranks are of all an industry's companies, whatever the sizes asked for (in dollars). The first time in a day it takes a
-    minute or two, to get the SEC's figures; they are kept for the rest of it. You need to be signed in to Schwab."""
+    """(company-screen creds [:industries '("Steel") :least-market-cap 0 :most-market-cap 1e15 :database path]) -- every company whose stock
+    trades, to choose from with table-filter: a table with a row for each stock of the database's table ticker_industry that Schwab knows,
+    the largest company first. Its columns are the stock's name, industry (and FMP's sector and industry), market value, price, and dollars
+    traded a day; its value rank and quality rank (its place in its industry, 0 to 100, the best 100: how cheap it is for what it earns, and
+    how good a business); what it is priced at (price/earnings, price/book, price/sales, EV/EBITDA, EV/operating income, and the yields of
+    earnings, free cash flow, dividends, and buybacks); revenue and net income and their growth; margins and returns; debt; beta; how far it
+    is below its 52-week high; options (1 if options on it are listed); analysts (how many estimate its earnings for next year, from FMP, as
+    the database has them), usual analysts (for companies of about its size), analysts buying % (the part of the firms that rated it in the
+    last year who rate it a buy), price/estimate (over next year's estimated earnings), to price target %, next earnings (the day of its
+    next report), and beat estimates (last 4); debt from ("SEC", "FMP", or "Schwab" for an estimate); SEC (1 if the SEC has its figures);
+    income check (0 if Schwab's earnings disagree with the SEC's: look into it); and the day its last four quarters end. Missing numbers are
+    NaN. Prices, growth, gross margin, and the current ratio are Schwab's, the rest worked out from what the companies reported to the SEC:
+    income over the last four quarters, cash flows of the latest fiscal year, debt and equity at the latest quarter. :industries are names
+    of industries, as the database has them; the ranks are of all an industry's companies, whatever the sizes asked for (in dollars). The
+    first time in a day it takes a minute or two, to get the SEC's figures; they are kept for the rest of it. You need to be signed in to
+    Schwab."""
     who = "company-screen"
     given = keyword_options(options, ("industries", "least-market-cap", "most-market-cap", "database"), who)
     least, most = float(given.get("least-market-cap", 0.0)), float(given.get("most-market-cap", float("inf")))
@@ -575,11 +631,13 @@ def company_screen(credentials_path, *options):
     fundamentals = schwab_fundamentals(credentials_path, tickers, who)
     quotes = schwab_quotes(credentials_path, list(fundamentals), who)
     sec = SecFigures(credentials_path, who)
-    companies = [Company(t, industry_of[t], fundamentals[t], quotes[t], sec) for t in quotes]
+    fmp = lisp_company_screen_fmp.fmp_facts(database, today(), who)
+    companies = [Company(t, industry_of[t], fundamentals[t], quotes[t], sec, fmp.get(t)) for t in quotes]
     companies = [c for c in companies if c.market_value is not None]
     companies.sort(key=lambda c: -c.market_value)
     value_ranks, quality_ranks = combined_ranks(companies, Company.value_measures), combined_ranks(companies, Company.quality_measures)
-    rows = [screen_row(c, value, quality) for c, value, quality in zip(companies, value_ranks, quality_ranks)
+    usual = usual_analysts(companies)
+    rows = [screen_row(c, value, quality, usual_count) for c, value, quality, usual_count in zip(companies, value_ranks, quality_ranks, usual)
             if least <= c.market_value <= most]
     return table_from_tuples(rows, SCREEN_COLUMNS)
 

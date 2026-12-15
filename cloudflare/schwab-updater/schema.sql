@@ -16,6 +16,24 @@ CREATE TABLE IF NOT EXISTS stock_dividend_history (ticker TEXT, ex_date TEXT, pa
 CREATE TABLE IF NOT EXISTS stock_returns (ticker TEXT PRIMARY KEY, year_end TEXT, start_date TEXT, end_date TEXT, start_price REAL, end_price REAL,
                                           dividend REAL, market_cap REAL, return REAL, note TEXT);
 
+-- What Financial Modeling Prep says of each stock, each stock asked once every 28 days (src/fmp.js, whose ASKED_OF_EACH_STOCK makes the same tables):
+-- analysts' estimates for each fiscal year not over, the firms that rated it in the year before by their latest rating, and the price targets, each kept
+-- by the day asked; each earnings report and the latest quarter's balance sheet, by their own day; the company's profile (its sector and industry); and
+-- the day each stock was last asked.
+CREATE TABLE IF NOT EXISTS analyst_estimates (ticker TEXT, asked TEXT, fiscal_year_end TEXT, eps_analysts INTEGER, revenue_analysts INTEGER,
+                                              eps_average REAL, eps_low REAL, eps_high REAL, revenue_average REAL,
+                                              PRIMARY KEY (ticker, asked, fiscal_year_end));
+CREATE TABLE IF NOT EXISTS analyst_ratings (ticker TEXT, asked TEXT, firms INTEGER, buy INTEGER, hold INTEGER, sell INTEGER, other INTEGER,
+                                            PRIMARY KEY (ticker, asked));
+CREATE TABLE IF NOT EXISTS price_targets (ticker TEXT, asked TEXT, consensus REAL, median REAL, high REAL, low REAL, PRIMARY KEY (ticker, asked));
+CREATE TABLE IF NOT EXISTS earnings_reports (ticker TEXT, date TEXT, eps_actual REAL, eps_estimated REAL, revenue_actual REAL, revenue_estimated REAL,
+                                             PRIMARY KEY (ticker, date));
+CREATE TABLE IF NOT EXISTS balance_sheets (ticker TEXT, date TEXT, reported_currency TEXT, total_debt REAL, lease_obligations REAL, net_debt REAL,
+                                           cash_and_short_term_investments REAL, total_assets REAL, total_equity REAL, PRIMARY KEY (ticker, date));
+CREATE TABLE IF NOT EXISTS stock_profiles (ticker TEXT, asked TEXT, company_name TEXT, sector TEXT, industry TEXT, exchange TEXT, country TEXT,
+                                           ipo_date TEXT, is_actively_trading INTEGER, PRIMARY KEY (ticker));
+CREATE TABLE IF NOT EXISTS fmp_asked (ticker TEXT PRIMARY KEY, asked TEXT, note TEXT);
+
 -- The market data (financial_data.lsp, finra_database.lsp). time_series has a row for each day, instrument and term; tba_prices one for each day, product,
 -- agency, settlement and coupon that had trades.
 CREATE TABLE IF NOT EXISTS time_series (date TEXT, instrument TEXT, term TEXT, value REAL, PRIMARY KEY (date, instrument, term));

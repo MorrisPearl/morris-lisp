@@ -11,7 +11,9 @@ A small Cloudflare Worker with three jobs:
    the weekly and monthly prices (`weekly_prices`, `monthly_prices` and their `_asked` tables) and the dividends (`stock_dividends`,
    `stock_dividend_history`), and, once a week, each stock's return over the last year with its market cap and dividend (`stock_returns`, for the year that
    ends on the last day of the last whole week). These are the same tables, with the same meaning, that `stock-prices-update`, `stock-dividends-update`
-   and `stock-returns-update` (`lisp_interp/lib/industry_returns.lsp`) make on the Mac. A morning with nothing behind does nothing.
+   and `stock-returns-update` (`lisp_interp/lib/industry_returns.lsp`) make on the Mac. Last, it asks Financial Modeling Prep about a share of the
+   stocks, so that each is asked every 28 days (analysts, price targets, earnings reports, debt, sector and industry: below), which
+   `company-screen` shows. A morning with nothing behind does nothing.
 3. **The database, read-only, for the Lisp programs** (`/api/...`, below), with a key of its own, so that they can read it from any computer.
 
 It does not touch accounts, positions or orders: it asks only for `/marketdata/v1/pricehistory` and `/marketdata/v1/instruments`.
@@ -43,6 +45,26 @@ cron trigger stops after 15 minutes, so the trigger starts a **Cloudflare Workfl
 Workflow (`src/daily.js`) takes the stocks 100 at a time (a *batch*, about a minute), saving each batch, until none is behind. If Schwab says "too many
 requests" it waits two minutes; if the sign-in has run out it stops, and the page says so. If the update is stopped partway, the next one picks up
 where it left off: a stock is behind until it has been asked for the last whole week (or month).
+
+**Financial Modeling Prep.** FMP (a paid plan: the free one has only a few large companies) is asked six things of each stock, each kept in a table of
+its own (`src/fmp.js`, whose `ASKED_OF_EACH_STOCK` says how each answer becomes rows):
+
+| Table | From | What |
+|---|---|---|
+| `analyst_estimates` | `/stable/analyst-estimates` | for each fiscal year not over: the average, lowest and highest estimate of earnings per share, the average of revenue, and how many analysts made them |
+| `analyst_ratings` | `/stable/grades` | the firms that rated the stock in the year before, each by its latest rating, as a buy, a hold, a sell or other (the names, such as "Overweight", are in `RATING_KINDS`) |
+| `price_targets` | `/stable/price-target-consensus` | the analysts' average, median, highest and lowest price target |
+| `earnings_reports` | `/stable/earnings` | each earnings report of the last three years and the next: earnings per share and revenue, reported and estimated |
+| `balance_sheets` | `/stable/balance-sheet-statement` | the latest quarter's: its currency, total debt and the lease obligations in it (FMP counts leases of stores and offices as debt), net debt, cash and short-term investments, total assets and equity |
+| `stock_profiles` | `/stable/profile` | the company's name, sector, industry, exchange, country, first day of trading, and whether it still trades |
+
+The estimates, ratings and price targets of each time a stock is asked are kept, by the day asked, so in time they show how they changed; an
+earnings report and a balance sheet are kept by their own day, and a profile is replaced. `fmp_asked` (ticker, asked, note) has the day each stock
+was last asked, and why FMP had nothing, if it said. It asks about a share of the stocks each day, a 28th of them (about 170, about four minutes
+at 240 requests a minute; FMP allows 300), the ones asked longest ago, so that every stock (but the Canadian ones) is asked every 28 days. A
+stock never asked about is asked the day it is seen: the first time, that is all of them, about two hours. A stock's ratings are its whole
+history, about 300 KB for the largest companies, so a cycle reads about 150 MB of FMP's monthly 20 GB. It needs no Schwab sign-in, and runs after
+the stocks even when the sign-in has run out. The tables are made the first time it runs.
 
 After a gap (a week without signing in), the next update catches up: the prices of the missed weeks come with the request for the stock's last three
 years. The dividends are a picture of the day they are asked for, so a missed day's picture cannot be made later.
@@ -80,9 +102,9 @@ sqlite3 ../../data/financial_data.db .dump | grep -v -E '^(BEGIN TRANSACTION;|CO
 wrangler d1 execute finance --remote --file=/tmp/financial_data.sql
 ```
 
-**4. Set the secrets.** Six of them. `ADMIN_PASSWORD` is the password of the page (make one up, long; it is not in the credentials file). The other five
+**4. Set the secrets.** Seven of them. `ADMIN_PASSWORD` is the password of the page (make one up, long; it is not in the credentials file). The other six
 are keys you already have in the credentials file of the Lisp interpreter (`credentials.json`). Do not upload that file: it has many more keys than this needs.
-`set-secrets.sh` takes the five from it, one at a time, straight into Cloudflare, without showing them:
+`set-secrets.sh` takes the six from it, one at a time, straight into Cloudflare, without showing them:
 
 ```bash
 wrangler secret put ADMIN_PASSWORD
@@ -96,6 +118,7 @@ wrangler secret put ADMIN_PASSWORD
 | `SCHWAB_CLIENT_ID`, `SCHWAB_CLIENT_SECRET` | signing in to Schwab | `Schwab_Client_ID`, `Schwab_Client_Secret` |
 | `FINRA_CLIENT_ID`, `FINRA_CLIENT_SECRET` | the TBA prices | `finra_client_id`, `finra_client_secret` |
 | `FRED_API_KEY` | Freddie Mac's mortgage rates | `fred_api_key` |
+| `FMP_API_KEY` | what Financial Modeling Prep (a paid plan) says of each stock | `fmp_api_key` |
 
 A source whose secrets are not set is skipped, and the log says which.
 
@@ -146,7 +169,7 @@ to see how far it is. After that, one starts every morning; sign in again once a
 sign-in (including a code nobody here asked for), the encrypted tokens, the market sources (read from the shapes their real answers have, and the current-coupon SQL
 checked against the Mac's own values), a full fill of dividends and weekly and monthly prices batch by batch, the
 one-row-a-stock update a week later, each stock's return over a year (and again the week after), a day's update as a Workflow (waiting when Schwab says "too many requests", stopping when the sign-in has run out or
-Schwab answers nothing), and two batches at once; and, in `test/api.test.js`, the API: the key, what a statement may be (every kind of writing and every
+Schwab answers nothing), what a fake FMP says of the stocks (all at first, then a share a day, a new stock, each of the six tables, the ratings counted, a stock the plan does not cover, a wrong key, "too many requests"), and two batches at once; and, in `test/api.test.js`, the API: the key, what a statement may be (every kind of writing and every
 way found of hiding one, refused), the answer a page at a time, and the version. `test/serve.js` runs the Worker's API on a port of this computer, from a SQLite
 file, and the Lisp interpreter's own tests (`lisp_interp/tests/test_cloud_database.py`) read it through the real client. The Workflow itself (`src/workflow.js`) is too small to test without Cloudflare; its logic is in `src/daily.js`.
 
@@ -158,6 +181,7 @@ file, and the Lisp interpreter's own tests (`lisp_interp/tests/test_cloud_databa
 | `src/index.js` | the pages, and the daily trigger |
 | `src/workflow.js`, `src/daily.js` | the day's update: batches until nothing is behind |
 | `src/updates.js` | which stocks are behind, asking Schwab, saving the answers |
+| `src/fmp.js` | what FMP says of each stock (analysts, price targets, earnings reports, debt, sector and industry), a share of the stocks each day |
 | `src/schwab.js` | signing in, the encrypted tokens, asking Schwab |
 | `src/market.js`, `src/sources/` | FINRA, the Treasury, the New York Fed, FRED, and the current coupons |
 | `src/coverage.js` | what the database has of each kind of data: earliest day, latest day, rows |

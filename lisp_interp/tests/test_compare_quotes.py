@@ -5,6 +5,7 @@ import datetime
 
 from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
 
+import lisp_fmp
 import lisp_schwab
 from test_compare_valuation import SOFTWARE, ValuationTestCase
 from test_financial_compare import scaled
@@ -166,6 +167,14 @@ class TestAgainstSchwabsFigures(QuotesTestCase):
         self.assertAlmostEqual(self.value("Enterprise value, millions", 1, exact=False),
                                self.value("Market value of the shares", 1, exact=False) + equity - cash)
         self.assertIn("ABC: the long-term debt isn't under any of the names this looks for", self.notes())
+
+    def test_debt_under_another_name_is_fmps_total_less_the_debt_lines_where_fmp_has_it(self):
+        del self.companies["ABC"][0]["facts"]["us-gaap"]["LongTermDebtNoncurrent"]
+        self.fundamentals = {"ABC": {"totalDebtToCapital": 50.0, "ltDebtToEquity": 80.0}}
+        with mock.patch.object(lisp_fmp, "total_debt_at", lambda creds, ticker, day, slack, who: 5000e6 if ticker == "ABC" else None):
+            self.compare(["ABC", "BIG"])
+        self.assertAlmostEqual(self.value("Memo: debt that isn't in the debt lines", 1, exact=False), 5000 - self.value("Current debt", 1))
+        self.assertIn("the total debt on the same balance sheet as Financial Modeling Prep has it", self.notes())
 
     def test_a_company_schwab_says_has_no_debt_has_none(self):
         del self.companies["ABC"][0]["facts"]["us-gaap"]["LongTermDebtNoncurrent"]
