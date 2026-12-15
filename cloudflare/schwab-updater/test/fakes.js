@@ -189,6 +189,10 @@ function fmpAnswer(path, symbol) {
     return Response.json(["2027-12-31", "2026-12-31", "2025-12-31"].map((date, index) => ({
       symbol, date, epsAvg: 3 - index, epsLow: 2 - index, epsHigh: 4 - index, revenueAvg: 1e9, numAnalystsEps: 5 + index, numAnalystsRevenue: 4 + index })));
   }
+  if (path === "/stable/price-target-summary") {
+    return Response.json([{ symbol, lastMonthCount: 0, lastMonthAvgPriceTarget: 0, lastQuarterCount: 2, lastQuarterAvgPriceTarget: 100,
+                            lastYearCount: 5, lastYearAvgPriceTarget: 110.5, allTimeCount: 9, allTimeAvgPriceTarget: 125, publishers: "[]" }]);
+  }
   if (path === "/stable/price-target-consensus") return Response.json([{ symbol, targetHigh: 150, targetLow: 90, targetConsensus: 120, targetMedian: 118 }]);
   if (path === "/stable/earnings") {
     return Response.json([

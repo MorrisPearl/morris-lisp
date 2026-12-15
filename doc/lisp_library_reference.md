@@ -3168,8 +3168,11 @@ The stock's earnings reports, past and to come, oldest first: `date`, `eps-actua
 After a report well above or below the estimate, a stock's price has tended to keep drifting the same way for weeks.
 
 #### `(fmp-price-target creds symbol)`
-The price analysts expect the stock to reach (in a year, mostly): a hash table of `"consensus"` (their average), `"median"`, `"high"`,
-and `"low"`; each `'()` if no analyst has given one.
+The price analysts expect the stock to reach (in a year, mostly): a hash table of `"recent"` (the average of the targets set in the last
+quarter, or if none were, in the last year), `"recent count"` (how many that is), `"recent from"` (`"last quarter"` or `"last year"`), and
+`"consensus"` (FMP's average of all of them), `"median"`, `"high"`, and `"low"`; each `'()` if no analyst has given one. The consensus has
+targets of all ages in it: after a fall in the price it can be far above anything set since. Blue Bird's consensus was $80.40 while the two
+targets set in the last quarter averaged $64.50, and a stock with one target, set months ago, has just that.
 
 #### `(fmp-profile creds symbol)`
 What FMP knows of the company: a hash table of `"name"`, `"sector"`, `"industry"`, `"exchange"`, `"country"`, `"ipo date"`,
@@ -3179,7 +3182,7 @@ What FMP knows of the company: a hash table of `"name"`, `"sector"`, `"industry"
 ```lisp
 (define profile (fmp-profile creds "SFM"))
 (hash-table-ref profile "industry")                ; "Grocery Stores"
-(hash-table-ref (fmp-price-target creds "SFM") "consensus")
+(hash-table-ref (fmp-price-target creds "SFM") "recent")
 (display-table (table-tail (fmp-earnings creds "SFM") 4))
 ```
 
@@ -3977,7 +3980,7 @@ error lists them if one isn't there); `:least-market-cap` and `:most-market-cap`
 | `gross margin %`, `operating margin %`, `net margin %`, `return on equity %`, `return on assets %`, `operating return on capital %` | The last is operating income, before taxes, over equity and debt less cash |
 | `debt/equity`, `net debt/EBITDA`, `interest coverage`, `current ratio` | Interest coverage is operating income over a year's interest |
 | `beta`, `below 52-week high %`, `options` | `options` is 1 if options on the stock are listed, 0 if not |
-| `analysts`, `usual analysts`, `analysts buying %`, `price/estimate`, `to price target %`, `next earnings`, `beat estimates (last 4)` | How many analysts estimate the company's earnings for next year, how many estimate those of the companies of about its size (the median of the 50 just larger and the 50 just smaller), the part of the firms that rated it in the last year who rate it a buy, the price over next year's average estimate of earnings per share, how far the analysts' average price target is above the price, the day of its next earnings report, and how many of its last four reports beat the estimate of earnings per share. From Financial Modeling Prep: see below |
+| `analysts`, `usual analysts`, `analysts buying %`, `price/estimate`, `to price target %`, `price targets`, `targets from`, `next earnings`, `beat estimates (last 4)` | How many analysts estimate the company's earnings for next year, how many estimate those of the companies of about its size (the median of the 50 just larger and the 50 just smaller), the part of the firms that rated it in the last year who rate it a buy, the price over next year's average estimate of earnings per share, how far the average of the price targets analysts set most recently is above the price, how many targets that is and when they were set, the day of its next earnings report, and how many of its last four reports beat the estimate of earnings per share. From Financial Modeling Prep: see below |
 | `debt from`, `SEC`, `income check`, `income to` | What to trust: see below. `income to` is the day the last four quarters end |
 
 **Where the numbers come from, and what they are of.** Prices, growth, gross margin, the current ratio, and beta are Schwab's. The
@@ -4005,8 +4008,8 @@ the net margin again for most companies), so they aren't used.
 (a paid plan: see "Financial Modeling Prep" above), which the updater on Cloudflare (`cloudflare/schwab-updater`) asks about a share of the
 stocks each day, so that each stock is asked every 28 days. It keeps the answers in the database: `analyst_estimates` (the estimates for
 each fiscal year not over, and how many analysts made them), `analyst_ratings` (the firms that rated the stock in the year before, by
-their latest rating, as a buy, a hold or a sell), `price_targets`, `earnings_reports`, `balance_sheets`, and `stock_profiles` (sector and
-industry); `fmp_asked` has the day each stock was last asked. The estimates, ratings and price targets of each time are kept, so in time
+their latest rating, as a buy, a hold or a sell), `price_targets`, `price_target_summaries` (how many targets were set in the last month, quarter and
+year, and the average of each), `earnings_reports`, `balance_sheets`, and `stock_profiles` (sector and industry); `fmp_asked` has the day each stock was last asked. The estimates, ratings and price targets of each time are kept, so in time
 they show how they have changed. A database without these tables (the Mac's own) leaves the columns empty. The estimates `company-screen`
 uses are of **next year**: the first fiscal year that ends at least six months from today. A company that few analysts follow may be one
 the market has overlooked:
@@ -4014,8 +4017,11 @@ the market has overlooked:
 - `analysts` is 0 for a stock no analyst estimates, and empty for one the database hasn't asked about (or a database without the tables, such as the
   Mac's own). Small companies have few analysts (of companies under $300 million, the typical one has 1, and about a third none), so compare
   `analysts` with `usual analysts`, not with a fixed number.
-- `to price target %`, `next earnings`, and `beat estimates (last 4)` are as `fmp-price-target` and `fmp-earnings` give them, as of the day
-  the stock was last asked about.
+- `to price target %` is of the targets analysts set lately: the average of those set in the last quarter, or if none were, in the last
+  year (`price targets` is how many, `targets from` which), and empty if none was set in the last year. It is the `"recent"` of
+  `fmp-price-target`, not its consensus, which mixes old targets with new. A stock the updater last asked about before it asked for these
+  (before 2026-12-15) has the consensus, and `targets from` says `consensus (all ages)`, until it is asked again, within 28 days.
+- `next earnings` and `beat estimates (last 4)` are as `fmp-earnings` gives them, as of the day the stock was last asked about.
 - `price/estimate` is the price over the average estimate of next year's earnings per share: a price / earnings that looks past what the last four
   quarters had in them. Blue Bird is 4 times its last four quarters' earnings, which had a gain in them, and 19.5 times next year's estimate. It is
   empty if the estimate isn't above 0, or the SEC hasn't the company in dollars (a foreign company's estimates may be in its own currency).
@@ -4073,7 +4079,7 @@ Prints the brief, in sections:
 | Size and trading | The price, market value, the last year's range and how far below the high it is, dollars traded a day, and beta |
 | The last four quarters | Revenue and its growth on the four quarters before, gross and operating margins, net income; cash from operations, free cash flow, pay in stock, dividends and buybacks; cash, debt (leases left out), and equity at the end |
 | What it is priced at | Times its last four quarters' earnings, times next year's estimated earnings, times EBITDA (counting debt less cash), and the dividend |
-| Analysts | How many estimate next year's earnings, the firms that rated it in the last year and how, the average price target and its range, the next earnings report, and how often it beat the estimate |
+| Analysts | How many estimate next year's earnings, the firms that rated it in the last year and how, the average of the price targets set in the last quarter (or year), and the consensus of all of them and its range, the next earnings report, and how often it beat the estimate |
 | Insiders | What its officers and directors bought and sold on the open market in the last year (Form 4) |
 | Red flags | Each one found, and why it may matter |
 

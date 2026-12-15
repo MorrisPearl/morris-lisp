@@ -238,10 +238,12 @@ class TestWhatFmpSays(ScreenTestCase):
         self.assertTrue(math.isnan(rows["BNK"]["analysts"]) and math.isnan(rows["BNK"]["usual analysts"]))
 
     def test_sector_industry_target_and_earnings(self):
-        self.fmp = {"W2": facts(sector="Industrials", industry="Widgets & Gadgets", target=60.0, next_earnings=datetime.date(2027, 2, 1), beats=3)}
+        self.fmp = {"W2": facts(sector="Industrials", industry="Widgets & Gadgets", target=60.0, target_count=4, target_from="last quarter",
+                                next_earnings=datetime.date(2027, 2, 1), beats=3)}
         row = self.rows()["W2"]
         self.assertEqual((str(row["FMP sector"]), str(row["FMP industry"]), str(row["industry"])), ("Industrials", "Widgets & Gadgets", "Widgets"))
         self.assertAlmostEqual(row["to price target %"], 20.0)                            # (60 over a price of 50)
+        self.assertEqual((row["price targets"], str(row["targets from"])), (4, "last quarter"))
         self.assertEqual((str(row["next earnings"]), row["beat estimates (last 4)"]), ("2027-02-01", 3))
 
     def test_without_fmp_in_the_database_the_columns_are_empty(self):
@@ -290,12 +292,16 @@ class TestReadingFmpFromTheDatabase(unittest.TestCase):
                 schema = open(os.path.join(os.path.dirname(__file__), "..", "..", "cloudflare", "schwab-updater", "schema.sql")).read()
                 connection.executescript(schema)
                 run = connection.executemany
-                run("INSERT INTO fmp_asked VALUES (?, ?, ?)", [("AAA", "2026-12-14", ""), ("BBB", "2026-12-14", "")])
+                run("INSERT INTO fmp_asked VALUES (?, ?, ?)", [("AAA", "2026-12-14", ""), ("BBB", "2026-12-14", ""), ("CCC", "2026-12-14", "")])
                 run("INSERT INTO analyst_estimates VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     [("AAA", "2026-11-20", "2027-12-31", 7, 6, 2.0, 1.5, 2.5, 1e9),        # (asked before: not used)
                      ("AAA", "2026-12-14", "2027-12-31", 9, 8, 2.2, 1.6, 2.6, 1e9)])
                 run("INSERT INTO analyst_ratings VALUES (?, ?, ?, ?, ?, ?, ?)", [("AAA", "2026-12-14", 4, 3, 1, 0, 0), ("BBB", "2026-12-14", 0, 0, 0, 0, 0)])
-                run("INSERT INTO price_targets VALUES (?, ?, ?, ?, ?, ?)", [("AAA", "2026-12-14", 30.0, 29.0, 40.0, 20.0)])
+                run("INSERT INTO price_targets VALUES (?, ?, ?, ?, ?, ?)",
+                    [("AAA", "2026-12-14", 30.0, 29.0, 40.0, 20.0), ("BBB", "2026-12-14", 50.0, 50.0, 50.0, 50.0), ("CCC", "2026-12-14", 12.0, 12.0, 15.0, 9.0)])
+                run("INSERT INTO price_target_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [("AAA", "2026-12-14", 0, None, 0, None, 3, 25.0, 8, 31.0),           # (none last quarter: the last year's)
+                     ("BBB", "2026-12-14", 0, None, 0, None, 0, None, 1, 50.0)])          # (none in a year: no target)
                 run("INSERT INTO earnings_reports VALUES (?, ?, ?, ?, ?, ?)", [("AAA", "2027-01-30", None, 0.6, None, 2e8)])
                 run("INSERT INTO balance_sheets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     [("AAA", "2026-06-30", "USD", 90.0, 0.0, 80.0, 10.0, 500.0, 200.0), ("AAA", "2026-09-30", "USD", 130.0, 30.0, 90.0, 10.0, 500.0, 200.0),
@@ -305,7 +311,12 @@ class TestReadingFmpFromTheDatabase(unittest.TestCase):
             connection.close()
             found = lisp_company_screen_fmp.fmp_facts(path, self.TODAY, "company-screen")
             a, b = found["AAA"], found["BBB"]
-            self.assertEqual((a.analysts, a.estimate, a.buying_share, a.target), (9, 2.2, 0.75, 30.0))
+            self.assertEqual((a.analysts, a.estimate, a.buying_share), (9, 2.2, 0.75))
+            self.assertEqual((a.target, a.target_count, a.target_from), (25.0, 3, "last year"))
+            self.assertEqual((b.target, b.target_from), (None, None), "no target set in the last year")
+            c = found["CCC"]
+            self.assertEqual((c.target, c.target_count, c.target_from), (12.0, None, lisp_company_screen_fmp.CONSENSUS),
+                             "asked before the summaries: the consensus")
             self.assertEqual((a.next_earnings, a.debt, a.debt_on), (datetime.date(2027, 1, 30), 100.0, datetime.date(2026, 9, 30)))
             self.assertEqual((a.sector, a.industry), ("Technology", "Software - Application"))
             self.assertEqual((b.analysts, b.buying_share, b.debt), (0, None, None), "no estimates, no ratings, and debt not in dollars")

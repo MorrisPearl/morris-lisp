@@ -46,7 +46,7 @@ Workflow (`src/daily.js`) takes the stocks 100 at a time (a *batch*, about a min
 requests" it waits two minutes; if the sign-in has run out it stops, and the page says so. If the update is stopped partway, the next one picks up
 where it left off: a stock is behind until it has been asked for the last whole week (or month).
 
-**Financial Modeling Prep.** FMP (a paid plan: the free one has only a few large companies) is asked six things of each stock, each kept in a table of
+**Financial Modeling Prep.** FMP (a paid plan: the free one has only a few large companies) is asked seven things of each stock, each kept in a table of
 its own (`src/fmp.js`, whose `ASKED_OF_EACH_STOCK` says how each answer becomes rows):
 
 | Table | From | What |
@@ -54,15 +54,16 @@ its own (`src/fmp.js`, whose `ASKED_OF_EACH_STOCK` says how each answer becomes 
 | `analyst_estimates` | `/stable/analyst-estimates` | for each fiscal year not over: the average, lowest and highest estimate of earnings per share, the average of revenue, and how many analysts made them |
 | `analyst_ratings` | `/stable/grades` | the firms that rated the stock in the year before, each by its latest rating, as a buy, a hold, a sell or other (the names, such as "Overweight", are in `RATING_KINDS`) |
 | `price_targets` | `/stable/price-target-consensus` | the analysts' average, median, highest and lowest price target |
+| `price_target_summaries` | `/stable/price-target-summary` | how many price targets were set in the last month, quarter and year, and ever, and the average of each (none where there were none). The consensus above mixes targets of all ages: a stock whose price has fallen can have a consensus far above it made of targets from before the fall |
 | `earnings_reports` | `/stable/earnings` | each earnings report of the last three years and the next: earnings per share and revenue, reported and estimated |
 | `balance_sheets` | `/stable/balance-sheet-statement` | the latest quarter's: its currency, total debt and the lease obligations in it (FMP counts leases of stores and offices as debt), net debt, cash and short-term investments, total assets and equity |
 | `stock_profiles` | `/stable/profile` | the company's name, sector, industry, exchange, country, first day of trading, and whether it still trades |
 
-The estimates, ratings and price targets of each time a stock is asked are kept, by the day asked, so in time they show how they changed; an
+The estimates, ratings, price targets and their summaries of each time a stock is asked are kept, by the day asked, so in time they show how they changed; an
 earnings report and a balance sheet are kept by their own day, and a profile is replaced. `fmp_asked` (ticker, asked, note) has the day each stock
-was last asked, and why FMP had nothing, if it said. It asks about a share of the stocks each day, a 28th of them (about 170, about four minutes
+was last asked, and why FMP had nothing, if it said. It asks about a share of the stocks each day, a 28th of them (about 170, about five minutes
 at 240 requests a minute; FMP allows 300), the ones asked longest ago, so that every stock (but the Canadian ones) is asked every 28 days. A
-stock never asked about is asked the day it is seen: the first time, that is all of them, about two hours. A stock's ratings are its whole
+stock never asked about is asked the day it is seen: the first time, that is all of them, about two and a half hours. (A table added later, such as `price_target_summaries`, fills as the stocks come round again, over 28 days.) A stock's ratings are its whole
 history, about 300 KB for the largest companies, so a cycle reads about 150 MB of FMP's monthly 20 GB. It needs no Schwab sign-in, and runs after
 the stocks even when the sign-in has run out. The tables are made the first time it runs.
 
@@ -169,7 +170,7 @@ to see how far it is. After that, one starts every morning; sign in again once a
 sign-in (including a code nobody here asked for), the encrypted tokens, the market sources (read from the shapes their real answers have, and the current-coupon SQL
 checked against the Mac's own values), a full fill of dividends and weekly and monthly prices batch by batch, the
 one-row-a-stock update a week later, each stock's return over a year (and again the week after), a day's update as a Workflow (waiting when Schwab says "too many requests", stopping when the sign-in has run out or
-Schwab answers nothing), what a fake FMP says of the stocks (all at first, then a share a day, a new stock, each of the six tables, the ratings counted, a stock the plan does not cover, a wrong key, "too many requests"), and two batches at once; and, in `test/api.test.js`, the API: the key, what a statement may be (every kind of writing and every
+Schwab answers nothing), what a fake FMP says of the stocks (all at first, then a share a day, a new stock, each of the seven tables, the ratings counted, a stock the plan does not cover, a wrong key, "too many requests"), and two batches at once; and, in `test/api.test.js`, the API: the key, what a statement may be (every kind of writing and every
 way found of hiding one, refused), the answer a page at a time, and the version. `test/serve.js` runs the Worker's API on a port of this computer, from a SQLite
 file, and the Lisp interpreter's own tests (`lisp_interp/tests/test_cloud_database.py`) read it through the real client. The Workflow itself (`src/workflow.js`) is too small to test without Cloudflare; its logic is in `src/daily.js`.
 

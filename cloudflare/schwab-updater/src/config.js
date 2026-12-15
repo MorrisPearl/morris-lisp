@@ -25,10 +25,10 @@ export const RETURNS_YEARS = 1;
 export const RETURNS_ROWS_PER_STATEMENT = 200;   // how many rows one INSERT of a batch carries (a statement may be only 100 KB long)
 
 // What Financial Modeling Prep says of each stock (fmp.js): a share of the stocks each day, so that each is asked once in FMP_CYCLE_DAYS (28, so
-// that every month has them all). Six requests a stock; FMP allows 300 requests a minute.
+// that every month has them all). Seven requests a stock; FMP allows 300 requests a minute.
 export const FMP_API = "https://financialmodelingprep.com";
 export const FMP_STOCKS_PER_BATCH = 50;             // a batch of 50 takes about 75 seconds
-export const FMP_SECONDS_BETWEEN_STOCKS = 1.5;      // six requests each: 240 a minute
+export const FMP_SECONDS_BETWEEN_STOCKS = 1.75;     // seven requests each: 240 a minute
 export const FMP_CYCLE_DAYS = 28;
 export const RATINGS_YEARS = 1;                     // the firms that rated a stock in this many years before are counted
 export const MAX_FMP_BATCHES_PER_DAY = 150;         // a day's share is 4 batches; the first time, every stock, about 95

@@ -29,6 +29,8 @@ ANSWERS = {
         {"symbol": "X", "date": "2027-02-18", "epsActual": None, "epsEstimated": 0.65, "revenueActual": None, "revenueEstimated": 2.36e9},
         {"symbol": "X", "date": "2026-10-28", "epsActual": 1.21, "epsEstimated": 1.23, "revenueActual": 2.30e9, "revenueEstimated": 2.33e9}],
     "/stable/price-target-consensus": [{"symbol": "X", "targetHigh": 103, "targetLow": 47, "targetConsensus": 72, "targetMedian": 69.5}],
+    "/stable/price-target-summary": [{"symbol": "X", "lastMonthCount": 0, "lastMonthAvgPriceTarget": 0, "lastQuarterCount": 9,
+                                      "lastQuarterAvgPriceTarget": 70.33, "lastYearCount": 27, "lastYearAvgPriceTarget": 85.63}],
     "/stable/profile": [{"symbol": "X", "companyName": "X Corp.", "sector": "Consumer Defensive", "industry": "Grocery Stores",
                          "exchange": "NASDAQ", "country": "US", "ipoDate": "2013-08-01", "fullTimeEmployees": "36000",
                          "website": "https://x.example", "description": "Sells groceries."}],
@@ -110,6 +112,9 @@ class TestTheBuiltins(FmpTestCase):
         self.run_lisp('(define t (fmp-price-target creds "X"))')
         self.assertShows('(hash-table-ref t "consensus")', "72")
         self.assertShows('(hash-table-ref t "median")', "69.5")
+        self.assertShows('(hash-table-ref t "recent")', "70.33")
+        self.assertShows('(hash-table-ref t "recent count")', "9")
+        self.assertShows('(hash-table-ref t "recent from")', '"last quarter"')
         self.run_lisp('(define p (fmp-profile creds "X"))')
         self.assertShows('(hash-table-ref p "industry")', '"Grocery Stores"')
         self.assertShows('(hash-table-ref p "sector")', '"Consumer Defensive"')

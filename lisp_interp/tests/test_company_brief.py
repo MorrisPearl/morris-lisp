@@ -54,6 +54,8 @@ def company(market_cap, price, volume, sector="Industrials", ipo="2001-05-01", t
         "/stable/grades": [{"date": "2026-11-01", "gradingCompany": "Firm A", "newGrade": "Overweight"},
                            {"date": "2026-06-01", "gradingCompany": "Firm B", "newGrade": "Neutral"}],
         "/stable/price-target-consensus": [{"targetConsensus": price * 1.2, "targetLow": price, "targetHigh": price * 1.5}],
+        "/stable/price-target-summary": [{"lastMonthCount": 0, "lastMonthAvgPriceTarget": 0, "lastQuarterCount": 2,
+                                          "lastQuarterAvgPriceTarget": price * 1.1, "lastYearCount": 5, "lastYearAvgPriceTarget": price * 1.3}],
         "/stable/earnings": [{"date": "2027-02-01", "epsActual": None, "epsEstimated": 0.5}] +
                             [{"date": d, "epsActual": 0.5, "epsEstimated": 0.4} for d in ("2026-11-01", "2026-08-01", "2026-05-01", "2026-02-01")],
         "/stable/insider-trading/search": [],
@@ -157,12 +159,34 @@ class TestTheBrief(BriefTestCase):
                      "The last four quarters (to 2026-09-30)", "Revenue $800 million (up 0% on the four before)", "net income $80 million",
                      "debt $80 million (leases left out)", "12.5 times its last four quarters' earnings",
                      "25.0 times next year's estimated earnings ($2.00 a share)", "6 analysts estimate next year's earnings",
-                     "2 firms rated it in the last year: 1 buy, 1 hold, 0 sell", "next earnings report 2027-02-01",
+                     "2 firms rated it in the last year: 1 buy, 1 hold, 0 sell",
+                     "the 2 price targets set in the last quarter average $55.00 (10% above the price)",
+                     "the consensus of all their targets, old ones too, is $60.00 (from $50.0 to $75.0)", "next earnings report 2027-02-01",
                      "it beat the estimate 4 of the last 4 times", "Red flags: none found"):
             self.assertIn(said, printed)
 
+    def test_price_targets_only_from_the_last_year(self):
+        self.asking = "GOOD"
+        summary = COMPANIES["GOOD"]["/stable/price-target-summary"][0]
+        with mock.patch.dict(summary, lastQuarterCount=0, lastQuarterAvgPriceTarget=0, lastYearCount=1, lastYearAvgPriceTarget=40.0):
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.run_lisp('(company-brief "creds.json" "GOOD")')
+            self.assertIn("the 1 price target set in the last year is $40.00 (20% below the price)", " ".join(out.getvalue().split()))
+        with mock.patch.dict(summary, lastQuarterCount=0, lastQuarterAvgPriceTarget=0, lastYearCount=0, lastYearAvgPriceTarget=0):
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.run_lisp('(company-brief "creds.json" "GOOD")')
+            self.assertIn("no price target was set in the last year; the consensus of all their targets", " ".join(out.getvalue().split()))
+
 
 class TestRatings(unittest.TestCase):
+
+    def test_the_recent_targets(self):
+        recent = lisp_fmp.recent_target(3, 70.0, 9, 80.0)
+        self.assertEqual((recent.average, recent.count, recent.period), (70.0, 3, "last quarter"))
+        recent = lisp_fmp.recent_target(0, 0, 4, 80.0)
+        self.assertEqual((recent.average, recent.count, recent.period), (80.0, 4, "last year"), "none last quarter: the year's")
+        self.assertIsNone(lisp_fmp.recent_target(0, 0, 0, 0), "none in a year")
+        self.assertIsNone(lisp_fmp.recent_target(None, None, None, None))
 
     def test_each_firm_by_its_latest_rating_in_the_last_year(self):
         grades = [{"date": "2026-11-01", "gradingCompany": "A", "newGrade": "Buy"}, {"date": "2026-01-01", "gradingCompany": "A", "newGrade": "Sell"},

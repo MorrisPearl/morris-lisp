@@ -435,6 +435,10 @@ describe("what FMP says of each stock", () => {
                      { firms: 3, buy: 1, hold: 1, sell: 1, other: 0 }, "Firm A by its latest, Buy; Firm D's is over a year old");
     assert.deepEqual(row("SELECT asked, consensus, median, high, low FROM price_targets WHERE ticker = 'T02'"),
                      { asked: "2026-12-14", consensus: 120, median: 118, high: 150, low: 90 });
+    assert.deepEqual(row("SELECT * FROM price_target_summaries WHERE ticker = 'T02'"),
+                     { ticker: "T02", asked: "2026-12-14", last_month_count: 0, last_month_average: null, last_quarter_count: 2,
+                       last_quarter_average: 100, last_year_count: 5, last_year_average: 110.5, all_time_count: 9, all_time_average: 125 },
+                     "no average where there were no targets (FMP says 0)");
     assert.deepEqual(row("SELECT date, eps_actual, eps_estimated FROM earnings_reports WHERE ticker = 'T03' ORDER BY date LIMIT 1"),
                      { date: "2026-11-05", eps_actual: 0.8, eps_estimated: 0.75 });
     assert.equal(row("SELECT eps_actual FROM earnings_reports WHERE ticker = 'T03' AND date = '2027-02-10'").eps_actual, null, "a report to come");
@@ -443,7 +447,7 @@ describe("what FMP says of each stock", () => {
     assert.deepEqual(row("SELECT asked, company_name, sector, industry, is_actively_trading FROM stock_profiles WHERE ticker = 'T01'"),
                      { asked: "2026-12-14", company_name: "T01 Inc.", sector: "Industrials", industry: "Industrial - Machinery", is_actively_trading: 1 });
     assert.deepEqual(row("SELECT firms, buy FROM analyst_ratings WHERE ticker = 'NOPRICES'"), { firms: 0, buy: 0 });
-    for (const table of ["analyst_estimates", "price_targets", "earnings_reports", "balance_sheets", "stock_profiles"]) {
+    for (const table of ["analyst_estimates", "price_targets", "price_target_summaries", "earnings_reports", "balance_sheets", "stock_profiles"]) {
       assert.equal(count(`SELECT COUNT(*) AS n FROM ${table} WHERE ticker IN ('NOPRICES', 'BRK.B')`), 0, table);
     }
     assert.match(row("SELECT note FROM fmp_asked WHERE ticker = 'BRK.B'").note, /^estimates: FMP: Premium Query Parameter/, "asked as BRK-B, and refused");
@@ -513,7 +517,7 @@ describe("what FMP says of each stock", () => {
     assert.ok(step.sleeps.some((name) => name.startsWith("FMP: slow down")));
     assert.equal(day.fmp, "5 stocks, up to date");
     assert.equal(count("SELECT COUNT(*) AS n FROM fmp_asked"), 5);
-    assert.equal(count("SELECT COUNT(*) AS n FROM stock_profiles"), 3, "every stock FMP covers has all six");
+    assert.equal(count("SELECT COUNT(*) AS n FROM stock_profiles"), 3, "every stock FMP covers has all seven");
   });
 
   test("the names of ratings, and of stocks with classes of shares", () => {

@@ -1,4 +1,4 @@
-// What Financial Modeling Prep (FMP, https://site.financialmodelingprep.com/developer/docs) says of each stock: six requests a stock, each kept in a
+// What Financial Modeling Prep (FMP, https://site.financialmodelingprep.com/developer/docs) says of each stock: seven requests a stock, each kept in a
 // table of its own (ASKED_OF_EACH_STOCK says which, and how each answer becomes rows):
 //
 //   analyst_estimates   (/stable/analyst-estimates) for each fiscal year not over on the day asked: the average, lowest and highest estimate of
@@ -6,6 +6,8 @@
 //   analyst_ratings     (/stable/grades) the firms that rated the stock in the year before the day asked, each counted by its latest rating as a
 //                       buy, a hold, a sell, or other (a name not in RATING_KINDS)
 //   price_targets       (/stable/price-target-consensus) the analysts' price targets: consensus (their average), median, high, low
+//   price_target_summaries (/stable/price-target-summary) how many price targets were set in the last month, quarter, year, and ever, and the
+//                       average of each (null where there were none): the consensus mixes old targets with new ones, which these keep apart
 //   earnings_reports    (/stable/earnings) each report, past and to come: the earnings per share and revenue reported, and what was estimated
 //   balance_sheets      (/stable/balance-sheet-statement) the latest quarter's: its currency, total debt and the lease obligations in it (FMP
 //                       counts a store's or an office's lease as debt), net debt, cash and short-term investments, total assets and equity
@@ -18,7 +20,7 @@
 // was last asked, and why FMP had nothing, if it said. The tables are made here if they are not there yet (and in schema.sql).
 //
 // It needs a key of a paid FMP plan (the free one has only a few large companies), the secret FMP_API_KEY; without it the step is skipped. The plan
-// allows 300 requests a minute: a day's share (about 170 stocks) takes about four minutes, and the first time, every stock, about two hours.
+// allows 300 requests a minute: a day's share (about 170 stocks) takes about five minutes, and the first time, every stock, about two and a half hours.
 
 import {
   FMP_CYCLE_DAYS, FMP_STOCKS_PER_BATCH, BUSY_TRIES, FMP_API, FMP_SECONDS_BETWEEN_STOCKS, MAX_FMP_BATCHES_PER_DAY, MILLISECONDS_PER_SECOND,
@@ -92,6 +94,19 @@ export const ASKED_OF_EACH_STOCK = [
     columns: ["consensus REAL", "median REAL", "high REAL", "low REAL"],
     rows: (list) => list.filter((target) => Number.isFinite(target.targetConsensus))
       .map((target) => [target.targetConsensus, numberOrNull(target.targetMedian), numberOrNull(target.targetHigh), numberOrNull(target.targetLow)]),
+  },
+  {
+    name: "recent price targets", path: "/stable/price-target-summary", parameters: {},
+    table: "price_target_summaries", byAsked: true, key: [],
+    columns: ["last_month_count INTEGER", "last_month_average REAL", "last_quarter_count INTEGER", "last_quarter_average REAL",
+              "last_year_count INTEGER", "last_year_average REAL", "all_time_count INTEGER", "all_time_average REAL"],
+    rows: (list) => list.slice(0, 1).map((summary) => {
+      const countAndAverage = (count, average) => (Number.isFinite(count) && count > 0 ? [count, numberOrNull(average)] : [0, null]);
+      return [...countAndAverage(summary.lastMonthCount, summary.lastMonthAvgPriceTarget),
+              ...countAndAverage(summary.lastQuarterCount, summary.lastQuarterAvgPriceTarget),
+              ...countAndAverage(summary.lastYearCount, summary.lastYearAvgPriceTarget),
+              ...countAndAverage(summary.allTimeCount, summary.allTimeAvgPriceTarget)];
+    }),
   },
   {
     name: "earnings", path: "/stable/earnings", parameters: { limit: EARNINGS_REPORTS_ASKED },

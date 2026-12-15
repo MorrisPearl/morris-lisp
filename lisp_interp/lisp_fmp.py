@@ -8,7 +8,8 @@ targets, its profile (sector and industry), and its latest balance sheet's debt 
                                        its prices each day: date, open, high, low, close, volume (the last year, unless asked)
   (fmp-earnings creds symbol)          its earnings reports, past and to come: date, eps-actual, eps-estimated, revenue-actual,
                                        revenue-estimated (the actuals are '() for a report to come)
-  (fmp-price-target creds symbol)      the analysts' price targets: a hash table of "consensus", "median", "high", "low"
+  (fmp-price-target creds symbol)      the analysts' price targets: a hash table of "recent" (the average of those set lately),
+                                       "recent count", "recent from", and "consensus", "median", "high", "low" (of all of them)
   (fmp-profile creds symbol)           a hash table of "name", "sector", "industry", "exchange", "country", "ipo date", "employees",
                                        "website", "description"
 
@@ -164,14 +165,45 @@ def fmp_earnings(credentials_path, symbol):
     return records_table(fmp_list(credentials_path, "/stable/earnings", {"symbol": fmp_symbol(symbol)}, who), EARNINGS_COLUMNS)
 
 
+class RecentTarget:
+    """The average of the price targets analysts set most recently (average), how many they are (count), and when they were set (period:
+    "last quarter" or "last year")."""
+
+    def __init__(self, average, count, period):
+        self.average, self.count, self.period = average, count, period
+
+
+def recent_target(quarter_count, quarter_average, year_count, year_average):
+    """The price targets analysts set most recently, as a RecentTarget: those of the last quarter if any were set, or else those of the
+    last year; None if none was set in the last year. FMP's consensus is of targets of all ages: a stock whose price has fallen can have
+    a consensus made of targets set before the fall, far above anything set since."""
+    if quarter_count and quarter_average is not None:
+        return RecentTarget(float(quarter_average), int(quarter_count), "last quarter")
+    if year_count and year_average is not None:
+        return RecentTarget(float(year_average), int(year_count), "last year")
+    return None
+
+
+def recent_target_of_summary(summary):
+    """recent_target of FMP's /stable/price-target-summary answer (a record; FMP says 0 for the average of a period without targets)."""
+    return recent_target(summary.get("lastQuarterCount"), summary.get("lastQuarterAvgPriceTarget"),
+                         summary.get("lastYearCount"), summary.get("lastYearAvgPriceTarget"))
+
+
 def fmp_price_target(credentials_path, symbol):
     """(fmp-price-target creds symbol) -- the price analysts expect the stock to reach (in a year, mostly), from FMP: a hash table of
-    "consensus" (their average), "median", "high", and "low"; each '() if no analyst has given one."""
+    "recent" (the average of the targets set in the last quarter, or if none were, in the last year), "recent count" (how many),
+    "recent from" ("last quarter" or "last year"), and "consensus" (FMP's average of all of them, old ones too), "median", "high", and
+    "low"; each '() if no analyst has given one."""
     who = "fmp-price-target"
     found = fmp_list(credentials_path, "/stable/price-target-consensus", {"symbol": fmp_symbol(symbol)}, who)
     target = found[0] if found else {}
-    return hash_table([(name, lisp_value(target.get(field))) for field, name in
-                       (("targetConsensus", "consensus"), ("targetMedian", "median"), ("targetHigh", "high"), ("targetLow", "low"))])
+    summaries = fmp_list(credentials_path, "/stable/price-target-summary", {"symbol": fmp_symbol(symbol)}, who)
+    recent = recent_target_of_summary(summaries[0]) if summaries else None
+    recent_fields = [("recent", None), ("recent count", None), ("recent from", None)] if recent is None else \
+        [("recent", recent.average), ("recent count", recent.count), ("recent from", recent.period)]
+    return hash_table(recent_fields + [(name, lisp_value(target.get(field))) for field, name in
+                         (("targetConsensus", "consensus"), ("targetMedian", "median"), ("targetHigh", "high"), ("targetLow", "low"))])
 
 
 def fmp_profile(credentials_path, symbol):

@@ -8,6 +8,7 @@ days, and keeps the answers in the database's tables:
                       their average estimate of earnings per share (eps_average)
   analyst_ratings     each time, the firms that rated it in the year before, by their latest rating: buy, hold, sell
   price_targets       each time, the analysts' price targets: consensus (their average), median, high, low
+  price_target_summaries  each time, how many targets were set in the last quarter and the last year, and the average of each
   earnings_reports    each earnings report, past and to come: the earnings per share reported and what was estimated
   balance_sheets      the latest quarter's balance sheet: its currency, total debt, and the lease obligations FMP counts in it, among others
   stock_profiles      the company's sector and industry, as FMP has them
@@ -20,6 +21,7 @@ import datetime
 import sqlite3
 
 import lisp_cloud_database
+import lisp_fmp
 from lisp_cloud_database import LispCloudDatabase
 from lisp_core import LispError
 
@@ -36,6 +38,10 @@ RATINGS_SQL = """
     SELECT r.ticker, r.buy, r.hold, r.sell FROM fmp_asked a JOIN analyst_ratings r ON r.ticker = a.ticker AND r.asked = a.asked"""
 TARGETS_SQL = """
     SELECT t.ticker, t.consensus FROM fmp_asked a JOIN price_targets t ON t.ticker = a.ticker AND t.asked = a.asked"""
+TARGET_SUMMARIES_SQL = """
+    SELECT s.ticker, s.last_quarter_count, s.last_quarter_average, s.last_year_count, s.last_year_average
+      FROM fmp_asked a JOIN price_target_summaries s ON s.ticker = a.ticker AND s.asked = a.asked"""
+CONSENSUS = "consensus (all ages)"     # where the targets are from, for a stock last asked about before the summaries were
 EARNINGS_SQL = """
     SELECT ticker, date, eps_actual, eps_estimated FROM earnings_reports WHERE date >= ? ORDER BY ticker, date"""
 DEBT_SQL = """
@@ -51,7 +57,11 @@ class StockFacts:
       analysts       how many analysts estimate its earnings for next year (0 if none does)
       estimate       their average estimate of next year's earnings per share
       buying_share   the part of the firms that rated it in the last year who rate it a buy
-      target         the analysts' average price target
+      target         the average of the price targets analysts set most recently: in the last quarter, or if none were, in the last year
+                     (lisp_fmp.recent_target); None if none was set in the last year. A stock last asked about before the updater asked
+                     for the summaries has FMP's consensus, of targets of all ages, until it is asked again (within 28 days).
+      target_count   how many targets that is of (None for the consensus)
+      target_from    "last quarter", "last year", or CONSENSUS
       next_earnings  the day of its next earnings report
       beats          of its last REPORTS_FOR_BEATS reports, how many beat the estimate of earnings per share
       debt, debt_on  its debt (in dollars) at the end of its latest quarter, and that day: FMP's total debt less the leases FMP counts in it (as
@@ -60,7 +70,7 @@ class StockFacts:
 
     def __init__(self):
         self.analysts, self.estimate = 0, None
-        self.buying_share = self.target = self.next_earnings = self.beats = None
+        self.buying_share = self.target = self.target_count = self.target_from = self.next_earnings = self.beats = None
         self.debt = self.debt_on = None
         self.sector = self.industry = None
 
@@ -130,7 +140,15 @@ def fmp_facts(database, today, who):
         rated = (buy or 0) + (hold or 0) + (sell or 0)
         of(ticker).buying_share = (buy or 0) / rated if rated else None
     for ticker, consensus in rows_of(database, TARGETS_SQL, (), who):
-        of(ticker).target = consensus
+        if consensus is not None:
+            of(ticker).target, of(ticker).target_from = float(consensus), CONSENSUS
+    for ticker, quarter_count, quarter_average, year_count, year_average in rows_of(database, TARGET_SUMMARIES_SQL, (), who):
+        recent = lisp_fmp.recent_target(quarter_count, quarter_average, year_count, year_average)
+        stock = of(ticker)
+        if recent is None:
+            stock.target = stock.target_from = None
+        else:
+            stock.target, stock.target_count, stock.target_from = recent.average, recent.count, recent.period
     since = today - EARNINGS_READ
     reports = {}
     for ticker, report_day, actual, estimate in rows_of(database, EARNINGS_SQL, (since.isoformat(),), who):

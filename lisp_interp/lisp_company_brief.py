@@ -159,6 +159,8 @@ class Company:
         self.grades = ask("/stable/grades")
         targets = ask("/stable/price-target-consensus")
         self.target = targets[0] if targets else {}
+        summaries = ask("/stable/price-target-summary")
+        self.recent_target = lisp_fmp.recent_target_of_summary(summaries[0]) if summaries else None
         self.reports = ask("/stable/earnings")
         self.insider_trades = ask("/stable/insider-trading/search", page=0, limit=INSIDER_TRADES_READ)
         self.splits = ask("/stable/splits")
@@ -432,10 +434,17 @@ def brief_lines(c, flags):
     if ratings["firms"]:
         parts.append("%s rated it in the last year: %d buy, %d hold, %d sell"
                      % ("1 firm" if ratings["firms"] == 1 else "%d firms" % ratings["firms"], ratings["buy"], ratings["hold"], ratings["sell"]))
+    recent = c.recent_target
+    if recent and c.price:
+        parts.append("the %s set in the %s %s $%.2f (%s %s the price)"
+                     % ("1 price target" if recent.count == 1 else "%d price targets" % recent.count, recent.period,
+                        "is" if recent.count == 1 else "average", recent.average, percent(abs(recent.average / c.price - 1)),
+                        "above" if recent.average >= c.price else "below"))
+    elif target:
+        parts.append("no price target was set in the last year")
     if target and c.price:
-        parts.append("their average price target is $%.2f (%s %s the price; from $%s to $%s)"
-                     % (target, percent(abs(target / c.price - 1)), "above" if target >= c.price else "below",
-                        c.target.get("targetLow"), c.target.get("targetHigh")))
+        parts.append("the consensus of all their targets, old ones too, is $%.2f (from $%s to $%s)"
+                     % (target, c.target.get("targetLow"), c.target.get("targetHigh")))
     if next_report:
         parts.append("next earnings report %s" % next_report.isoformat())
     if beats is not None:

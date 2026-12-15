@@ -60,7 +60,11 @@ six months from today.
       sell are the rest.
   "price/estimate" is the price over the average estimate of next year's earnings per share; empty if that isn't above 0, or the SEC hasn't
       the company in dollars (a foreign company's estimates may be in its own currency).
-  "to price target %" is how far the analysts' average price target is above the price (below 0 if it is below).
+  "to price target %" is how far the average of the price targets analysts set most recently is above the price (below 0 if it is
+      below): those set in the last quarter, or if none were, in the last year; empty if none was set in the last year. "price targets"
+      is how many that average is of, and "targets from" says which ("last quarter" or "last year"). FMP's consensus mixes targets of
+      all ages, so a stock whose price has fallen could seem far below targets set before the fall. A stock the updater last asked
+      about before it asked for these has the consensus ("consensus (all ages)") until it is asked again, within 28 days.
   "next earnings" is the day of its next earnings report, and "beat estimates (last 4)" how many of its last four reports had earnings per
       share above what analysts had estimated.
   "FMP sector" and "FMP industry" are as FMP names them; "industry" is the database's (ticker_industry), which the ranks are within.
@@ -481,7 +485,8 @@ SCREEN_COLUMNS = [
     "gross margin %", "operating margin %", "net margin %", "return on equity %", "return on assets %", "operating return on capital %",
     "debt/equity", "net debt/EBITDA", "interest coverage", "current ratio",
     "beta", "below 52-week high %", "options",
-    "analysts", "usual analysts", "analysts buying %", "price/estimate", "to price target %", "next earnings", "beat estimates (last 4)",
+    "analysts", "usual analysts", "analysts buying %", "price/estimate", "to price target %", "price targets", "targets from",
+    "next earnings", "beat estimates (last 4)",
     "debt from", "SEC", "income check", "income to",
 ]
 
@@ -516,6 +521,8 @@ def screen_row(company, value_rank, quality_rank, usual_analysts):
         NAN if f is None or f.buying_share is None else rounded(PERCENT * f.buying_share, 0),
         NAN if f is None or not c.in_sec else rounded(over(c.price, f.estimate), 1),
         NAN if f is None or f.target is None or not c.price else rounded(PERCENT * (f.target / c.price - 1), 1),
+        NAN if f is None or f.target_count is None else f.target_count,
+        None if f is None else f.target_from,
         None if f is None or f.next_earnings is None else f.next_earnings.isoformat(),
         NAN if f is None or f.beats is None else f.beats,
         c.debt_from, int(c.in_sec), c.income_check(),
@@ -612,8 +619,8 @@ def company_screen(credentials_path, *options):
     earnings, free cash flow, dividends, and buybacks); revenue and net income and their growth; margins and returns; debt; beta; how far it
     is below its 52-week high; options (1 if options on it are listed); analysts (how many estimate its earnings for next year, from FMP, as
     the database has them), usual analysts (for companies of about its size), analysts buying % (the part of the firms that rated it in the
-    last year who rate it a buy), price/estimate (over next year's estimated earnings), to price target %, next earnings (the day of its
-    next report), and beat estimates (last 4); debt from ("SEC", "FMP", or "Schwab" for an estimate); SEC (1 if the SEC has its figures);
+    last year who rate it a buy), price/estimate (over next year's estimated earnings), to price target % (of the targets set lately; price
+    targets and targets from say how many and when), next earnings (the day of its next report), and beat estimates (last 4); debt from ("SEC", "FMP", or "Schwab" for an estimate); SEC (1 if the SEC has its figures);
     income check (0 if Schwab's earnings disagree with the SEC's: look into it); and the day its last four quarters end. Missing numbers are
     NaN. Prices, growth, gross margin, and the current ratio are Schwab's, the rest worked out from what the companies reported to the SEC:
     income over the last four quarters, cash flows of the latest fiscal year, debt and equity at the latest quarter. :industries are names

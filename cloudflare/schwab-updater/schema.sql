@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS analyst_estimates (ticker TEXT, asked TEXT, fiscal_ye
 CREATE TABLE IF NOT EXISTS analyst_ratings (ticker TEXT, asked TEXT, firms INTEGER, buy INTEGER, hold INTEGER, sell INTEGER, other INTEGER,
                                             PRIMARY KEY (ticker, asked));
 CREATE TABLE IF NOT EXISTS price_targets (ticker TEXT, asked TEXT, consensus REAL, median REAL, high REAL, low REAL, PRIMARY KEY (ticker, asked));
+CREATE TABLE IF NOT EXISTS price_target_summaries (ticker TEXT, asked TEXT, last_month_count INTEGER, last_month_average REAL,
+                                                   last_quarter_count INTEGER, last_quarter_average REAL, last_year_count INTEGER,
+                                                   last_year_average REAL, all_time_count INTEGER, all_time_average REAL, PRIMARY KEY (ticker, asked));
 CREATE TABLE IF NOT EXISTS earnings_reports (ticker TEXT, date TEXT, eps_actual REAL, eps_estimated REAL, revenue_actual REAL, revenue_estimated REAL,
                                              PRIMARY KEY (ticker, date));
 CREATE TABLE IF NOT EXISTS balance_sheets (ticker TEXT, date TEXT, reported_currency TEXT, total_debt REAL, lease_obligations REAL, net_debt REAL,
