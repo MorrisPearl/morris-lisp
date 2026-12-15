@@ -6916,6 +6916,7 @@ The Python files:
 | `lisp_bank_screen.py` | `small-bank-screen`, `mutual-banks`: small banks whose stock trades, beside their Call Reports' measures and their price to tangible book; banks owned by their depositors |
 | `lisp_company_screen.py` | `company-screen`, `rank-in-groups`: every company whose stock trades, with its price (Schwab), what it earns and owes (the SEC), its value and quality ranks in its industry, and what analysts estimate and how many follow it (Financial Modeling Prep, from the database) |
 | `lisp_company_screen_fmp.py` | what Financial Modeling Prep says of each stock (analysts, price targets, earnings reports, debt, sector and industry), read from the database for `company-screen` |
+| `lisp_company_brief.py` | `company-brief`, `company-red-flags`: a brief on a company you don't know (what it does, its numbers, analysts, insiders) and its red flags, from Financial Modeling Prep and the SEC's list of filings |
 | `lisp_fdic_facts.py` | `fdic-company-facts`: a bank's Call Reports laid out as the SEC's facts, so that `three-statement-model` and `compare-companies` work from the FDIC (`:source`) |
 | `lisp_baby_bond_terms.py` | `baby-bond-terms`: a baby bond's calls, maturity, and interest days, read from the words of its prospectus at the SEC |
 | `lisp_census.py` | `census-get`, `census-profile`, `census-variables`, ...: demographic and economic data from the Census Bureau |

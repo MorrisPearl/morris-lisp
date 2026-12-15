@@ -293,6 +293,7 @@ out, as [section 6](#6-putting-sources-together) shows.
 | Several companies' latest statements side by side, as amounts or percentages of revenue or assets | `(compare-companies creds '("ACN" "EFX") :basis "revenue")` | SEC, Google |
 | Every company whose stock trades, to choose from: its price, ratios, debt, ranks in its industry, its sector and industry, and what analysts estimate and how many follow it | `(company-screen creds :least-market-cap 300e6)` | Schwab, SEC, Financial Modeling Prep (through the database on Cloudflare) |
 | A stock's dividends, daily prices, earnings reports (with the estimates), analysts' price targets, sector and industry | `(fmp-dividends creds "JNJ")`, `(fmp-prices creds "SRNN")`, `(fmp-earnings creds "SFM")`, `(fmp-price-target creds "SFM")`, `(fmp-profile creds "SFM")` | Financial Modeling Prep |
+| A brief on a company you don't know, and its red flags (losses, dilution, debt, late filings, restatements, insiders selling) | `(company-brief creds "HFFG")`, `(company-red-flags creds "HFFG")` | Financial Modeling Prep, SEC |
 | A forecast of all three statements, in a Google Sheet with assumptions to change (a bank's or insurer's has the lines that fit it) | `(three-statement-model creds "KO")` | SEC, Google |
 | Any other number a company reports | `(sec-concepts creds "AAPL")` to find it, then `sec-facts` | SEC |
 | Any numbers a company reports, a row per quarter or year | `(sec-values creds "NVDA" '("Revenues" "EquitySecuritiesFvNi") :period "quarterly")` | SEC |

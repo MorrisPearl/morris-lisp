@@ -58,6 +58,7 @@ that use all this are described in
   - [Google Sheets](#google-sheets)
   - [Three-statement models](#three-statement-models)
   - [Screening companies](#screening-companies)
+  - [A brief on a company](#a-brief-on-a-company)
   - [Comparing companies](#comparing-companies)
   - [Reports with control breaks](#reports-with-control-breaks)
 - [Dates and cash flows](#dates-and-cash-flows)
@@ -4047,6 +4048,56 @@ best, or with `:lowest-best #t` the lowest; equal numbers share a rank; and it i
 (define growth-rank (rank-in-groups (table-column stocks "revenue growth %") (table-column stocks "industry")))
 (define debt-rank (rank-in-groups (table-column stocks "net debt/EBITDA") (table-column stocks "industry") :lowest-best #t))
 ```
+
+### A brief on a company
+
+(In `lisp_company_brief.py`.) When a screen turns up a company you have never heard of, `company-brief` says what it is, in a page: what it
+does, how big it is and how much of its stock trades, its last four quarters, what it is priced at, what analysts and insiders are doing, and
+the **red flags** found, each with why it may matter. It needs a key from a paid plan of Financial Modeling Prep (`"fmp_api_key"`, see
+"Financial Modeling Prep"), and `"sec_user_agent"` for the SEC's list of the company's filings.
+
+<!-- not run by the tests: it needs FMP and the SEC -->
+```lisp
+(company-brief creds "HFFG")                       ; prints the brief
+(company-red-flags creds "HFFG")                   ; just the red flags, a list of text
+(map (lambda (ticker) (cons ticker (length (company-red-flags creds ticker)))) '("SFM" "HFFG" "BYND"))
+```
+
+#### `(company-brief creds ticker)`
+Prints the brief, in sections:
+
+| Section | What it has |
+|---|---|
+| (the heading) | The name, exchange, industry and sector, country, when it was listed, employees, chief executive, and website |
+| What it does | FMP's description of the business |
+| Size and trading | The price, market value, the last year's range and how far below the high it is, dollars traded a day, and beta |
+| The last four quarters | Revenue and its growth on the four quarters before, gross and operating margins, net income; cash from operations, free cash flow, pay in stock, dividends and buybacks; cash, debt (leases left out), and equity at the end |
+| What it is priced at | Times its last four quarters' earnings, times next year's estimated earnings, times EBITDA (counting debt less cash), and the dividend |
+| Analysts | How many estimate next year's earnings, the firms that rated it in the last year and how, the average price target and its range, the next earnings report, and how often it beat the estimate |
+| Insiders | What its officers and directors bought and sold on the open market in the last year (Form 4) |
+| Red flags | Each one found, and why it may matter |
+
+#### `(company-red-flags creds ticker)`
+The red flags alone, a list of text (`'()` if none), to check several stocks at once. The checks, and where each draws the line:
+
+| Red flag | When |
+|---|---|
+| Losing money | a loss over the last four quarters; and if operations use cash, how many months its cash lasts at that rate (a flag of its own under a year) |
+| Earnings without cash | net income above 0, but cash from operations under half of it (a one-time gain, or sales not yet paid for) |
+| Falling revenue | down more than 10% on the four quarters before |
+| Dilution | shares outstanding up more than 10% in two years; pay in stock above 10% of revenue |
+| Debt | debt less cash more than 4 times EBITDA; operating profit less than twice the interest |
+| A dividend it can't afford | dividends larger than the free cash flow |
+| Insiders selling | open-market sales above 1% of the company's value in a year, and no purchases |
+| Small and hard to trade | a market value under $50 million; under $1 million traded a day; a price under $1 |
+| New or shrinking | listed less than two years ago; a reverse split in the last three years |
+| The filings | a late 10-K or 10-Q (an NT 10-K or NT 10-Q), a restatement (an 8-K's item 4.02), or a change of auditor (item 4.01) in the last three years; no 10-K or 10-Q in over 200 days |
+| No longer trading | FMP says it doesn't trade |
+
+Banks, insurers, and other financial companies aren't judged by their debt or cash flow, since debt is what they lend. A red flag is a
+reason to look harder, not a verdict: Beyond Meat's net income of $318 million over four quarters, a profit, was a gain on its debt, and its
+cash from operations was -$89 million, which the flag of earnings without cash points to. Before buying, read the risk factors of the
+latest 10-K (`sec-filing-text`).
 
 ### Comparing companies
 

@@ -185,6 +185,40 @@ def fmp_profile(credentials_path, symbol):
 
 
 # ---------------------------------------------------------------------------
+# Ratings (as the updater counts them: cloudflare/schwab-updater/src/fmp.js)
+# ---------------------------------------------------------------------------
+
+RATINGS_DAYS = 365                      # the firms that rated a stock in this many days before are counted
+
+# What each rating's name means. The names are the firms' own, which FMP passes on.
+RATING_KINDS = {
+    "buy": ["buy", "strong buy", "outperform", "overweight", "market outperform", "sector outperform", "positive", "accumulate", "add",
+            "long term buy", "conviction buy", "top pick", "speculative buy"],
+    "hold": ["hold", "neutral", "equal weight", "equal-weight", "market perform", "perform", "sector perform", "in line", "in-line",
+             "sector weight", "peer perform", "mixed"],
+    "sell": ["sell", "strong sell", "underweight", "underperform", "market underperform", "sector underperform", "reduce", "negative"],
+}
+KIND_OF_RATING = {name: kind for kind, names in RATING_KINDS.items() for name in names}
+
+
+def rating_counts(grades, today):
+    """The firms that rated the stock in the RATINGS_DAYS before today (FMP's /stable/grades), each counted by its latest rating:
+    {"firms", "buy", "hold", "sell", "other"}."""
+    since = (today - datetime.timedelta(days=RATINGS_DAYS)).isoformat()
+    latest = {}                         # firm -> (day, rating)
+    for grade in grades:
+        when, firm = str(grade.get("date") or ""), grade.get("gradingCompany")
+        if not firm or not when or when < since or when > today.isoformat():
+            continue
+        if firm not in latest or when >= latest[firm][0]:
+            latest[firm] = (when, str(grade.get("newGrade") or ""))
+    counts = {"firms": len(latest), "buy": 0, "hold": 0, "sell": 0, "other": 0}
+    for _, rating in latest.values():
+        counts[KIND_OF_RATING.get(rating.strip().lower(), "other")] += 1
+    return counts
+
+
+# ---------------------------------------------------------------------------
 # For compare-companies
 # ---------------------------------------------------------------------------
 
