@@ -224,8 +224,8 @@ def cloud_database_fn(credentials_path):
 
 def use_cloud_database_fn(credentials_path):
     """(use-cloud-database creds) -- makes the database on Cloudflare the one that functions with a :database option (comparable-companies,
-    compare-companies) use when they are not given one, in place of a financial_data.db in the current folder. Returns the database, or #f if the
-    credentials file does not name one (so that it is safe in init.lsp)."""
+    compare-companies) use when they are not given one. Returns the database, or #f if the credentials file does not name one (so that it is
+    safe in init.lsp)."""
     global default_database
     try:
         database = database_from(credentials_path, "use-cloud-database", needed=False)

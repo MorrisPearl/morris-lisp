@@ -214,8 +214,9 @@ nan where a series has no value for the day. series is a list of (instrument ter
 ; Keeping it up to date by itself
 ; ---------------------------------------------------------------------------
 ;
-; (financial-data-update-if-behind creds db) brings the database up to date only where it is behind, so that a job can call it as often as it likes:
-; when the computer starts or wakes, and once a day. A source is behind when its last day is before the last day it could have:
+; (financial-data-update-if-behind creds db) brings the database up to date only where it is behind, so that it can be called as often as you like.
+; (It is for a copy of the database in a file of your own: the Worker in cloudflare/schwab-updater keeps the one on Cloudflare up to date.)
+; A source is behind when its last day is before the last day it could have:
 ;
 ;   the TBA prices, Treasury yields and SOFR          the trading day before today (a day's numbers come out that evening or the next morning)
 ;   Freddie Mac's mortgage rate                       a week before today (it comes out each Thursday)
@@ -226,7 +227,7 @@ nan where a series has no value for the day. series is a list of (instrument ter
 ; (stock-prices-update). Only the updates with a source behind are run, each on its own, so one that fails (Schwab's sign-in runs out each week) does
 ; not stop the others. Each run is written down in the table update_runs (the day, the update, what was behind, and how it went), and after a run that
 ; went through, that update is not run again that day: a day the stock market is open but the bond market is not (Veterans Day, say) has no Treasury
-; yields, and asking again would not bring them. examples/update_financial_data.lsp is the job, and economic_data_guide.md says how to make the Mac run it.
+; yields, and asking again would not bring them.
 
 (define (financial-data--last-day conn sql)
   "The day the query finds, or '() if it finds none (an empty table, or no table at all)."

@@ -1,19 +1,14 @@
-"""The job that keeps the database of market history up to date: financial-data-behind (which sources are behind the last day they could have: the
-market data and the stocks' weekly and monthly prices), financial-data-update-if-behind (run only the updates that are behind, and each only once a day),
-and examples/update_financial_data.lsp, the script the Mac runs. The updates themselves are replaced by Lisp stand-ins, so nothing here touches the
+"""Keeping a database of market history in a file up to date: financial-data-behind (which sources are behind the last day they could have: the
+market data and the stocks' weekly and monthly prices) and financial-data-update-if-behind (run only the updates that are behind, and each only once
+a day). The updates themselves are replaced by Lisp stand-ins, so nothing here touches the
 network."""
 
-import datetime
 import os
 import shutil
 import sqlite3
-import subprocess
 import tempfile
-import time
 
 from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
-
-import lisp_calendar
 
 # Stand-ins for the updates: each counts its calls, and either fails or writes what it is told to. The market update writes the rows in market-rows
 # (a list of (date instrument)); the stock update notes, for every stock, that it was asked for the period in weekly-period or monthly-period.
@@ -293,35 +288,6 @@ class TestUpdatingOnlyWhenBehind(FinancialDataJobTestCase):
         self.run_lisp("(set! market-fails #f)")
         self.assertEqual(self.run_job(), "((market updated))")
         self.assertEqual([run[3] for run in self.runs()], ["failed: no network", "done"])
-
-
-class TestTheScript(unittest.TestCase):
-    """examples/update_financial_data.lsp, run as the Mac runs it: a new interpreter, today's date."""
-
-    def test_an_up_to_date_database_is_left_alone_quickly(self):
-        folder = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, folder, True)
-        database = os.path.join(folder, "financial_data.db")
-        due = lisp_calendar.trading_days_after(datetime.date.today(), -1).isoformat()
-        today = datetime.date.today()
-        this_week = today - datetime.timedelta(days=today.weekday())
-        last_week = (this_week - datetime.timedelta(days=7)).isoformat()
-        last_month = (today.replace(day=1) - datetime.timedelta(days=1)).replace(day=1).isoformat()
-        make_database(database, due, due, due, today.isoformat(), weekly_period=last_week, monthly_period=last_month)
-        init_file = os.path.join(folder, "init.lsp")
-        with open(init_file, "w") as f:
-            f.write('(define creds "%s")\n' % os.path.join(folder, "credentials.json"))
-        started = time.time()
-        result = subprocess.run([sys.executable, INTERPRETER, os.path.join(EXAMPLES, "update_financial_data.lsp"), database],
-                                capture_output=True, text=True, timeout=120, env=dict(os.environ, LISP_INIT_FILE=init_file))
-        seconds = time.time() - started
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("The financial data is up to date.", result.stdout)
-        self.assertLess(seconds, 10)            # about a second and a half on a Mac; the limit is loose for a busy machine
-        connection = sqlite3.connect(database)
-        tables = [row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-        connection.close()
-        self.assertNotIn("update_runs", tables)  # nothing was written
 
 
 if __name__ == "__main__":

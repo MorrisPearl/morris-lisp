@@ -25,7 +25,7 @@ At the bottom of the sheet are the VALUATION rows (lisp_financial_compare_valuat
 company, against what it earns, owns, and pays out -- market value, enterprise value, and the multiples and yields they
 make. They need share prices, which :prices says where to get: a list of them, #t for Alpha Vantage's latest, or (the
 default) the asks, while the market is open, and otherwise the closing prices in the table stock_returns of the database
-financial_data.db, when it has them all. What a company earns is of the last four quarters it has reported, whatever period
+of market history, when it has them all. What a company earns is of the last four quarters it has reported, whatever period
 the statements are of. The last rows are the days in the period, which the ratios use to make a quarter's flows a year's, and
 whether options on the stock are listed.
 :estimates adds what analysts expect the companies to earn (and the forward P/E that makes).
@@ -1216,7 +1216,7 @@ def share_prices(credentials_path, given, columns, stocks, database, who):
         return [("No valuation rows: there are no share prices%s. Give :prices -- a list, one for each company, or #t for "
                  "Alpha Vantage's latest." % (
                      " in the database for %s" % ", ".join(missing) if database else
-                     " (the database financial_data.db, with the table stock_returns, was not found)"), "wrap")]
+                     " (no database of market history is set up: see use-cloud-database)"), "wrap")]
     for column, stock in zip(columns, found):
         column.market["price"] = float(stock.price)
     return [("Share prices: the closing prices on %s from the table stock_returns of %s (:prices #t gets the latest from "
@@ -1277,14 +1277,14 @@ def compare_companies(credentials_path, companies, *options):
     invested capital; PEG; a bank's price over tangible book, return on tangible equity, and price over its profit
     before credit losses and its deposits; an insurer's price over premiums). They need share prices: :prices is a list
     of them, one for each company; #t, the latest from Alpha Vantage; "database", the closing prices in the table
-    stock_returns of the database financial_data.db; and #f, none. By default they are, while the market is open, the ask
+    stock_returns of the database; and #f, none. By default they are, while the market is open, the ask
     prices from Schwab, and otherwise the database's, and Schwab's last price for any the database hasn't (if you are
     signed in to Schwab). :estimates #t adds what analysts expect (from Alpha Vantage) and the forward price over earnings.
     While the market is open, each stock's bid and ask, and their sizes, are at the top, below the company's name.
     :peers chooses the companies to compare with: given one company ("KEY"), n (or #t, for 5) peers -- the stocks in its
     industry in the table ticker_industry, nearest to it in market capitalization, that the SEC's statements can be used
-    for. :industry (a name, or a list) looks in other industries than the company's own; :database is the database's
-    path (the current folder, or the repository's data folder, if it is not given). The company is the first column,
+    for. :industry (a name, or a list) looks in other industries than the company's own; :database is the database:
+    a path, or (cloud-database creds), which is used if it is not given. The company is the first column,
     the median is of its peers alone, and the valuation ends with what the company would be worth at their median
     multiples. (comparable-companies lists the candidates.)
     What the valuation rows take from the statements is of the last four quarters reported, whatever :period is. The last
@@ -1331,7 +1331,7 @@ def compare_companies(credentials_path, companies, *options):
     # the database: it has the industries the peers are chosen from, and the prices unless they are given or from Alpha Vantage
     database = peers_module.locate_database(options.get("database"), credentials_path)
     if database is None and (peers is not None or source == "database" or options.get("database") is not None):
-        database = peers_module.find_database(options.get("database"), who, credentials_path)        # (an error that says where it looked)
+        database = peers_module.find_database(options.get("database"), who, credentials_path)        # (an error that says how to name one)
     stocks = peers_module.load_stocks(database, who) if database and (peers is not None or source in ("auto", "database")) else {}
     if peers is not None:
         columns, notes = choose_peers(credentials_path, tickers[0], peers, kind, period, stocks, database,

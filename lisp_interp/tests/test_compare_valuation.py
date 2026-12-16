@@ -5,6 +5,7 @@ companies, a made-up database, the SEC and Google faked -- no network. sheet_for
 from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
 
 import lisp_alpha_vantage
+import lisp_cloud_database
 import lisp_financial_compare as fc
 import lisp_financial_compare_valuation as valuation
 import lisp_financial_peers as peers
@@ -392,7 +393,7 @@ class TestWhereThePricesComeFrom(ValuationTestCase):
     def test_without_a_database_there_are_no_valuation_rows_and_the_notes_say_so(self):
         self.compare(["ABC", "BIG"])
         self.assertNotIn("Share price", self.labels())
-        self.assertIn("was not found", self.notes())
+        self.assertIn("no database of market history is set up", self.notes())
 
     def test_false_leaves_them_out_though_the_database_has_them(self):
         self.make_database(STOCKS)
@@ -416,9 +417,9 @@ class TestWhereThePricesComeFrom(ValuationTestCase):
         self.assertAlmostEqual(self.value("Share price", 1), 60.0)
         self.assertIn("Share prices: the latest, from Alpha Vantage", "\n".join(self.labels("Notes")))
 
-    def test_a_database_that_is_asked_for_and_is_not_there_is_an_error_that_says_where_it_looked(self):
+    def test_a_database_that_is_asked_for_and_is_not_there_is_an_error_that_says_how_to_name_one(self):
         self.assertLispError("(compare-companies creds '(\"ABC\" \"BIG\") :database \"/nowhere/x.db\")", "there is no database file /nowhere/x.db")
-        self.assertLispError("(compare-companies creds '(\"ABC\" \"BIG\") :prices \"database\")", "no financial_data.db in the current folder")
+        self.assertLispError("(compare-companies creds '(\"ABC\" \"BIG\") :prices \"database\")", "no database of market history is set up")
 
 
 # ---------------------------------------------------------------------------
@@ -721,12 +722,26 @@ class TestComparableCompanies(PeersTestCase):
 
 class TestTheDatabase(ValuationTestCase):
 
-    def test_it_is_found_in_the_current_folder_or_the_data_folder_unless_a_path_is_given(self):
-        self.assertIsNone(peers.locate_database())
+    def test_a_path_that_is_given_is_the_one_used(self):
         path = self.make_database(SOFTWARE)
-        self.assertEqual(peers.locate_database(), path)
         self.assertEqual(peers.locate_database(path), path)
         self.assertIsNone(peers.locate_database(path + ".missing"))
+
+    def test_the_credentials_file_names_the_one_on_cloudflare(self):
+        credentials = os.path.join(self.data_folder, "credentials.json")
+        with open(credentials, "w") as f:
+            json.dump({"financial_database_url": "https://x.example", "financial_database_key": "k"}, f)
+        self.assertEqual(peers.locate_database(None, credentials), lisp_cloud_database.LispCloudDatabase("https://x.example", "k"))
+        self.assertIsNone(peers.locate_database(None, os.path.join(self.data_folder, "no_such_credentials.json")))
+
+    def test_a_file_in_the_current_folder_is_not_used_unless_it_is_given(self):
+        self.make_database(SOFTWARE)                          # (a financial_data.db in data_folder)
+        lisp_cloud_database.default_database = None
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.data_folder)
+        self.assertIsNone(peers.locate_database())
+        self.assertLispError('(comparable-companies "ABC")', "no database of market history is set up")
+        self.assertShows('(table-column (comparable-companies "ABC" :count 1 :database "financial_data.db") "industry")', "#(Software)")
 
     def test_a_stock_trades_if_it_has_a_market_capitalization_and_a_price(self):
         self.assertTrue(peers.Stock("A", "x", 1e9, 5.0).trades)

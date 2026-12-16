@@ -763,7 +763,7 @@ the holding company's from the SEC's financial data for the same quarter (stockh
 assets, and preferred stock), or the banks' own (equity less intangible assets) for a company that doesn't file with the SEC.
 A holding company that has borrowed has less than its banks; the column `book from` says which was used. (4) The price and
 shares: Schwab's quote, with the bid and ask and the average volume, if you are signed in (`schwab-login`); or else the last
-price and market value in the database (`financial_data.db`, or the one on Cloudflare), with a note that Schwab didn't answer.
+price and market value in the database (the one on Cloudflare, unless `:database` gives another), with a note that Schwab didn't answer.
 Without Schwab, the banks that don't file with the SEC have no names to be matched by, and are left out.
 
 **Warning signs** are those the regulators watch, as the bank model's Credit Losses tab has them: `CRE` (commercial real estate
@@ -2752,10 +2752,8 @@ that fails is tried `:tries` times (1), `:wait-seconds` apart (60). It prints a 
 about what it found and did, notes each update in the database's `update_runs` table (`day`,
 `started`, `update_name`, `behind`, `result`: `done` or `failed: ` and why), and returns
 `up-to-date`, or a list of `(update result)`, such as `((market updated) (weekly-stock-prices failed))`,
-where a result is `updated`, `already-updated-today` or `failed`. `examples/update_financial_data.lsp` calls
-it; the [data guide](economic_data_guide.md#keeping-the-database-of-market-history-up-to-date)
-says how to have the Mac run that each day, for a copy of the database on the Mac. (The database on Cloudflare
-is kept up to date by the Worker.)
+where a result is `updated`, `already-updated-today` or `failed`. It is for a copy of the database in a file of
+your own; the database on Cloudflare is kept up to date by the Worker.
 
 The `time_series` table has a row for each day, instrument and term, with these columns:
 
@@ -2837,7 +2835,7 @@ ask anything of Cloudflare until it is used.
 
 #### `(use-cloud-database creds)`
 Makes the database on Cloudflare the one that functions with a `:database` option (`comparable-companies`,
-`compare-companies`) use when they are not given one, in place of a `financial_data.db` in the current folder.
+`compare-companies`) use when they are not given one. A file on your computer is used only if you give its path.
 It returns the database, or `#f` (and changes nothing) if the credentials file does not name one, so it is safe
 in `init.lsp`, where it is. (`compare-companies` also finds the database through the credentials file it is
 given.)
@@ -2976,8 +2974,8 @@ latest (or next) ex-date, so the history grows one payment at a time, from the d
 2026); a stock that pays four times a year gets four rows a year. `payment` is the annual dividend over the
 payments a year. `first_seen` and `last_seen` are the days `stock-dividends-update` first and last saw it;
 if Schwab revises the amount for an ex-date it has already given, the row takes the new one. A stock that pays
-nothing, or has no ex-date, has no rows. The daily job (`update_financial_data.lsp`) runs
-`stock-dividends-update` with each week's stock prices, often enough to see every payment.
+nothing, or has no ex-date, has no rows. `stock-prices-update` brings the dividends up to date too, so running
+it each week is often enough to see every payment.
 
 #### `(stock-prices-update creds "path/to/financial_data.db" [:frequency f :years n :end-date d])`
 Each stock's closes at the end of each week (or month) for the last `:years`, from Schwab, kept in the
@@ -4146,7 +4144,7 @@ Makes the spreadsheet and returns its address, as a string. It needs what `three
   (a bank's loans are then "other assets"). A company the SEC's numbers do not describe in its kind's lines is named in the error.
 - `:prices` says where the **share prices** for the valuation rows (below) come from. By default, **while the market is open they
   are the ask prices** from Schwab (below: "The quotes"); when it is closed, or Schwab doesn't answer, the closing prices in the table
-  `stock_returns` of the database `financial_data.db` (see "A database of market history" and `industry_returns.lsp`: the day of
+  `stock_returns` of the database (see "A database of market history" and `industry_returns.lsp`: the day of
   the prices is in the Notes), and Schwab's last price for any it hasn't (if you are signed in to Schwab: small banks' stocks
   are often not in the database); if a company has neither, there are no valuation rows, and the Notes say so. `#t` gets
   the latest from Alpha Vantage (`alpha-vantage-price`: a request for each company, and the free key allows 25 a day); `"database"`
@@ -4157,7 +4155,7 @@ Makes the spreadsheet and returns its address, as a string. It needs what `three
   earnings**, the growth expected, and the forward PEG.
 - `:peers` chooses the companies to compare with, given one: `n` of them (1 to 15), or `#t` for 5. See "Choosing the peers" below.
   `:industry` (a name, or a list of names) looks for the peers in those industries of `ticker_industry` instead of the company's
-  own; `:database` is the path of the database (the current folder, or the repository's `data` folder, if it is not given).
+  own; `:database` is the database, a path or `(cloud-database creds)`, which is used if it is not given.
 
 **The quotes.** Run while the market is open (9:30 to 4, New York time, on a weekday), the sheet has a section at the top, just
 below the companies' names, with each stock's **bid price, bid size, ask price, and ask size** from Schwab (the sizes are in
@@ -4258,14 +4256,14 @@ expenses, reserves, unearned premiums, and investments, with the loss, expense, 
 the leverage ratios. The ratios use the period's end balances and a year's flows (a quarter's times 365 over its days).
 
 #### `(comparable-companies ticker [:count n :industry i :database path])`
-(In `lisp_financial_peers.py`.) The stocks the table `ticker_industry` of the database `financial_data.db` has in the same industry as
+(In `lisp_financial_peers.py`.) The stocks the table `ticker_industry` of the database of market history has in the same industry as
 the ticker, nearest to it in size first: a table with a row for each of `ticker`, `industry`, `market-cap` (in millions of dollars),
 `relative-size` (its market capitalization over the ticker's: 1.1 is a tenth bigger, 0.5 half the size), `price`, and `price-date`,
 from the tables `ticker_industry` and `stock_returns` (see `stock-returns-update` in `industry_returns.lsp`). `:count` is how many (10,
 unless you say). `:industry`, a name or a list of names, looks in those industries instead of the ticker's own. Only stocks that trade
 now are listed: those with a market capitalization and a price. It does not look at the SEC: `compare-companies` with `:peers` takes
-the nearest of these that the SEC's statements can be used for. The database is found in the current folder or the repository's
-`data` folder, unless `:database` gives a path; it is only read.
+the nearest of these that the SEC's statements can be used for. The database is the one on
+Cloudflare (`use-cloud-database`), unless `:database` gives another, such as a file's path; it is only read.
 
 ```lisp
 (display-table (comparable-companies "KEY" :count 6))

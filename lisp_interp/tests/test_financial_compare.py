@@ -10,9 +10,9 @@ import tempfile
 
 from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
 
+import lisp_cloud_database
 import lisp_financial_compare as fc
 import lisp_financial_model as fm
-import lisp_financial_peers
 import lisp_fdic_facts
 import lisp_google
 import lisp_schwab
@@ -46,11 +46,11 @@ class CompareTestCase(LispTestCase):
         super().setUp()
         self.written = []
         self.companies = {}
-        self.data_folder = tempfile.mkdtemp()                 # (where the database is looked for: empty, until make_database)
+        self.data_folder = tempfile.mkdtemp()                 # (for make_database)
         self.addCleanup(shutil.rmtree, self.data_folder, True)
         for patcher in (mock.patch.object(lisp_sec, "company_facts", lambda creds, company, who: self.facts_of(company)),
                         mock.patch.object(fm, "company_industry", lambda creds, company, who: self.companies[str(company)][1]),
-                        mock.patch.object(lisp_financial_peers, "database_folders", lambda: [self.data_folder]),
+                        mock.patch.object(lisp_cloud_database, "default_database", None),      # (until make_database)
                         mock.patch.object(lisp_fdic_facts, "fdic_company", self.fdic_company),
                         mock.patch.object(lisp_schwab, "market_is_open", lambda: self.market_open),
                         mock.patch.object(lisp_schwab, "api_get", self.schwab_answer),
@@ -85,8 +85,8 @@ class CompareTestCase(LispTestCase):
         self.companies[ticker] = (facts, industry)
 
     def make_database(self, stocks):
-        """The database financial_data.db, in the folder it is looked for in: its tables ticker_industry and stock_returns
-        for these stocks: (ticker, industry, market cap in dollars or None, price or None)."""
+        """A database that stands in for the one on Cloudflare, as the one used when none is given: a file with the tables
+        ticker_industry and stock_returns for these stocks: (ticker, industry, market cap in dollars or None, price or None)."""
         path = os.path.join(self.data_folder, "financial_data.db")
         if os.path.exists(path):
             os.remove(path)
@@ -100,6 +100,7 @@ class CompareTestCase(LispTestCase):
                                (ticker, "2024-05-31" if price else None, price, market_cap))
         connection.commit()
         connection.close()
+        lisp_cloud_database.default_database = path           # (setUp's patch puts back what was there)
         return path
 
     def compare(self, tickers, options=""):

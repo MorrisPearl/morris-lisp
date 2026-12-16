@@ -25,7 +25,7 @@ small-bank-screen works it out in four steps:
      less than its banks have: the column "book from" says which was used.
   4. A price and the number of shares: from Schwab (with :quotes #t, the default, if you are signed in: (schwab-login
      creds)), which also gives the average volume and, while the market is open, the bid and ask; or else the last price in the database
-     (financial_data.db, or the one on Cloudflare) and the shares the SEC has.
+     of market history (the one on Cloudflare, unless :database gives another) and the shares the SEC has.
 
 The table has a row for each holding company with a ticker (with :all #t, for every one, ticker or not), cheapest
 first by price to tangible book. Its measures of soundness are those the regulators watch (lisp_financial_credit.py's
@@ -536,7 +536,7 @@ def small_bank_screen(credentials_path, *options):
     a day and the bid-ask spread (from Schwab), and the FDIC certificate numbers of the banks. :most-assets and
     :least-assets are the holding company's banks' assets in dollars; :states a state or list of them; :all #t keeps
     those with no ticker too. :quotes #f uses only the database's last prices (no Schwab). :database is the database
-    (financial_data.db or the one on Cloudflare) whose ticker_industry and stock_returns are used."""
+    (the one on Cloudflare, unless you give another) whose ticker_industry and stock_returns are used."""
     who = "small-bank-screen"
     given = keyword_options(options, ("most-assets", "least-assets", "states", "all", "quotes", "database"), who)
     most = float(given.get("most-assets", DEFAULT_MOST_ASSETS))

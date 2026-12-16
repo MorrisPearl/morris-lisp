@@ -70,7 +70,7 @@ the stocks even when the sign-in has run out. The tables are made the first time
 After a gap (a week without signing in), the next update catches up: the prices of the missed weeks come with the request for the stock's last three
 years. The dividends are a picture of the day they are asked for, so a missed day's picture cannot be made later.
 
-A stock that already has prices gets only the periods it lacks (about one row), not its whole three years again. The Mac's job replaces all of it. The
+A stock that already has prices gets only the periods it lacks (about one row), not its whole three years again. (`stock-prices-update`, in Lisp, replaces all of it.) The
 result is the same unless Schwab revises old prices.
 
 ## Setting it up
@@ -92,8 +92,8 @@ wrangler login
 wrangler d1 execute finance --remote --file=schema.sql
 ```
 
-**3. Load the data you already have** (optional, but then only the newest week has to be fetched). It is about a million rows and takes some minutes.
-The first command makes a file of SQL from the Mac's database, leaving out the transaction lines D1 does not accept and letting the tables that step 2
+**3. Load the data you already have**, if you have a `financial_data.db` made by `financial-data-update` (optional, but then only the newest week has to be fetched). It is about a million rows and takes some minutes.
+The first command makes a file of SQL from that database, leaving out the transaction lines D1 does not accept and letting the tables that step 2
 made stay as they are; the second sends it to Cloudflare.
 
 ```bash
@@ -153,10 +153,8 @@ to see how far it is. After that, one starts every morning; sign in again once a
 ## Things to know
 
 * **One sign-in or two.** Schwab may allow only one live sign-in for an app at a time, in which case signing in on this page signs out the Mac's
-  `(schwab-login ...)`, and the reverse. I have not been able to find out. If it turns out to be so, either let this page do the stock updates and leave the
-  Mac's job alone, or use the Mac's login only when you want to trade.
-* **The Mac's own job** (`financial_data_job`) also updates `financial_data.db` on the Mac. Until the Mac's database is replaced by the one in D1, the two
-  are separate copies.
+  `(schwab-login ...)`, and the reverse. I have not been able to find out. If it turns out to be so, use the
+  Mac's login only when you want to trade.
 * **`cloud_settings` holds the key to your Schwab account** (encrypted, with a key made from `SCHWAB_CLIENT_SECRET`). The API never serves it, nor
   `cloud_runs`; anything else that ever serves this database to other programs must not either.
 * **The returns** are the biggest job of a week (about as many requests to Schwab as the weekly prices), so on a Monday the update takes two hours or so,

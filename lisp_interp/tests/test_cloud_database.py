@@ -171,16 +171,14 @@ class TestPeers(CloudDatabaseTestCase):
         self.assertEqual(self.show('(comparable-companies "AAA" :database cloud)'), from_file)
         self.assertIn("#(BBB)", from_file)
 
-    def test_it_is_the_default_once_use_cloud_database_has_chosen_it_and_a_file_is_not_looked_for(self):
-        with tempfile.TemporaryDirectory() as empty, mock.patch.object(lisp_financial_peers, "database_folders", lambda: [empty]):
-            self.assertLispError('(comparable-companies "AAA")', "no financial_data.db")
-            self.run_lisp("(use-cloud-database creds)")
-            self.assertIn("#(BBB)", self.show('(comparable-companies "AAA")'))
+    def test_it_is_the_default_once_use_cloud_database_has_chosen_it(self):
+        self.assertLispError('(comparable-companies "AAA")', "no database of market history is set up")
+        self.run_lisp("(use-cloud-database creds)")
+        self.assertIn("#(BBB)", self.show('(comparable-companies "AAA")'))
 
     def test_the_credentials_file_alone_names_it_for_compare_companies(self):
         self.assertEqual(lisp_financial_peers.locate_database(None, self.credentials), lisp_cloud_database.cloud_database_fn(self.credentials))
-        with tempfile.TemporaryDirectory() as empty, mock.patch.object(lisp_financial_peers, "database_folders", lambda: [empty]):
-            self.assertIsNone(lisp_financial_peers.locate_database(None, os.path.join(self.folder, "no_such_credentials.json")))
+        self.assertIsNone(lisp_financial_peers.locate_database(None, os.path.join(self.folder, "no_such_credentials.json")))
 
     def test_a_ticker_it_does_not_have_is_an_error_as_with_a_file(self):
         self.assertLispError('(comparable-companies "NOSUCH" :database cloud)', "NOSUCH")

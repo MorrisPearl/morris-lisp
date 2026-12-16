@@ -94,78 +94,12 @@ week: open the Worker's page from any computer, log in, and press *Sign in to Sc
 the sign-in has left, and the log of what each morning's update did). The Lisp programs read the database from there:
 `(define db (cloud-database creds))` gives it where a database path goes (see "The database on Cloudflare" in the
 [library manual](lisp_library_reference.md#the-database-on-cloudflare)), and `init.lsp` has `(use-cloud-database creds)`
-for the functions that look for the database themselves. The Mac's job below is no longer needed; it keeps a copy of
-the database on this computer up to date, if you want one, and is remove-able as shown at the end of this section.
+for the functions that are not given one. It does that only if the credentials file has the two entries
+`financial_database_url` and `financial_database_key`: copy them to each computer you use from one that has them.
 
-*The Mac's own job.* `financial-data-update` fills `data/financial_data.db` with TBA prices,
-Treasury yields, SOFR, the Freddie Mac mortgage rate and current coupons
-(see "A database of market history" in the
-[library manual](lisp_library_reference.md#a-database-of-market-history)),
-and `stock-prices-update` fills it with every stock's weekly and monthly
-closing prices and today's dividends, from Schwab, and adds those to a
-history of dividends that grows a payment at a time (`stock-dividend-history`).
-The Mac can keep both up to date by itself, with a job that runs
-`examples/update_financial_data.lsp` when you log in, and each morning at
-9:00; if the Mac is asleep or off at 9:00, the job runs when it wakes. The
-script asks `financial-data-update-if-behind` whether any source is behind
-the last day it could have: the trading day before today for the market
-data, a week ago for the weekly mortgage rate, and the last whole week or
-month for the stock prices. If none is, it says so and stops, in two
-seconds or so. If one is, it runs that source's update. The market data
-takes seconds when it is a few days behind; the stock prices take more than
-an hour, on the first weekday of each week (and of each month for the
-monthly ones). Each update runs at most once a day: a source that is still
-behind afterwards (it has not published yet, or it was a bond-market
-holiday) waits for the next day. An update that fails, because the network
-isn't up yet just after waking, say, is tried twice more, a minute apart.
-
-The stock prices need a Schwab sign-in, which runs out after a week. When it
-has, the log says so (`failed: ... schwab-login ...`), the market data is
-updated anyway, and the stock prices wait until you sign in again with
-`(schwab-login creds)`; the next run, the next morning or after
-`launchctl kickstart` below, picks them up.
-
-The job is `lisp_interp/tools/financial_data_update.plist`, a launchd
-*LaunchAgent*. Its paths are for `/Users/morris`; change them if the files
-are elsewhere. It needs no shell settings: the keys come from the
-credentials file that `init.lsp` names. To install it:
-
-```bash
-cp ~/morris_lisp/lisp_interp/tools/financial_data_update.plist ~/Library/LaunchAgents/local.morris-lisp.financial-data-update.plist
-```
-
-```bash
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.morris-lisp.financial-data-update.plist
-```
-
-It runs at once, and then as above. What it did each time is in
-`~/Library/Logs/financial_data_update.log`, and each update is a row of the
-database's `update_runs` table (the day, what was behind, and `done` or why it
-failed). To see whether launchd has it, and how its last run ended:
-
-```bash
-launchctl print gui/$(id -u)/local.morris-lisp.financial-data-update
-```
-
-To run it now (it still updates only if the database is behind):
-
-```bash
-launchctl kickstart gui/$(id -u)/local.morris-lisp.financial-data-update
-```
-
-After changing the plist, remove the job and install it again. To remove it:
-
-```bash
-launchctl bootout gui/$(id -u)/local.morris-lisp.financial-data-update
-```
-
-```bash
-rm ~/Library/LaunchAgents/local.morris-lisp.financial-data-update.plist
-```
-
-To update by hand even though it was updated today already:
-`python3 lisp_interpreter.py examples/update_financial_data.lsp --force`,
-from `lisp_interp/`.
+**A copy in a file of your own**, if you want one, is filled and brought up to date by `financial-data-update` and
+`stock-prices-update`, when you run them (see "A database of market history" in the
+[library manual](lisp_library_reference.md#a-database-of-market-history)). Nothing uses the file unless you give its path.
 
 ## 2. Where to find it
 

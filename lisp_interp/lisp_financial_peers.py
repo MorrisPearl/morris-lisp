@@ -1,4 +1,4 @@
-"""Comparable companies, from the table ticker_industry (ticker, industry) of the database financial_data.db, for the Lisp
+"""Comparable companies, from the table ticker_industry (ticker, industry) of the database of market history, for the Lisp
 interpreter -- and the stocks' market capitalizations and latest prices that go with it, from the table stock_returns
 (industry_returns.lsp makes both: see stock-returns-update).
 
@@ -21,8 +21,8 @@ for, and skips those that are not -- a second share class of the same company (F
 that files with the SEC on a form without these numbers, one that reports in another currency, a different kind of
 company (a bank among the insurers), or one whose latest report is old -- and says why on its Notes tab.
 
-The database is found in the current folder, or in the data folder of the interpreter's repository, unless :database
-(a path) says; the program only reads it.
+The database is the one on Cloudflare that use-cloud-database chose, unless :database gives another: (cloud-database creds),
+or the path of a SQLite file. No file is looked for that was not given. The program only reads it.
 """
 
 import difflib
@@ -36,7 +36,6 @@ from lisp_core import LispError, keyword_options
 from lisp_data_common import text_list
 from lisp_tables import column_vector, make_table_value
 
-DATABASE_NAME = "financial_data.db"
 DEFAULT_COUNT = 10                      # comparable-companies: how many to show
 MILLION = 1e6
 
@@ -60,15 +59,9 @@ def normal(ticker):
     return str(ticker).strip().upper().replace("-", ".").replace("/", ".")
 
 
-def database_folders():
-    """Where the database is looked for: the current folder, and the data folder of the repository."""
-    return [os.getcwd(), os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")]
-
-
 def locate_database(given=None, credentials_path=None):
     """The database, or None if there isn't one: the one given (the database on Cloudflare, or the path of a file), or
-    else the database on Cloudflare if use-cloud-database chose it (or the credentials file, if one is given, names it),
-    or else the first folder of database_folders that has financial_data.db."""
+    else the database on Cloudflare if use-cloud-database chose it, or the credentials file, if one is given, names it."""
     if isinstance(given, LispCloudDatabase):
         return given
     if given is not None:
@@ -76,30 +69,25 @@ def locate_database(given=None, credentials_path=None):
         return path if os.path.isfile(path) else None
     if lisp_cloud_database.default_database is not None:
         return lisp_cloud_database.default_database
-    if credentials_path is not None:
-        try:
-            cloud = lisp_cloud_database.database_from(credentials_path, "", needed=False)
-        except LispError:
-            cloud = None                    # (no credentials file, or none that says: the files are looked for)
-        if cloud is not None:
-            return cloud
-    for folder in database_folders():
-        path = os.path.abspath(os.path.join(folder, DATABASE_NAME))
-        if os.path.isfile(path):
-            return path
-    return None
+    if credentials_path is None:
+        return None
+    try:
+        return lisp_cloud_database.database_from(credentials_path, "", needed=False)
+    except LispError:
+        return None                         # (no credentials file, or an address in it that can't be used)
 
 
 def find_database(given, who, credentials_path=None):
-    """The database, or an error that says where it looked."""
+    """The database, or an error that says how to name one."""
     database = locate_database(given, credentials_path)
-    if database is None:
-        raise LispError("%s: %s" % (who, "there is no database file %s" % given if given is not None else
-                                    "no %s in the current folder or the repository's data folder: give :database, the path "
-                                    "of the database that has the tables ticker_industry and stock_returns (or the database "
-                                    "on Cloudflare, (cloud-database creds), which (use-cloud-database creds) makes the "
-                                    "default)" % DATABASE_NAME))
-    return database
+    if database is not None:
+        return database
+    if given is not None:
+        raise LispError("%s: there is no database file %s" % (who, given))
+    raise LispError("%s: no database of market history is set up. The one on Cloudflare needs the entries %s and %s in the "
+                    "credentials file (copy them from a computer that has them), and then (use-cloud-database creds). Or give "
+                    ":database, the path of a SQLite file with the tables ticker_industry and stock_returns"
+                    % (who, lisp_cloud_database.URL_ENTRY, lisp_cloud_database.KEY_ENTRY))
 
 
 def read_tables(database, who):
@@ -194,8 +182,8 @@ def comparable_companies(ticker, *options):
     """(comparable-companies ticker [:count n :industry i :database path]) -- the stocks in the same industry as the
     ticker, nearest in size first: a table of ticker, industry, market-cap (in millions of dollars), relative-size (its
     market capitalization over the ticker's: 1.1 is a tenth bigger, 0.5 half the size), price, and price-date. The
-    industries and market capitalizations are from the tables ticker_industry and stock_returns of the database
-    financial_data.db, found in the current folder or the repository's data folder, or at :database. :count is how many
+    industries and market capitalizations are from the tables ticker_industry and stock_returns of the database on
+    Cloudflare that use-cloud-database chose, or of :database (a path, or (cloud-database creds)). :count is how many
     (10, unless you say); :industry, a name or a list of them, looks in those industries instead of the ticker's own
     (banks are in both "Bank" and "Bank (Regional)"). Only stocks that trade now are listed -- those with a market
     capitalization and a price. compare-companies with :peers chooses from these the ones its SEC statements can be
