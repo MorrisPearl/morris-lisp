@@ -1,0 +1,12 @@
+name = "git-backup"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = false             # (it has no pages: it only runs on its schedule)
+
+# Each day at 10:00 UTC (5 or 6 in the morning in New York), copy the repository from GitHub into the bucket.
+[triggers]
+crons = ["0 10 * * *"]
+
+[[r2_buckets]]
+binding = "BACKUP"
+bucket_name = "morris-lisp-backup"
