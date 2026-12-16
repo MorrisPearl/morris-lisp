@@ -770,20 +770,18 @@ class FakeShellFrame:
 
 
 class FakeKernel:
-    """Just enough of an ipykernel for KernelMessagePump: a queue of shell
-    messages, a session to read them with, and the parent-message calls."""
+    """Just enough of an ipykernel for a KernelMessagePump: a session to read messages
+    with, and the parent-message calls. Where its messages wait is in the two kinds below."""
 
     def __init__(self):
-        import queue
         from jupyter_client.session import Session
         self.session = Session()
-        self.msg_queue = queue.Queue()
         self.shell_stream = mock.Mock()
+        self.saved_sigint_handler = "what the cell's handling noted"
         self._parent_ident = {"shell": b"the-cell"}
         self.parent = {"header": {"msg_id": "the-cell's-execute-request"}}
         self.set_parent_calls = []
         self.handled = []              # the types of the messages the kernel handled
-        self.counter = 0
 
     def get_parent(self, channel=None):
         return self.parent
@@ -793,87 +791,157 @@ class FakeKernel:
         self._parent_ident[channel] = ident
         self.parent = parent
 
-    def queue_message(self, msg_type):
-        frames = [FakeShellFrame(b"client"), FakeShellFrame(b"<IDS|MSG>")] + \
-                 [FakeShellFrame(part) for part in self.session.serialize(self.session.msg(msg_type, {}))[1:]]
-        kernel = self
+    def message(self, msg_type):
+        """The parts of a message, as they come from the notebook."""
+        return [FakeShellFrame(b"client"), FakeShellFrame(b"<IDS|MSG>")] + \
+               [FakeShellFrame(part) for part in self.session.serialize(self.session.msg(msg_type, {}))[1:]]
 
-        async def dispatch(message_frames):
-            kernel.handled.append(msg_type)
-        self.counter += 1
-        self.msg_queue.put_nowait((self.counter, dispatch, (frames,)))
+    def type_of(self, frames):
+        _, rest = self.session.feed_identities(frames, copy=False)
+        return self.session.deserialize(rest, content=False, copy=False)["header"]["msg_type"]
 
-    def queued_types(self):
-        types = []
-        for item in list(self.msg_queue.queue):
-            types.append(lisp_jupyter_debug.KernelMessagePump(self).message_type(item[2]))
-        return types
+    async def handle(self, frames):
+        self.saved_sigint_handler = "what handling a message noted"
+        self.handled.append(self.type_of(frames))
+
+    async def handle_by_waiting(self, frames):
+        import asyncio
+        await asyncio.Future()
 
 
-class TestKernelMessagePump(unittest.TestCase):
+class FakeKernel6(FakeKernel):
+    """Its waiting messages are in a queue, as ipykernel 6's are."""
+
+    def __init__(self):
+        import queue
+        super().__init__()
+        self.msg_queue = queue.Queue()
+
+    def send(self, frames):
+        self.msg_queue.put_nowait((self.msg_queue.qsize(), self.handle, (frames,)))
+
+    def waiting(self):
+        return [arguments[0] for _, _, arguments in self.msg_queue.queue]
+
+
+class FakeKernel7(FakeKernel):
+    """Its messages come through a socket from another thread, as ipykernel 7's do, and those
+    for after the cell are calls that its event loop is to make."""
+
+    def __init__(self):
+        super().__init__()
+        self.arrived = []
+        self.calls = []
+        socket = mock.Mock(recv_multipart=self.receive)
+        manager = mock.Mock(get_shell_channel_to_subshell_pair=lambda thread: mock.Mock(to_socket=socket))
+        self.shell_channel_thread = mock.Mock(manager=manager)
+        self.io_loop = mock.Mock(add_callback=lambda *call: self.calls.append(call))
+
+    def receive(self, flags, copy):
+        import zmq
+        if not self.arrived:
+            raise zmq.Again()
+        return self.arrived.pop(0)
+
+    def dispatch_shell(self, frames):
+        return self.handle(frames)
+
+    async def shell_main(self, subshell_id, frames):
+        raise AssertionError("not while the cell is running")
+
+    def send(self, frames):
+        self.arrived.append(frames)
+
+    def waiting(self):
+        for function, subshell_id, _ in self.calls:
+            assert function == self.shell_main and subshell_id is None
+        return [frames for _, _, frames in self.calls]
+
+
+class KernelMessagePumpTests:
     """The pump handles the widget messages that reach a kernel while a cell is
-    running, and leaves everything else in the queue, in order."""
+    running, and leaves everything else for afterwards, in order."""
+
+    kernel_class = None                 # (which version of ipykernel: the classes below say)
 
     def setUp(self):
         try:
-            self.kernel = FakeKernel()
+            import zmq  # noqa: F401
+            self.kernel = self.kernel_class()
         except ImportError:
             self.skipTest("jupyter_client is not installed")
-        self.pump = lisp_jupyter_debug.KernelMessagePump(self.kernel)
+        self.pump = lisp_jupyter_debug.message_pump(self.kernel)
 
-    def test_widget_messages_are_handled_and_the_others_stay_queued_in_order(self):
-        for msg_type in ["execute_request", "comm_msg", "execute_request", "comm_open",
-                         "kernel_info_request", "comm_close", "comm_info_request"]:
-            self.kernel.queue_message(msg_type)
+    def send(self, *msg_types):
+        """Messages of these types reach the kernel. Returns them."""
+        messages = [self.kernel.message(msg_type) for msg_type in msg_types]
+        for message in messages:
+            self.kernel.send(message)
+        return messages
+
+    def test_widget_messages_are_handled_and_the_others_wait_in_order(self):
+        sent = self.send("execute_request", "comm_msg", "execute_request", "comm_open",
+                         "kernel_info_request", "comm_close", "comm_info_request")
         self.pump.handle_widget_messages()
         self.assertEqual(self.kernel.handled, ["comm_msg", "comm_open", "comm_close", "comm_info_request"])
-        self.assertEqual(self.kernel.queued_types(), ["execute_request", "execute_request", "kernel_info_request"])
+        self.assertEqual(self.kernel.waiting(), [sent[0], sent[2], sent[4]])
 
     def test_messages_that_arrive_later_come_after_the_ones_that_were_held(self):
-        self.kernel.queue_message("execute_request")
+        first = self.send("execute_request")
         self.pump.handle_widget_messages()
-        self.kernel.queue_message("execute_request")
-        self.kernel.queue_message("comm_msg")
+        second = self.send("execute_request", "comm_msg")
         self.pump.handle_widget_messages()
         self.assertEqual(self.kernel.handled, ["comm_msg"])
-        ids = [item[0] for item in list(self.kernel.msg_queue.queue)]
-        self.assertEqual(ids, sorted(ids))                          # still in the order they came
+        self.assertEqual(self.kernel.waiting(), [first[0], second[0]])
 
-    def test_it_asks_the_stream_for_the_messages_that_are_waiting(self):
-        self.pump.handle_widget_messages()
-        self.kernel.shell_stream.flush.assert_called_once()
-
-    def test_an_empty_queue_is_fine(self):
+    def test_no_messages_is_fine(self):
         self.pump.handle_widget_messages()
         self.assertEqual(self.kernel.handled, [])
 
     def test_the_cell_is_the_current_message_again_afterwards(self):
         cell = self.kernel.parent
-        self.kernel.queue_message("comm_msg")
+        self.send("comm_msg")
         self.pump.handle_widget_messages()
         self.assertEqual(self.kernel.set_parent_calls, [(b"the-cell", cell, "shell")])
         self.assertIs(self.kernel.get_parent(), cell)
+        self.assertEqual(self.kernel.saved_sigint_handler, "what the cell's handling noted")
 
-    def test_a_message_that_cannot_be_read_stays_queued(self):
-        self.kernel.msg_queue.put_nowait((1, None, ([FakeShellFrame(b"garbage")],)))
+    def test_a_message_that_cannot_be_read_waits(self):
+        garbage = [FakeShellFrame(b"garbage")]
+        self.kernel.send(garbage)
         self.pump.handle_widget_messages()
-        self.assertEqual(self.kernel.msg_queue.qsize(), 1)
+        self.assertEqual(self.kernel.waiting(), [garbage])
 
     def test_a_widget_message_that_would_have_to_wait_is_an_error(self):
-        import asyncio
-        kernel = self.kernel
-        kernel.queue_message("comm_msg")
-        item = kernel.msg_queue.get_nowait()
-
-        async def dispatch_that_waits(frames):
-            await asyncio.Future()
-        kernel.msg_queue.put_nowait((item[0], dispatch_that_waits, item[2]))
+        self.kernel.handle = self.kernel.handle_by_waiting
+        self.send("comm_msg")
         with self.assertRaises(RuntimeError):
             self.pump.handle_widget_messages()
 
-    def test_a_kernel_without_the_pieces_is_refused(self):
-        with self.assertRaises(RuntimeError):
-            lisp_jupyter_debug.KernelMessagePump(object())
+
+class TestQueueMessagePump(KernelMessagePumpTests, unittest.TestCase):
+    """With ipykernel 6."""
+    kernel_class = FakeKernel6
+
+    def test_it_asks_the_stream_for_the_messages_that_are_waiting(self):
+        self.pump.handle_widget_messages()
+        self.kernel.shell_stream.flush.assert_called_once()
+
+
+class TestSocketMessagePump(KernelMessagePumpTests, unittest.TestCase):
+    """With ipykernel 7."""
+    kernel_class = FakeKernel7
+
+
+class TestChoosingThePump(unittest.TestCase):
+
+    def test_a_kernel_that_is_not_running_is_refused(self):
+        with self.assertRaisesRegex(RuntimeError, "only open while a notebook cell is running"):
+            lisp_jupyter_debug.message_pump(object())
+
+    def test_a_kernel_of_an_unknown_version_is_refused(self):
+        with self.assertRaisesRegex(RuntimeError, "this version of ipykernel"):
+            lisp_jupyter_debug.message_pump(mock.Mock(spec=["shell_stream", "session"]))
 
 
 class TestWidgetDebugRepl(LispTestCase):
@@ -1382,6 +1450,36 @@ class TestJupyterDebugger(unittest.TestCase):
         self.assertEqual(cell.errors, ["Aborted: the computation was abandoned by (abort)"])
         after = self.fe.run("(+ 20 22)")
         self.assertEqual(after.results, ["42"])                    # the kernel is fine afterwards
+
+    def test_interrupt_kernel_when_nothing_is_running_does_nothing_after_a_stop(self):
+        cell = self.fe.start("(f 10)")
+        self.fe.stopped()
+        self.fe.click(self.fe.buttons("Continue")[-1])
+        self.assertTrue(self.fe.wait_for(lambda: cell.done))
+        self.fe.km.interrupt_kernel()
+        self.fe.process(0.5)
+        self.assertTrue(self.fe.km.is_alive())
+        self.assertEqual(self.fe.run("(+ 20 22)").results, ["42"])
+
+    def test_abort_also_drops_the_cells_queued_behind(self):
+        # as an error does in a "Run All"
+        first = self.fe.start("(f 7)")
+        self.fe.stopped()
+        second, third = self.fe.start("(+ 1 2)"), self.fe.start("(+ 3 4)")
+        self.fe.process(0.5)
+        self.fe.click(self.fe.buttons("Abort")[-1])
+        self.assertTrue(self.fe.wait_for(lambda: first.done and second.done and third.done))
+        self.assertEqual((second.results, third.results), ([], []))
+        self.assertEqual(self.fe.run("(+ 20 22)").results, ["42"])     # a cell sent afterwards runs
+
+    def test_the_notebook_is_not_told_that_clicks_can_go_to_another_thread(self):
+        self.fe.kc.kernel_info()
+        while True:
+            reply = self.fe.kc.get_shell_msg(timeout=20)
+            if reply["msg_type"] == "kernel_info_reply":
+                break
+        self.assertEqual(reply["content"]["implementation"], "morris_lisp")
+        self.assertNotIn("kernel subshells", reply["content"].get("supported_features", []))
 
     def test_a_debug_hook_takes_the_place_of_the_widgets(self):
         cell = self.fe.run('(set-debug-hook! (lambda (kind name args) (display "hooked "))) (f 3)')

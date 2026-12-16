@@ -6570,6 +6570,8 @@ off, the transcript stays, and the cell carries on or ends with an
 - It needs **ipywidgets**, which Jupyter installs. Without it, the
   debug REPL says so, and the program carries on. A debug hook
   that prints needs no widgets at all.
+- It works with **ipykernel 6 and 7** (`python3 -m pip show ipykernel`, in a terminal, says which a
+  computer has). With another version it may say that it can't open, and the program carries on.
 - This is the `morris_lisp` kernel (`lisp_kernel.py`). Running
   `python3 lisp_interpreter.py` in a terminal, in a notebook or not,
   still has the console REPL.

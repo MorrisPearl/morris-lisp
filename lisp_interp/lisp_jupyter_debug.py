@@ -25,6 +25,10 @@ the paused one has finished. Handling a widget message never has to wait for
 anything, so it's run to completion on the spot, with no event loop: which also
 means that a stop can be inside a stop, to any depth. See KernelMessagePump.
 
+This uses the insides of ipykernel, which differ between its versions 6 and 7, so
+there is a small part for each (QueueMessagePump and SocketMessagePump). If a later
+version changes them again, TestJupyterDebugger in tests/test_debugging.py fails.
+
 The pieces are separate so they can be tested apart: KernelMessagePump needs a
 running kernel, and WidgetDebugRepl needs only ipywidgets.
 """
@@ -48,47 +52,64 @@ POLL_SECONDS = 0.02         # how long the REPL rests between looks for widget m
 class KernelMessagePump:
     """Handles the widget messages that reach a kernel while one of its cells is
     still running. handle_widget_messages() is called again and again, from
-    inside the running cell."""
+    inside the running cell.
+
+    Where the waiting messages are depends on the version of ipykernel, so there is
+    a kind of pump for each (below), which says how to take them, how to handle one,
+    and how to put back the ones that aren't for widgets. message_pump chooses."""
 
     def __init__(self, kernel):
-        for needed in ("shell_stream", "msg_queue", "session"):
-            if not hasattr(kernel, needed):
-                raise RuntimeError("the kernel has no %s, so it isn't a running ipykernel 6" % needed)
         self.kernel = kernel
 
-    def message_type(self, arguments):
-        """The type of a queued shell message ('comm_msg', 'execute_request', ...),
-        or None if it can't be read."""
+    def take_waiting(self):
+        """Every message that is waiting, in the order they came."""
+        raise NotImplementedError
+
+    def frames(self, message):
+        """The parts of a message, as they came from the notebook."""
+        raise NotImplementedError
+
+    def handling(self, message):
+        """The kernel's handling of a message, as a coroutine (see run_now)."""
+        raise NotImplementedError
+
+    def put_back(self, messages):
+        """Leave the messages for when the cell has finished, in order."""
+        raise NotImplementedError
+
+    def message_type(self, message):
+        """The type of a message ('comm_msg', 'execute_request', ...), or None if it
+        can't be read."""
         session = self.kernel.session
         try:
-            _, frames = session.feed_identities(arguments[0], copy=False)
+            _, frames = session.feed_identities(self.frames(message), copy=False)
             return session.deserialize(frames, content=False, copy=False)["header"]["msg_type"]
         except Exception:
             return None
 
     def handle_widget_messages(self):
-        """Handle every widget message that is waiting. Everything else stays queued,
-        in order, for when the cell has finished."""
+        """Handle every widget message that is waiting. Everything else waits, in
+        order, for when the cell has finished."""
         kernel = self.kernel
         cells_ident = kernel._parent_ident["shell"]         # who the cell's output belongs to
         cells_parent = kernel.get_parent("shell")
-        kernel.shell_stream.flush()                         # move the waiting messages into the queue
+        cells_interrupt_handler = getattr(kernel, "saved_sigint_handler", None)
 
         other_messages = []
-        while kernel.msg_queue.qsize():
-            queued = kernel.msg_queue.get_nowait()
-            dispatch, arguments = queued[1], queued[2]
-            if self.message_type(arguments) in WIDGET_MESSAGE_TYPES:
-                self.run_now(dispatch(*arguments))
+        for message in self.take_waiting():
+            if self.message_type(message) in WIDGET_MESSAGE_TYPES:
+                self.run_now(self.handling(message))
             else:
-                other_messages.append(queued)
-        for queued in other_messages:
-            kernel.msg_queue.put_nowait(queued)
+                other_messages.append(message)
+        self.put_back(other_messages)
 
         # Handling a message made it the kernel's current one, so that what it
         # prints belongs to it. Put the cell back, so that what the cell goes on
-        # to print is shown in the cell.
+        # to print is shown in the cell. And put back what the kernel noted when the
+        # cell began: what Interrupt Kernel is to do once the cell has finished
+        # (nothing; without this, it would end the kernel).
         kernel.set_parent(cells_ident, cells_parent, "shell")
+        kernel.saved_sigint_handler = cells_interrupt_handler
 
     def run_now(self, coroutine):
         """Run the kernel's handling of one message (a coroutine) to the end. A
@@ -100,6 +121,74 @@ class KernelMessagePump:
             return
         coroutine.close()
         raise RuntimeError("the kernel had to wait to handle a widget message")
+
+
+class QueueMessagePump(KernelMessagePump):
+    """The pump for ipykernel 6, which keeps the waiting messages in a queue. Each is
+    (number, what handles it, the arguments to that), the first argument being its parts."""
+
+    def take_waiting(self):
+        self.kernel.shell_stream.flush()                    # move the waiting messages into the queue
+        messages = []
+        while self.kernel.msg_queue.qsize():
+            messages.append(self.kernel.msg_queue.get_nowait())
+        return messages
+
+    def frames(self, message):
+        _, _, arguments = message
+        return arguments[0]
+
+    def handling(self, message):
+        _, dispatch, arguments = message
+        return dispatch(*arguments)
+
+    def put_back(self, messages):
+        for message in messages:
+            self.kernel.msg_queue.put_nowait(message)
+
+
+class SocketMessagePump(KernelMessagePump):
+    """The pump for ipykernel 7, which has no queue: another thread gets the messages
+    from the notebook and passes them, through a socket, to the one that runs the cells.
+    A message here is just its parts."""
+
+    def __init__(self, kernel):
+        super().__init__(kernel)
+        main_thread = None                                  # (ipykernel's name for the thread that runs the cells)
+        manager = kernel.shell_channel_thread.manager
+        self.socket = manager.get_shell_channel_to_subshell_pair(main_thread).to_socket
+
+    def take_waiting(self):
+        import zmq
+        messages = []
+        while True:
+            try:
+                messages.append(self.socket.recv_multipart(zmq.NOBLOCK, copy=False))
+            except zmq.Again:                               # no more are waiting
+                return messages
+
+    def frames(self, message):
+        return message
+
+    def handling(self, message):
+        return self.kernel.dispatch_shell(message)
+
+    def put_back(self, messages):
+        # The kernel starts on these as soon as the cell has finished, before it
+        # looks at the socket again, so they stay ahead of any that come later.
+        for message in messages:
+            self.kernel.io_loop.add_callback(self.kernel.shell_main, None, message)
+
+
+def message_pump(kernel):
+    """The kind of pump that the running kernel needs."""
+    if getattr(kernel, "shell_stream", None) is None or getattr(kernel, "session", None) is None:
+        raise RuntimeError("it can only open while a notebook cell is running")
+    if hasattr(kernel, "msg_queue"):
+        return QueueMessagePump(kernel)
+    if getattr(kernel, "shell_channel_thread", None) is not None:
+        return SocketMessagePump(kernel)
+    raise RuntimeError("this version of ipykernel keeps its messages where the debug REPL can't find them")
 
 
 class WidgetDebugRepl:
@@ -221,13 +310,12 @@ def open_widget_debug_repl(kernel, env, label, resume):
     try:
         if importlib.util.find_spec("ipywidgets") is None:
             raise ImportError("ipywidgets isn't installed")
-        pump = KernelMessagePump(kernel)
+        pump = message_pump(kernel)
     except ImportError as e:
         print("--- %s: the debug REPL in Jupyter needs ipywidgets (%s); resuming ---" % (label, e))
         return
     except RuntimeError as e:
-        print("--- %s: the debug REPL can only open while a notebook cell is running (%s); "
-              "resuming ---" % (label, e))
+        print("--- %s: the debug REPL can't open: %s; resuming ---" % (label, e))
         return
     repl = WidgetDebugRepl(env, label, resume)
     repl.show()

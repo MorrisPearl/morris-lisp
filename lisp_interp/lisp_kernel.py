@@ -100,6 +100,17 @@ class LispKernel(IPythonKernel):
         super().__init__(**kwargs)
         lisp_core.set_debug_repl(self.open_debug_repl)      # a notebook has no console to read
 
+    @property
+    def kernel_info(self):
+        """What the kernel tells the notebook about itself: what any kernel says, less
+        "kernel subshells". ipykernel 7 offers those, and JupyterLab would then have a
+        click on a widget handled in another thread, while a cell is still running. The
+        interpreter runs one thing at a time, and the debug REPL handles clicks itself."""
+        info = dict(super().kernel_info)
+        if "supported_features" in info:
+            info["supported_features"] = [feature for feature in info["supported_features"] if feature != "kernel subshells"]
+        return info
+
     def open_debug_repl(self, env, label, resume):
         """The debug REPL, when the program stops: made with ipywidgets, in the
         output of the running cell (see lisp_jupyter_debug.py)."""
