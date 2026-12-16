@@ -1469,6 +1469,8 @@ class TestExampleScripts(unittest.TestCase):
         "chess_example.lsp",
         "kenken_example.lsp",
     ]
+    POOL_DATA = "synthetic_mbs_pools.csv"       # (not in git, so a computer may not have it: then its examples aren't run)
+    POOL_DATA_EXAMPLES = ["prepayment_demo.lsp", "sql_example.lsp"]
 
     @classmethod
     def setUpClass(cls):
@@ -1477,6 +1479,8 @@ class TestExampleScripts(unittest.TestCase):
             if name.endswith((".lsp", ".csv", ".txt")):
                 shutil.copy(os.path.join(EXAMPLES, name), cls.tmp)
         names = cls.FAST_EXAMPLES + (cls.SLOW_EXAMPLES if os.environ.get("LISP_TEST_SLOW") else [])
+        if not os.path.exists(os.path.join(EXAMPLES, cls.POOL_DATA)):
+            names = [name for name in names if name not in cls.POOL_DATA_EXAMPLES]
         cls.results = {name: run_cli(os.path.join(cls.tmp, name), cwd=cls.tmp) for name in names}
 
     @classmethod
@@ -1487,6 +1491,11 @@ class TestExampleScripts(unittest.TestCase):
         for name, r in self.results.items():
             with self.subTest(example=name):
                 self.assertEqual(r.returncode, 0, "%s failed:\n%s" % (name, r.stderr[-1500:]))
+
+    def test_the_examples_that_need_the_pool_data_were_run(self):
+        missing = [name for name in self.POOL_DATA_EXAMPLES if name not in self.results]
+        if missing:
+            self.skipTest("%s need examples/%s, which isn't on this computer" % (" and ".join(missing), self.POOL_DATA))
 
     def test_the_e_means_example_gets_closer_in_fewer_epochs(self):
         out = self.results["e_means_example.lsp"].stdout
@@ -1502,6 +1511,8 @@ class TestExampleScripts(unittest.TestCase):
         self.assertIn("5000  2,103,258,327   100.0%", out)
 
     def test_the_sql_example_asks_its_questions_of_both_kinds_of_table(self):
+        if "sql_example.lsp" not in self.results:
+            self.skipTest("examples/%s isn't on this computer" % self.POOL_DATA)
         out = self.results["sql_example.lsp"].stdout
         for expected in ["9 rows added", "West           4  1425000.0", "AK         0", "2 rows changed", "1 row deleted",
                          "sql: loans.state can't be used here",

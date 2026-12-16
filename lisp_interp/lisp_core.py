@@ -1630,6 +1630,9 @@ def call_builtin(function, args):
         raise builtin_error(function, args, exc) from exc
 
 
+DIVIDING_BUILTINS = ("/", "mod", "quotient", "remainder")
+
+
 def builtin_error(function, args, exc):
     """The LispError for the Python exception `exc`, which the builtin
     `function` raised when called with `args`."""
@@ -1641,6 +1644,8 @@ def builtin_error(function, args, exc):
     if isinstance(exc, (TypeError, AttributeError)):
         call = "(" + " ".join([name] + [_brief(a) for a in args]) + ")"
         return LispError("%s: an argument is the wrong type of value, in %s" % (name, call))
+    if isinstance(exc, ZeroDivisionError) and name in DIVIDING_BUILTINS:
+        return LispError("%s: division by zero" % name)     # (Python's words depend on its version and the kind of number)
     return LispError("%s: %s" % (name, exc))
 
 

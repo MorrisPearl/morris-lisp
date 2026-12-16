@@ -14,20 +14,36 @@ the pattern ('() for a group that took no part): (regex-search "(\\d+)-(\\d+)"
 "pages 12-34") is ("12-34" "12" "34"). No match is #f.
 
 Flags go in the pattern itself, as Python allows: "(?i)" at the start makes
-it ignore case, "(?m)" makes ^ and $ match at each line.
+it ignore case, "(?m)" makes ^ and $ match at each line. For part of a
+pattern, use a group: "x(?i:y)".
 """
 
+import functools
 import re
+import warnings
 
 from lisp_core import LispError, LispString, NIL, apply_proc, list_to_pairs, to_display_string
 
 
+PATTERNS_KEPT = 512
+
+
+@functools.lru_cache(maxsize=PATTERNS_KEPT)
+def compile_strictly(pattern):
+    """The pattern, compiled; the ones used recently are kept, so this is quick when
+    the same pattern is used again. A flag such as (?i) that isn't at the start is an
+    error in Python 3.11, but only a warning before that: here it's always an error,
+    so that a pattern works the same on every computer."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        return re.compile(pattern)
+
+
 def compiled(pattern, who):
-    """The pattern, compiled -- Python keeps the ones used recently, so this
-    is quick when the same pattern is used again."""
+    """The pattern, compiled, or an error that says what is wrong with it."""
     try:
-        return re.compile(str(pattern))
-    except re.error as e:
+        return compile_strictly(str(pattern))
+    except (re.error, DeprecationWarning) as e:
         raise LispError("%s: %s isn't a valid regular expression: %s" % (who, _quoted(pattern), e))
 
 

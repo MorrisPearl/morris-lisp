@@ -263,7 +263,11 @@ class TestNumbers(LispTestCase):
         self.assertLispError("(/)")
 
     def test_division_by_zero_is_an_error_naming_the_builtin(self):
-        self.assertLispError("(/ 1 0)", "/: division by zero")
+        for call in ["(/ 1 0)", "(/ 1.5 0)", "(/ 1 0.0)", "(/ 0.0)"]:
+            self.assertLispError(call, "/: division by zero")
+        for name in ["mod", "quotient", "remainder"]:
+            self.assertLispError("(%s 5 0)" % name, name + ": division by zero")
+        self.assertLispError("(mod 5.5 0)", "mod: division by zero")
 
     def test_mod_has_the_sign_of_the_divisor_and_remainder_of_the_dividend(self):
         self.assertShows("(mod 7 3)", "1")
@@ -841,6 +845,9 @@ class TestRegularExpressions(LispTestCase):
 
     def test_a_bad_pattern(self):
         self.assertLispError('(regex-search "(" "x")', 'regex-search: "(" isn\'t a valid regular expression')
+        for _ in range(2):                  # (the second time too, when the pattern might have been remembered)
+            self.assertLispError('(regex-search "x(?i)y" "xY")', 'isn\'t a valid regular expression')
+        self.assertShows('(regex-search "x(?i:y)" "xY")', '("xY")')
 
     def test_a_backslash_before_an_ordinary_character_is_kept(self):
         self.assertEqual(self.run_lisp('"\\d"'), "\\d")          # so "\d+" is the pattern \d+
