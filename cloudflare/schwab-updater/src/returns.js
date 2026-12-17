@@ -7,12 +7,16 @@
 // rate), and the market capitalization is Schwab's marketCap. The Mac's year ends on the day it is asked for. Here it ends on the last day of the last whole
 // week, so that every stock has the same year, and the table is made again once a week, when the weekly prices are.
 //
+// Schwab misses some splits, and then the price a year ago is of other shares than the price now. The weekly prices of such a stock are corrected (splits.js),
+// and the price a year ago is corrected here by as much as they were (correction).
+//
 // A batch of stocks costs a request to Schwab for each stock's prices, and one more for all their market caps and dividends.
 
 import { RETURNS_ROWS_PER_STATEMENT, RETURNS_YEARS } from "./config.js";
-import { addYears, dayOfMilliseconds, endOfPeriod, lastWholePeriod, milliseconds } from "./dates.js";
+import { addYears, dayOfMilliseconds, endOfPeriod, lastWholePeriod, milliseconds, periodOf } from "./dates.js";
 import { SignInError, schwabGet } from "./schwab.js";
 import { STOCKS_WHERE, inParallel, kindOfError, marketDataSymbol, pause } from "./shared.js";
+import { correctedCloses } from "./splits.js";
 import { bumpVersion } from "./store.js";
 
 const NO_PRICES_NOTE = "Schwab has no prices for it";
@@ -48,16 +52,27 @@ async function askForFacts(token, tickers) {
   return facts;
 }
 
-/** The first and last closing prices Schwab has for the stock in the year: {first: [day, close], last: [day, close]}, or {note}, or {problem}. */
-async function askForYear(token, ticker, start, end) {
+/** What to multiply Schwab's price a year ago by, for the splits Schwab has missed: the weekly close of the year's first week, as corrected in the database
+ *  (corrected is a Map from week to close), over Schwab's own close at the end of that week. days is Schwab's [day, close] for each day of the year. */
+function correction(days, corrected) {
+  const firstWeek = periodOf("weekly", days[0][0]);
+  const endOfWeek = days.filter(([day]) => periodOf("weekly", day) === firstWeek).at(-1);
+  const ours = corrected.get(firstWeek);
+  return ours > 0 && endOfWeek[1] > 0 ? ours / endOfWeek[1] : 1;
+}
+
+/** The first and last closing prices Schwab has for the stock in the year: {first: [day, close], last: [day, close]}, or {note}, or {problem}. corrected
+ *  is the stock's weekly closes if Schwab has missed a split of it, or undefined. */
+async function askForYear(token, ticker, start, end, corrected) {
   try {
     const answer = await schwabGet(token, "/marketdata/v1/pricehistory", {
       symbol: marketDataSymbol(ticker), periodType: "year", frequencyType: "daily", frequency: 1, startDate: milliseconds(start), endDate: milliseconds(end),
     });
     const candles = ((answer && answer.candles) || []).filter((candle) => typeof candle.close === "number");
     if (candles.length === 0) return { note: NO_PRICES_NOTE };
-    const [first, last] = [candles[0], candles[candles.length - 1]];
-    return { first: [dayOfMilliseconds(first.datetime), first.close], last: [dayOfMilliseconds(last.datetime), last.close] };
+    const days = candles.map((candle) => [dayOfMilliseconds(candle.datetime), candle.close]);
+    const [firstDay, firstClose] = days[0];
+    return { first: [firstDay, corrected ? firstClose * correction(days, corrected) : firstClose], last: days.at(-1) };
   } catch (error) {
     const kind = kindOfError(error);
     return kind === "note" ? { note: error.message } : { problem: kind, error };
@@ -88,12 +103,13 @@ export async function updateReturns(env, token, tickers, end) {
     if (kind === "sign-in") throw new SignInError(`Schwab refused the sign-in (${error.message})`);
     return { saved: 0, tooMany: kind === "stop", text: `Schwab would not give the market caps (${error.message})` };
   }
+  const corrected = await correctedCloses(env.DB, tickers);
   let stopped = null;
   let retryLater = 0;
   const rows = [];
   await inParallel(tickers, pause(env), async (ticker) => {
     if (stopped) return;
-    const prices = await askForYear(token, ticker, start, end);
+    const prices = await askForYear(token, ticker, start, end, corrected.get(ticker));
     if (prices.problem === "stop" || prices.problem === "sign-in") stopped = stopped || prices;
     else if (prices.problem === "retry") retryLater++;
     else rows.push(returnsRow(ticker, end, prices, facts.get(ticker) || null));

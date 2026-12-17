@@ -23,6 +23,7 @@ export const FREQUENCIES = ["weekly", "monthly"];
 // Splits (splits.js). Each day FMP is asked for the splits of this many days back, so that days the updater missed are made up; FMP's plan goes back 91.
 export const SPLITS_DAYS_BACK = 85;
 export const SPLIT_DAYS_TO_WAIT = 7;        // how long after a split Schwab is asked each day, if its old prices have not changed yet
+export const SPLIT_TOLERANCE = 0.03;        // how near FMP's prices must be to what they would be if Schwab has missed a split (FMP rounds to a cent)
 
 // Each stock's return over a year (the table stock_returns), asked for again once a week: the year ends on the last day of the last whole week.
 export const RETURNS_YEARS = 1;

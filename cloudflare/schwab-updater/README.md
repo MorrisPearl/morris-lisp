@@ -82,24 +82,30 @@ ones a third as high, so a stock that split has its whole weekly and monthly pri
    Schwab may not have changed its prices yet.
 2. Schwab is asked for the three years of weeks and two of months of each stock with a split that is not settled, and the stock's rows are replaced, all at
    once. If Schwab has no prices for the stock, the old rows are kept.
-3. The split is settled, and never handled again, if Schwab's old prices have changed by it (the oldest week's price is compared with the one we had). If
-   they have not, Schwab is asked again each day until 7 days after the split, and then it is settled as it stands.
+3. The split is settled, and not handled again, if Schwab's old prices have changed by it (the oldest week's price is compared with the one we had). If
+   they have not, Schwab may be late, and is asked again each day until 7 days after the split.
+4. By then, either the prices were right already, because they were first read after the split, or **Schwab has missed the split, as it does about one in
+   twelve**. FMP's closing prices, which are changed for every split, tell which: for the last week before the split, FMP's close over Schwab's is the split's
+   own ratio if Schwab missed it (1/3 for 3 for 1), and 1 if not, so even a stock dividend of 5% is told apart. If Schwab missed it, and the price
+   moved on the day nearer to the split's ratio than to 1 (FMP has a few splits that did not happen, or not that day), the closes from before the split
+   are multiplied by the ratio here, and **those rows then differ from Schwab's**.
 
-`result` says how it went. *Schwab's old prices are the same as those we had* means one of two things: the stock's prices were first read after the split,
-and were right already, or Schwab has not changed them. **Schwab misses some splits**, and then the prices here are as wrong as Schwab's. In December 2026,
-of 113 splits of our stocks in 85 days, it had missed about a dozen (ENHA's 1 for 10 of October 29, for one), and some older ones (RUSHA's 3 for 2 of
-September 1). `company-screen` leaves the momentum and volatility of such a stock empty, since its prices don't fit Schwab's 52-week range.
+`result` says how it went: *Schwab's old prices have changed*; *Schwab missed it, so the old prices were corrected here*; *Schwab's old prices are the same
+as those we had* (they were right); or that Schwab has no prices for the stock, or that Schwab or FMP did not answer (it is tried again the next day). The
+stocks corrected here are `SELECT * FROM stock_splits WHERE result LIKE 'Schwab missed%'`. A correction is not for ever: each time the stock's whole prices
+are read again, FMP is asked whether it is still needed. A split of a stock newly added to `ticker_industry`, from before the 85 days, is not seen.
 
-**Spin-offs are not handled.** When a company gives its shareholders the shares of a part of it, its price falls by what the part was worth, and Schwab may
-lower the earlier prices. FMP's list has few of them, so the prices here from before a spin-off stay as they were read. The same is so of a large special
-dividend, if Schwab lowers the earlier prices for it. To have a stock's whole prices read again by hand, take out its rows of the two `_asked` tables,
-and the next update will treat it as a new stock:
+**Spin-offs.** FMP's list has stock dividends and many spin-offs too, each as the split that would have lowered the price as much (SPGI's of July 1, 2026 is
+1057 for 1000), and they are handled as splits are. **A spin-off that is not in FMP's list is not handled**: if Schwab lowers the earlier prices for it, those
+here stay as they were read. The same is so of a large special dividend. To have a stock's whole prices read again by hand, take out its rows of the two `_asked` tables,
+and the next update will treat it as a new stock (the first statement is for a stock in `stock_splits`, so that what was corrected is corrected again):
 
 ```bash
-wrangler d1 execute finance --remote --command "DELETE FROM weekly_prices_asked WHERE ticker = 'XYZ'; DELETE FROM monthly_prices_asked WHERE ticker = 'XYZ';"
+wrangler d1 execute finance --remote --command "UPDATE stock_splits SET settled = 0, asked = NULL WHERE ticker = 'XYZ'; DELETE FROM weekly_prices_asked WHERE ticker = 'XYZ'; DELETE FROM monthly_prices_asked WHERE ticker = 'XYZ';"
 ```
 
-The returns over a year (`stock_returns`) need none of this: each is made from prices read together, once a week.
+The returns over a year (`stock_returns`) are each made from prices read together, once a week, so only the splits Schwab missed matter to them: the price
+a year ago is corrected by as much as the stock's weekly price was.
 
 ## Setting it up
 
@@ -197,7 +203,7 @@ sign-in (including a code nobody here asked for), the encrypted tokens, the mark
 checked against the Mac's own values), a full fill of dividends and weekly and monthly prices batch by batch, the
 one-row-a-stock update a week later, each stock's return over a year (and again the week after), a day's update as a Workflow (waiting when Schwab says "too many requests", stopping when the sign-in has run out or
 Schwab answers nothing), what a fake FMP says of the stocks (all at first, then a share a day, a new stock, each of the seven tables, the ratings counted, a stock the plan does not cover, a wrong key, "too many requests"), and two batches at once; in `test/splits.test.js`, a split, a reverse split, a split already handled,
-a Schwab that is late or has no prices, and requests that fail; and, in `test/api.test.js`, the API: the key, what a statement may be (every kind of writing and every
+a Schwab that is late, has no prices, or misses the split, and requests that fail; and, in `test/api.test.js`, the API: the key, what a statement may be (every kind of writing and every
 way found of hiding one, refused), the answer a page at a time, and the version. `test/serve.js` runs the Worker's API on a port of this computer, from a SQLite
 file, and the Lisp interpreter's own tests (`lisp_interp/tests/test_cloud_database.py`) read it through the real client. The Workflow itself (`src/workflow.js`) is too small to test without Cloudflare; its logic is in `src/daily.js`.
 
@@ -210,7 +216,7 @@ file, and the Lisp interpreter's own tests (`lisp_interp/tests/test_cloud_databa
 | `src/workflow.js`, `src/daily.js` | the day's update: batches until nothing is behind |
 | `src/updates.js` | one batch: what to ask Schwab for next; the dividends; what the page shows |
 | `src/prices.js` | the weekly and monthly prices: which stocks are behind, asking Schwab, saving the answers |
-| `src/splits.js` | the stocks that have split, whose prices are read again |
+| `src/splits.js` | the stocks that have split, whose prices are read again, and corrected if Schwab has missed the split |
 | `src/fmp.js` | what FMP says of each stock (analysts, price targets, earnings reports, debt, sector and industry), a share of the stocks each day |
 | `src/schwab.js` | signing in, the encrypted tokens, asking Schwab |
 | `src/market.js`, `src/sources/` | FINRA, the Treasury, the New York Fed, FRED, and the current coupons |

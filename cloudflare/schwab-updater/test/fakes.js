@@ -73,11 +73,16 @@ const MILLISECONDS_PER_DAY = 24 * MILLISECONDS_PER_HOUR;
 const SATURDAY_NUMBER = 6;
 const SUNDAY_NUMBER = 0;
 
+/** The close of a stock at a time, before any split. */
+function closeAtTime(ticker, datetime) {
+  return 100 + (ticker.charCodeAt(0) % 10) + (datetime / 1e10) % 7;
+}
+
 /** The candles Schwab would give for the dates asked: one at the start of each week or month, or one for each weekday. splitFactor(ticker, day) is what
  *  the price of the day is multiplied by. */
 function candles(ticker, frequency, startMs, endMs, splitFactor) {
   const rows = [];
-  const closeAt = (datetime) => (100 + (ticker.charCodeAt(0) % 10) + (datetime / 1e10) % 7) * splitFactor(ticker, dayOfMilliseconds(datetime));
+  const closeAt = (datetime) => closeAtTime(ticker, datetime) * splitFactor(ticker, dayOfMilliseconds(datetime));
   if (frequency === "daily") {
     for (let day = startMs; day <= endMs; day += MILLISECONDS_PER_DAY) {
       const weekday = new Date(day).getUTCDay();
@@ -220,6 +225,20 @@ function fmpAnswer(path, symbol) {
   ]);
 }
 
+/** FMP's closes of a stock, a row for each weekday from one day to another, each day's the same as the close Schwab gives for its week. Those from before a
+ *  split are changed for it, so that the prices do not jump; but a split marked didNotHappen, which FMP has changed them for too, makes them jump. */
+function fmpCloses(symbol, from, to, splits) {
+  const rows = [];
+  for (let day = from; day <= to; day = addDays(day, 1)) {
+    const week = periodOf("weekly", day);
+    if (day > addDays(week, 4)) continue;                  // (a Saturday or Sunday)
+    const close = closeAtTime(symbol, Date.parse(`${week}T00:00:00Z`) + CANDLE_HOUR_UTC * MILLISECONDS_PER_HOUR);
+    const factor = splits.filter((split) => split.symbol === symbol && !(split.didNotHappen && split.date <= day)).reduce((product, split) => product * split.denominator / split.numerator, 1);
+    rows.unshift({ symbol, date: day, price: close * factor, volume: 1 });       // (FMP gives the latest day first)
+  }
+  return rows;
+}
+
 /** A fake of the four sources, and of FMP. `requests` collects the addresses; `failWith(url)` may give a status to fail with; `splits` is FMP's list of
  *  splits ({symbol, date, numerator, denominator}). */
 export function fakeMarket() {
@@ -248,6 +267,10 @@ export function fakeMarket() {
       if (address.pathname === "/stable/splits-calendar") {
         const [from, to] = [address.searchParams.get("from"), address.searchParams.get("to")];
         return Response.json(behavior.splits.filter((split) => split.date >= from && split.date <= to));
+      }
+      if (address.pathname === "/stable/historical-price-eod/light") {
+        const [symbol, from, to] = ["symbol", "from", "to"].map((name) => address.searchParams.get(name));
+        return Response.json(fmpCloses(symbol, from, to, behavior.splits));
       }
       return fmpAnswer(address.pathname, address.searchParams.get("symbol"));
     }

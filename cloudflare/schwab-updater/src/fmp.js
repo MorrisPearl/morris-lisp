@@ -157,7 +157,7 @@ const STOCKS_AND_ASKED = `SELECT t.ticker AS ticker, a.asked AS asked
                                  LEFT JOIN fmp_asked a ON a.ticker = t.ticker`;
 
 /** How long to leave between one stock and the next (in milliseconds). "0" in FMP_SECONDS_BETWEEN_STOCKS means no wait (for the tests). */
-function fmpPause(env) {
+export function fmpPause(env) {
   const seconds = env.FMP_SECONDS_BETWEEN_STOCKS === undefined ? FMP_SECONDS_BETWEEN_STOCKS : Number(env.FMP_SECONDS_BETWEEN_STOCKS);
   return seconds * MILLISECONDS_PER_SECOND;
 }

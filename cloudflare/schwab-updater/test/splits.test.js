@@ -6,7 +6,7 @@ import { beforeEach, describe, test } from "node:test";
 import { MILLISECONDS_PER_SECOND } from "../src/config.js";
 import { runDay } from "../src/daily.js";
 import { signInWithCode } from "../src/schwab.js";
-import { CHANGED, CREATE_STOCK_SPLITS, FAILED, NOT_CHANGED, NO_PRICES, ourNames, pricesChanged, splitsOfOurs } from "../src/splits.js";
+import { CHANGED, CORRECTED, CREATE_STOCK_SPLITS, FAILED, NOT_CHANGED, NO_PRICES, correctedFor, ourNames, pricesChanged, splitsOfOurs } from "../src/splits.js";
 import { FMP_KEY, fakeD1, fakeMarket, fakeSchwab } from "./fakes.js";
 
 // The splits take effect on Monday 2026-12-07, and the updates of these tests run at 11:00 UTC. The last whole week on that Monday began on 2026-11-30,
@@ -34,13 +34,18 @@ async function update(day) {
 }
 
 /** FMP says the stock split. */
-function split(symbol, numerator, denominator, { date = SPLIT_DAY } = {}) {
-  market.behavior.splits.push({ symbol, date, numerator, denominator, splitType: "stock-split" });
+function split(symbol, numerator, denominator, { date = SPLIT_DAY, didNotHappen = false } = {}) {
+  market.behavior.splits.push({ symbol, date, numerator, denominator, splitType: "stock-split", didNotHappen });
 }
 
-/** Schwab changes the stock's prices from before the split. */
+/** After the split the stock's price is lower (or higher) by the split, and Schwab changes the prices from before it as much. */
 function schwabChangesOldPrices(ticker, numerator, denominator) {
-  schwab.behavior.splitFactor = (asked, day) => (asked === ticker && day < SPLIT_DAY ? denominator / numerator : 1);
+  schwab.behavior.splitFactor = (asked) => (asked === ticker ? denominator / numerator : 1);
+}
+
+/** After the split the stock's price is lower (or higher) by the split, but Schwab leaves the prices from before it as they were. */
+function schwabMissesTheSplit(ticker, numerator, denominator) {
+  schwab.behavior.splitFactor = (asked, day) => (asked === ticker && day >= SPLIT_DAY ? denominator / numerator : 1);
 }
 
 const prices = (table, ticker) => new Map(db.sqlite.prepare(`SELECT period, close FROM ${table} WHERE ticker = ? ORDER BY period`).all(ticker)
@@ -139,10 +144,15 @@ describe("a stock that splits", () => {
     assertAllChanged("weekly_prices", "T01", weekly, 1 / 3);
   });
 
-  test("if Schwab's prices have not changed a week after the split, it is left at that", async () => {
+  test("a split from before the stock's prices were first read, which Schwab did not miss, changes nothing", async () => {
+    schwabChangesOldPrices("T01", 3, 1);
+    db.sqlite.exec("DELETE FROM weekly_prices_asked; DELETE FROM monthly_prices_asked");
+    await update(SPLIT_DAY);           // (the first fill, made again)
+    const weekly = prices("weekly_prices", "T01");
     split("T01", 3, 1);
     await signIn(A_WEEK_AFTER);        // (the first sign-in has run out)
     await update(A_WEEK_AFTER);
+    assertAllChanged("weekly_prices", "T01", weekly, 1);
     assert.deepEqual([splitRow("T01").settled, splitRow("T01").result], [1, NOT_CHANGED]);
   });
 
@@ -192,6 +202,95 @@ describe("a stock that splits", () => {
     assert.equal(requestsFor("T01"), asked + 2, "its weekly and its monthly prices");
     assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM stock_splits WHERE ticker = 'T01' AND settled = 1").get().n, 2);
     assert.equal(splitRow("BRKB").numerator, 2, "FMP's BRK-B is our BRKB");
+  });
+});
+
+describe("a split that Schwab misses", () => {
+  for (const { name, numerator, denominator } of [{ name: "3 for 1", numerator: 3, denominator: 1 }, { name: "1 for 20", numerator: 1, denominator: 20 },
+                                                  { name: "a stock dividend of 5%", numerator: 21, denominator: 20 }]) {
+    test(`${name}: a week after it, the prices from before it are corrected here, and those after it are not`, async () => {
+      const weekly = prices("weekly_prices", "T01");
+      const monthly = prices("monthly_prices", "T01");
+      split("T01", numerator, denominator);
+      schwabMissesTheSplit("T01", numerator, denominator);
+      await update(DAY_AFTER);
+      assertAllChanged("weekly_prices", "T01", weekly, 1);
+      assert.equal(splitRow("T01").settled, 0, "Schwab may only be late");
+
+      await signIn(A_WEEK_AFTER);
+      await update(A_WEEK_AFTER);
+      assert.deepEqual([splitRow("T01").settled, splitRow("T01").result], [1, CORRECTED]);
+      assertAllChanged("weekly_prices", "T01", weekly, denominator / numerator);
+      assertAllChanged("monthly_prices", "T01", monthly, denominator / numerator);
+      const [closeBefore, closeAfter] = [WEEK_BEFORE_SPLIT, SPLIT_DAY].map((week) => prices("weekly_prices", "T01").get(week));
+      assert.ok(Math.abs(closeAfter / closeBefore - 1) < 0.01, "the close of the week of the split is as Schwab gives it, and no longer a jump");
+    });
+  }
+
+  test("the stock's return over a year is of the same shares at both ends", async () => {
+    const returnOf = () => db.sqlite.prepare("SELECT start_price, end_price, return FROM stock_returns WHERE ticker = 'T01'").get();
+    const before = returnOf().start_price;
+    split("T01", 1, 20);
+    schwabMissesTheSplit("T01", 1, 20);
+    await signIn(A_WEEK_AFTER);
+    await update(A_WEEK_AFTER);
+    assert.ok(Math.abs(returnOf().start_price / before / 20 - 1) < 0.1, "a year ago the price was 20 times what Schwab says");
+    const other = db.sqlite.prepare("SELECT start_price FROM stock_returns WHERE ticker = 'T02'").get().start_price;
+    assert.ok(other < 115, "and another stock's is as Schwab says");
+  });
+
+  test("it is corrected again when the stock splits again, and not twice if Schwab has changed its prices for it since", async () => {
+    const weekly = prices("weekly_prices", "T01");
+    split("T01", 1, 20);
+    schwabMissesTheSplit("T01", 1, 20);
+    await signIn(A_WEEK_AFTER);
+    await update(A_WEEK_AFTER);
+
+    // the next split, which Schwab does not miss: the old prices are changed for both
+    const nextSplit = "2026-12-16";
+    split("T01", 2, 1, { date: nextSplit });
+    schwab.behavior.splitFactor = (ticker, day) => (ticker !== "T01" ? 1 : day < SPLIT_DAY ? 1 / 2 : 20 / 2);
+    await update("2026-12-17");
+    assertAllChanged("weekly_prices", "T01", weekly, 20 / 2);
+    const results = () => db.sqlite.prepare("SELECT result FROM stock_splits WHERE ticker = 'T01' ORDER BY date").all().map((row) => row.result);
+    assert.deepEqual(results(), [CORRECTED, CHANGED]);
+
+    // Schwab changes its prices for the first split too; the stock is read again by hand
+    schwab.behavior.splitFactor = (ticker) => (ticker === "T01" ? 20 / 2 : 1);
+    db.sqlite.exec("UPDATE stock_splits SET settled = 0, asked = NULL WHERE ticker = 'T01'");
+    await signIn("2026-12-18");
+    await update("2026-12-18");
+    assertAllChanged("weekly_prices", "T01", weekly, 20 / 2);
+    assert.ok(!results().includes(CORRECTED));
+  });
+
+  test("if FMP does not answer, nothing is changed, and it is tried again the next day", async () => {
+    const weekly = prices("weekly_prices", "T01");
+    split("T01", 1, 20);
+    schwabMissesTheSplit("T01", 1, 20);
+    market.behavior.failWith = (url) => (url.includes("historical-price") ? 500 : null);
+    await signIn(A_WEEK_AFTER);
+    await update(A_WEEK_AFTER);
+    assertAllChanged("weekly_prices", "T01", weekly, 1);
+    assert.deepEqual([splitRow("T01").settled, splitRow("T01").result], [0, FAILED]);
+    market.behavior.failWith = () => null;
+    await update("2026-12-15");
+    assertAllChanged("weekly_prices", "T01", weekly, 20);
+  });
+
+  test("a split of FMP's that did not move the price is not corrected for, though FMP's old prices are changed for it", async () => {
+    const weekly = prices("weekly_prices", "T01");
+    split("T01", 6, 5, { didNotHappen: true });
+    await signIn(A_WEEK_AFTER);
+    await update(A_WEEK_AFTER);
+    assertAllChanged("weekly_prices", "T01", weekly, 1);
+    assert.deepEqual([splitRow("T01").settled, splitRow("T01").result], [1, NOT_CHANGED]);
+  });
+
+  test("the period a split is in is not changed: it closes after the split", () => {
+    const threeForOne = { date: "2026-12-09", numerator: 3, denominator: 1 };
+    assert.deepEqual(correctedFor(threeForOne, "weekly", [["2026-11-30", 90], ["2026-12-07", 31]]), [["2026-11-30", 30], ["2026-12-07", 31]]);
+    assert.deepEqual(correctedFor(threeForOne, "monthly", [["2026-11-01", 90], ["2026-12-01", 31]]), [["2026-11-01", 30], ["2026-12-01", 31]]);
   });
 });
 
