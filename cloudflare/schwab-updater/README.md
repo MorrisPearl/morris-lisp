@@ -180,9 +180,9 @@ to see how far it is. After that, one starts every morning; sign in again once a
 
 ## Things to know
 
-* **One sign-in or two.** Schwab may allow only one live sign-in for an app at a time, in which case signing in on this page signs out the Mac's
-  `(schwab-login ...)`, and the reverse. I have not been able to find out. If it turns out to be so, use the
-  Mac's login only when you want to trade.
+* **One sign-in at a time.** Schwab keeps only the latest sign-in of an app: signing in on this page ends the Mac's `(schwab-login ...)`, and the reverse
+  (seen on December 14 and 17, 2026). After you sign in on the Mac, the morning's update says "sign in again", and does only what needs no sign-in, until
+  you sign in here. What it missed (the prices of whole weeks and months, and stocks that split) it makes up then, but not the missed days' dividends.
 * **`cloud_settings` holds the key to your Schwab account** (encrypted, with a key made from `SCHWAB_CLIENT_SECRET`). The API never serves it, nor
   `cloud_runs`; anything else that ever serves this database to other programs must not either.
 * **The returns** are the biggest job of a week (about as many requests to Schwab as the weekly prices), so on a Monday the update takes two hours or so,
