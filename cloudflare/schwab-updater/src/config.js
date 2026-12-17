@@ -20,6 +20,10 @@ export const DIVIDEND_BATCH = 400;          // how many stocks one request for d
 export const YEARS_OF_PRICES = { weekly: 3, monthly: 2 };
 export const FREQUENCIES = ["weekly", "monthly"];
 
+// Splits (splits.js). Each day FMP is asked for the splits of this many days back, so that days the updater missed are made up; FMP's plan goes back 91.
+export const SPLITS_DAYS_BACK = 85;
+export const SPLIT_DAYS_TO_WAIT = 7;        // how long after a split Schwab is asked each day, if its old prices have not changed yet
+
 // Each stock's return over a year (the table stock_returns), asked for again once a week: the year ends on the last day of the last whole week.
 export const RETURNS_YEARS = 1;
 export const RETURNS_ROWS_PER_STATEMENT = 200;   // how many rows one INSERT of a batch carries (a statement may be only 100 KB long)

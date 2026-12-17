@@ -73,15 +73,17 @@ const MILLISECONDS_PER_DAY = 24 * MILLISECONDS_PER_HOUR;
 const SATURDAY_NUMBER = 6;
 const SUNDAY_NUMBER = 0;
 
-/** The candles Schwab would give for the dates asked: one at the start of each week or month, or one for each weekday. */
-function candles(ticker, frequency, startMs, endMs) {
+/** The candles Schwab would give for the dates asked: one at the start of each week or month, or one for each weekday. splitFactor(ticker, day) is what
+ *  the price of the day is multiplied by. */
+function candles(ticker, frequency, startMs, endMs, splitFactor) {
   const rows = [];
+  const closeAt = (datetime) => (100 + (ticker.charCodeAt(0) % 10) + (datetime / 1e10) % 7) * splitFactor(ticker, dayOfMilliseconds(datetime));
   if (frequency === "daily") {
     for (let day = startMs; day <= endMs; day += MILLISECONDS_PER_DAY) {
       const weekday = new Date(day).getUTCDay();
       if (weekday === SATURDAY_NUMBER || weekday === SUNDAY_NUMBER) continue;
       const datetime = day + CANDLE_HOUR_UTC * MILLISECONDS_PER_HOUR;
-      rows.push({ datetime, close: 100 + (ticker.charCodeAt(0) % 10) + (datetime / 1e10) % 7, open: 1, high: 1, low: 1, volume: 1 });
+      rows.push({ datetime, close: closeAt(datetime), open: 1, high: 1, low: 1, volume: 1 });
     }
     return rows;
   }
@@ -89,15 +91,16 @@ function candles(ticker, frequency, startMs, endMs) {
   if (Date.parse(day + "T00:00:00Z") < startMs) day = frequency === "weekly" ? addDays(day, 7) : addMonths(day, 1);
   for (; Date.parse(day + "T00:00:00Z") <= endMs; day = frequency === "weekly" ? addDays(day, 7) : addMonths(day, 1)) {
     const datetime = Date.parse(day + "T00:00:00Z") + CANDLE_HOUR_UTC * MILLISECONDS_PER_HOUR;
-    rows.push({ datetime, close: 100 + (ticker.charCodeAt(0) % 10) + (datetime / 1e10) % 7, open: 1, high: 1, low: 1, volume: 1 });
+    rows.push({ datetime, close: closeAt(datetime), open: 1, high: 1, low: 1, volume: 1 });
   }
   return rows;
 }
 
-/** A fake Schwab. `requests` collects what was asked; `failWith` (a function of the request count and URL, giving a status or null) makes it fail. */
+/** A fake Schwab. `requests` collects what was asked; `failWith` (a function of the request count and URL, giving a status or null) makes it fail;
+ *  `splitFactor` (a function of the ticker and the day) changes the old prices, as Schwab does when a stock splits. */
 export function fakeSchwab({ clientId = "the-id", clientSecret = "the-secret" } = {}) {
   const requests = [];
-  const behavior = { failWith: () => null, issued: 0 };
+  const behavior = { failWith: () => null, splitFactor: () => 1, issued: 0 };
   async function fetchFake(url, options = {}) {
     const address = new URL(url);
     requests.push({ path: address.pathname, params: Object.fromEntries(address.searchParams), headers: options.headers || {}, body: options.body });
@@ -117,7 +120,7 @@ export function fakeSchwab({ clientId = "the-id", clientSecret = "the-secret" } 
     if (address.pathname === "/marketdata/v1/pricehistory") {
       const { symbol, frequencyType, startDate, endDate } = Object.fromEntries(address.searchParams);
       if (symbol === "NOPRICES") return Response.json({ symbol, empty: true, candles: [] });
-      return Response.json({ symbol, empty: false, candles: candles(symbol, frequencyType, Number(startDate), Number(endDate)) });
+      return Response.json({ symbol, empty: false, candles: candles(symbol, frequencyType, Number(startDate), Number(endDate), behavior.splitFactor) });
     }
     if (address.pathname === "/marketdata/v1/instruments") {
       const symbols = address.searchParams.get("symbol").split(",");
@@ -217,10 +220,11 @@ function fmpAnswer(path, symbol) {
   ]);
 }
 
-/** A fake of the four sources, and of FMP. `requests` collects the addresses; `failWith(url)` may give a status to fail with. */
+/** A fake of the four sources, and of FMP. `requests` collects the addresses; `failWith(url)` may give a status to fail with; `splits` is FMP's list of
+ *  splits ({symbol, date, numerator, denominator}). */
 export function fakeMarket() {
   const requests = [];
-  const behavior = { failWith: () => null };
+  const behavior = { failWith: () => null, splits: [] };
   async function fetchFake(url, options = {}) {
     const address = new URL(url);
     requests.push({ url: String(url), method: options.method || "GET", body: options.body });
@@ -241,6 +245,10 @@ export function fakeMarket() {
     }
     if (address.hostname === "financialmodelingprep.com") {
       if (address.searchParams.get("apikey") !== FMP_KEY) return Response.json({ "Error Message": "Invalid API KEY." }, { status: 401 });
+      if (address.pathname === "/stable/splits-calendar") {
+        const [from, to] = [address.searchParams.get("from"), address.searchParams.get("to")];
+        return Response.json(behavior.splits.filter((split) => split.date >= from && split.date <= to));
+      }
       return fmpAnswer(address.pathname, address.searchParams.get("symbol"));
     }
     if (address.hostname === "api.finra.org") {

@@ -194,7 +194,7 @@ async function stocksToAsk(db, today, limit) {
 
 /** FMP's answer to one request: {list} (an empty one if FMP has nothing), {note} if FMP would not say (a stock the plan does not cover), or {problem:
  *  "stop" | "key" | "retry"}. The key never shows in what it says. */
-async function askFmp(key, path, parameters) {
+export async function askFmp(key, path, parameters) {
   const url = `${FMP_API}${path}?${new URLSearchParams({ ...parameters, apikey: key })}`;
   let answer;
   try {

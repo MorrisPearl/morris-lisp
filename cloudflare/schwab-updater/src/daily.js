@@ -1,5 +1,5 @@
-// A day's update: first the market sources that need no sign-in (FINRA, the Treasury, the New York Fed, FRED), then the stocks from Schwab, in batches, one
-// after another, until every stock is up to date, Schwab has to be waited for, or the sign-in is needed; then what Financial Modeling Prep says of a
+// A day's update: first the market sources that need no sign-in (FINRA, the Treasury, the New York Fed, FRED) and the list of stocks that have split
+// (splits.js), then the stocks from Schwab, in batches, one after another, until every stock is up to date, Schwab has to be waited for, or the sign-in is needed; then what Financial Modeling Prep says of a
 // share of the stocks (a 28th each day: fmp.js), which needs no Schwab sign-in either.
 //
 // It is written for a Cloudflare Workflow (workflow.js), whose steps are remembered, so that an update that is stopped partway (Cloudflare moving the Worker, say)
@@ -10,6 +10,7 @@ import { runFmp } from "./fmp.js";
 import { BUSY_TRIES, MAX_BATCHES_PER_DAY, STUCK_BATCHES, WAIT_WHEN_BUSY, WAIT_WHEN_TOO_MANY } from "./config.js";
 import { marketToday } from "./dates.js";
 import { MARKET_SOURCES, updateSource } from "./market.js";
+import { findSplits } from "./splits.js";
 import { clearProblem, noteUpdate, runBatch } from "./updates.js";
 
 /** Brings each market source up to date, a step each, so that one that fails (after the Workflow has tried it again a few times) does not stop the others.
@@ -26,12 +27,23 @@ async function runMarket(env, step, today) {
   return lines;
 }
 
-/** Runs the market sources, then stock batches until there is nothing left to do, then FMP. `clock` gives the time (the tests set it). Returns
- *  {batches, market: [a line for each source], saved: {"weekly prices": 4685, ...}, ended: why the stocks stopped, fmp: a line on FMP}. */
+/** Asks FMP which stocks have split lately (the stock batches read their prices again). Returns a line on it. If it fails, the rest goes on. */
+async function runSplits(env, step, today) {
+  try {
+    return await step.do("splits", async () => findSplits(env, today));
+  } catch (error) {
+    return `FAILED: ${error.message}`;
+  }
+}
+
+/** Runs the market sources, asks FMP for the splits, then stock batches until there is nothing left to do, then FMP. `clock` gives the time (the tests
+ *  set it). Returns {batches, market: [a line for each source], splits: a line on the splits, saved: {"weekly prices": 4685, ...}, ended: why the stocks
+ *  stopped, fmp: a line on FMP}. */
 export async function runDay(env, step, clock = () => new Date()) {
   const started = await step.do("start", async () => clock().toISOString());
   const today = marketToday(new Date(started));
   const market = await runMarket(env, step, today);
+  const splits = await runSplits(env, step, today);
   const saved = {};
   let batches = 0;
   let busyTries = 0;
@@ -72,10 +84,10 @@ export async function runDay(env, step, clock = () => new Date()) {
   }
 
   const stocks = Object.entries(saved).map(([what, count]) => `${what}: ${count.toLocaleString("en-US")}`);
-  const line = [...market, ...stocks, `stocks: ${ended}`, `FMP: ${fmp}`].join("; ");
+  const line = [...market, `splits: ${splits}`, ...stocks, `stocks: ${ended}`, `FMP: ${fmp}`].join("; ");
   await step.do("write it down", async () => {
     await noteUpdate(env.DB, started, "daily update", line);
     if (ended === "up to date") await clearProblem(env.DB);
   });
-  return { batches, market, saved, ended, fmp };
+  return { batches, market, splits, saved, ended, fmp };
 }
