@@ -58,6 +58,7 @@ that use all this are described in
   - [Google Sheets](#google-sheets)
   - [Three-statement models](#three-statement-models)
   - [Screening companies](#screening-companies)
+  - [Choosing companies, and checking the choice](#choosing-companies-and-checking-the-choice)
   - [A brief on a company](#a-brief-on-a-company)
   - [Comparing companies](#comparing-companies)
   - [Reports with control breaks](#reports-with-control-breaks)
@@ -84,6 +85,7 @@ that use all this are described in
   - [Valuing options three ways](#valuing-options-three-ways)
   - [Call spreads](#call-spreads)
   - [Option spreads](#option-spreads)
+  - [Covered calls](#covered-calls)
   - [A scenario: every position, every expiration](#a-scenario-every-position-every-expiration)
   - [Portfolios](#portfolios)
   - [The risk of your holdings](#the-risk-of-your-holdings)
@@ -108,6 +110,8 @@ The functions for investment analysis, in the order an analysis uses them.
    "Google Sheets" sends tables out, to a spreadsheet, "Three-statement models" makes a
    company's statements and a forecast of them, as formulas, in one, and "Reports with
    control breaks" writes a table as a text report, with totals for each group.
+   To find companies: "Screening companies" (every company, with its price, ratios and ranks),
+   "Choosing companies, and checking the choice", and "A brief on a company".
 2. **Tables and numbers.** In the language manual: "Tables", "Vectors",
    "Vector math and statistics" (`vector-drawdowns` is there), "Displaying
    tables", "Charting", and "Saving variables". Here: "Stratification
@@ -140,6 +144,7 @@ The functions for investment analysis, in the order an analysis uses them.
    and the best of each side by side. "A scenario: every position, every expiration": for a
    price on any date, every position of every expiration on or after it, ranked by the return on
    the money it commits, with what it loses if you are wrong and if nothing happens.
+   "Covered calls": which stocks have calls worth selling against their shares.
 6. **Rates and mortgages.** The Treasury's, the Fed's and SOFR futures' yield curves,
    and the two-factor model of rates, with paths of rates drawn from it and fitted to
    option prices, are in their own manual, [lisp_paths_manual.md](lisp_paths_manual.md); futures curves
@@ -3972,13 +3977,14 @@ error lists them if one isn't there); `:least-market-cap` and `:most-market-cap`
 |---|---|
 | `ticker`, `name`, `industry`, `FMP sector`, `FMP industry`, `exchange`, `market cap ($M)`, `price`, `dollar volume a day` | `industry` is the database's (`ticker_industry`), which the ranks are within; `FMP sector` and `FMP industry` are as Financial Modeling Prep names them. The rest are from Schwab: the market value is the whole company's, all its classes of shares; the volume is an average of 10 days |
 | `value rank`, `quality rank` | Its place in its industry, 0 to 100, the best 100: see below |
+| `momentum rank`, `momentum %`, `volatility %` | How much the price rose over a year, leaving out the latest month, and its place among **all** stocks, 0 to 100; and how much the price moves from week to week (the last 26 weeks, as a year's). See "How the price has moved" below |
 | `price/earnings`, `price/book`, `price/sales`, `EV ($M)`, `EV/EBITDA`, `EV/operating income` | Multiples (EV is enterprise value: the market value plus debt, less cash and short-term investments). Empty where what they are of isn't above 0 |
 | `earnings yield %`, `free cash flow yield %`, `dividend yield %`, `buyback yield %` | Percentages of the market value. A yield isn't empty for a company that lost money: it is below 0 |
 | `revenue ($M)`, `net income ($M)`, `revenue growth %`, `EPS growth %` | Income over the last four quarters; the growth is Schwab's, over the four before (that of earnings is empty after a loss) |
 | `gross margin %`, `operating margin %`, `net margin %`, `return on equity %`, `return on assets %`, `operating return on capital %` | The last is operating income, before taxes, over equity and debt less cash |
 | `debt/equity`, `net debt/EBITDA`, `interest coverage`, `current ratio` | Interest coverage is operating income over a year's interest |
-| `beta`, `below 52-week high %`, `options` | `options` is 1 if options on the stock are listed, 0 if not |
-| `analysts`, `usual analysts`, `analysts buying %`, `price/estimate`, `to price target %`, `price targets`, `targets from`, `next earnings`, `beat estimates (last 4)` | How many analysts estimate the company's earnings for next year, how many estimate those of the companies of about its size (the median of the 50 just larger and the 50 just smaller), the part of the firms that rated it in the last year who rate it a buy, the price over next year's average estimate of earnings per share, how far the average of the price targets analysts set most recently is above the price, how many targets that is and when they were set, the day of its next earnings report, and how many of its last four reports beat the estimate of earnings per share. From Financial Modeling Prep: see below |
+| `beta`, `below 52-week high %`, `next ex-dividend`, `options` | `next ex-dividend` is the first day, today or later, that the stock trades without its next dividend: the day declared, or if none is yet, Schwab's estimate. `options` is 1 if options on the stock are listed, 0 if not |
+| `analysts`, `usual analysts`, `analysts buying %`, `price/estimate`, `to price target %`, `price targets`, `targets from`, `next earnings`, `last earnings`, `beat estimates (last 4)` | How many analysts estimate the company's earnings for next year, how many estimate those of the companies of about its size (the median of the 50 just larger and the 50 just smaller), the part of the firms that rated it in the last year who rate it a buy, the price over next year's average estimate of earnings per share, how far the average of the price targets analysts set most recently is above the price, how many targets that is and when they were set, the days of its next earnings report and of its latest, and how many of its last four reports beat the estimate of earnings per share. From Financial Modeling Prep: see below |
 | `debt from`, `SEC`, `income check`, `income to` | What to trust: see below. `income to` is the day the last four quarters end |
 
 **Where the numbers come from, and what they are of.** Prices, growth, gross margin, the current ratio, and beta are Schwab's. The
@@ -4019,10 +4025,12 @@ the market has overlooked:
   year (`price targets` is how many, `targets from` which), and empty if none was set in the last year. It is the `"recent"` of
   `fmp-price-target`, not its consensus, which mixes old targets with new. A stock the updater last asked about before it asked for these
   (before 2026-12-15) has the consensus, and `targets from` says `consensus (all ages)`, until it is asked again, within 28 days.
-- `next earnings` and `beat estimates (last 4)` are as `fmp-earnings` gives them, as of the day the stock was last asked about.
+- `next earnings`, `last earnings` and `beat estimates (last 4)` are as `fmp-earnings` gives them, as of the day the stock was last asked about. A next
+  report's day is an estimate until the company announces it, and can move.
 - `price/estimate` is the price over the average estimate of next year's earnings per share: a price / earnings that looks past what the last four
   quarters had in them. Blue Bird is 4 times its last four quarters' earnings, which had a gain in them, and 19.5 times next year's estimate. It is
-  empty if the estimate isn't above 0, or the SEC hasn't the company in dollars (a foreign company's estimates may be in its own currency).
+  empty if the estimate isn't above 0, or the company reports in another currency, since the estimates are in it too: Alibaba's are in yuan,
+  though its stock trades here in dollars.
 - **The studies disagree on whether few analysts means a bargain.** Early ones found neglected stocks did better; later ones found that was
   their small size, and one (Lee and So, 2017) found that stocks with *more* analysts than usual for their size did better, perhaps because
   analysts choose to follow stocks they think are cheap. It is a reason to look at a company that ranks well on the rest.
@@ -4043,6 +4051,13 @@ A rank says nothing of the industry: where most companies lose money, one at 400
 multiples too. A company that is cheap
 and good by these is where to begin to look, not the end: a price is often low for a reason that last year's numbers don't show.
 
+**How the price has moved** (`momentum %`, `momentum rank`, `volatility %`) is worked out from the database's weekly prices, without
+dividends. Momentum goes with the value rank: a cheap stock that is still falling is often cheap for a reason that last year's earnings don't
+show. Stocks that rose over a year have, on the whole, gone on rising for some months; but not always, and after the market itself has fallen a long
+way it has often been the stocks that fell most that rose most. The latest month is left out because moves over one month tend to turn around. The
+columns are empty for a stock listed less than a year, and for one whose prices in the database are from before and after a split (or a spin-off):
+the updater doesn't go back and change old prices, so `company-screen` checks them against Schwab's range of the last 52 weeks.
+
 #### `(rank-in-groups column groups [:lowest-best #t])`
 Ranks of your own: each number's rank among those of its group, from 0 (the worst) to 100 (the best), as a vector. The highest number is the
 best, or with `:lowest-best #t` the lowest; equal numbers share a rank; and it is NaN for a NaN, and in a group with fewer than 5.
@@ -4052,6 +4067,62 @@ best, or with `:lowest-best #t` the lowest; equal numbers share a rank; and it i
 (define growth-rank (rank-in-groups (table-column stocks "revenue growth %") (table-column stocks "industry")))
 (define debt-rank (rank-in-groups (table-column stocks "net debt/EBITDA") (table-column stocks "industry") :lowest-best #t))
 ```
+
+### Choosing companies, and checking the choice
+
+(In `lib/company_screens.lsp`; its functions work without loading it.) `company-screen` has every company; these choose from it, and keep copies
+of it, so that in time you can see whether the choice was any good.
+
+<!-- not run by the tests: it needs a Schwab sign-in -->
+```lisp
+(define stocks (company-screen creds))
+(define candidates (company-screen-candidates stocks))       ; cheap, good, and rising
+(display-table (table-select candidates '("ticker" "industry" "value rank" "quality rank" "momentum rank" "price/earnings")) '() :max-rows 50)
+(company-red-flags creds "SFM")                              ; then look into each one that interests you
+
+(save-company-screen stocks "screens.db")                    ; once a month, say
+(show-company-screen-results (company-screen-results "screens.db"))
+```
+
+#### `(company-screen-candidates stocks [:least-value-rank r ...])`
+The companies that are cheap, good, and rising, a few dozen of them: a place to begin reading, not a list to buy. Each limit can be changed:
+
+| Keyword | Unless you say | |
+|---|---|---|
+| `:least-market-cap`, `:least-dollar-volume` | 1000, 10e6 | millions of dollars; dollars traded a day |
+| `:least-value-rank`, `:least-quality-rank` | 75 | the top quarter of its industry by each |
+| `:least-momentum-rank` | 50 | the upper half of all stocks; 0 for any, or none known |
+| `:most-price-to-earnings`, `:most-price-to-estimate` | 25, 20 | a rank only compares a company with its industry: one at 400 times its earnings can rank high |
+| `:least-free-cash-flow-yield` | 4 | percent |
+| `:most-net-debt-to-ebitda` | 3 | |
+
+It also asks that the income check be 1. The last three rows' limits on next year's estimate, free cash flow, and debt count only where they are known: a bank
+has no free cash flow here, and an empty cell doesn't leave it out.
+
+#### `(save-company-screen stocks path [:day d])`
+Keeps the table in a SQLite file, as the screen of today (or `:day`); a second one on a day replaces the first. Save the whole screen, not just the
+candidates, since the rest are what they are compared with. `(saved-company-screens path)` is a table of the days saved, and
+`(saved-company-screen path day)` is the screen of a day, as it was. The file isn't the database on Cloudflare, which only its own updater writes.
+
+#### `(company-screen-results path [:choose f :among g])`
+For each saved screen but the last, how the stocks chosen from it had done by the next one: a table of `from`, `to`, `chosen` (how many), `gone` (how
+many of them aren't in the next screen), `chosen return %`, `all return %`, and `difference %`. `:choose` is a function of a screen's table that gives some of its
+rows (`company-screen-candidates`, unless you say); `:among` is another, for what to compare with instead of every stock. To see whether
+momentum adds anything, or to compare with large companies only:
+
+<!-- not run by the tests: it needs screens saved over some months -->
+```lisp
+(company-screen-results "screens.db" :choose (lambda (screen) (company-screen-candidates screen :least-momentum-rank 0)))
+(company-screen-results "screens.db" :among (lambda (screen) (table-filter screen (vector> (table-column screen "market cap ($M)") 1000))))
+```
+
+The returns are averages, each stock counting the same: the price's gain and the dividend yield for the time between. A stock whose number
+of shares changed by 30% or more is taken to have split, and its return is of its market value. Costs and taxes are left out, and so are the stocks that
+are gone, which were bought by another company, mostly, or failed: look at what became of them.
+
+**Why save them at all.** It is easy to find a rule that would have worked in the past, by trying rules until one does, and a screen of today's companies
+tested on old prices leaves out the ones that failed. A saved screen has only what was known on its day. It takes patience: with returns as uneven
+as stocks' are, two years of months only begins to tell skill from luck.
 
 ### A brief on a company
 
@@ -7127,6 +7198,77 @@ options, alone or as the parts of a position with shares -- are the forms
 previewed either. **Always preview** (that places nothing), and read Schwab's
 answer for the commission and any warning, before placing an order.
 
+### Covered calls
+
+(In `lib/covered_calls.lsp`; its functions work without loading it.) Which stocks have calls worth selling against shares of them?
+
+Someone who owns a stock and sells a call on it is paid a premium now. If the stock is above the strike when the call expires, the shares go at the
+strike. So the seller keeps the stock's whole loss, less the premium, and gives up its gain above the strike.
+
+**It is not extra income for nothing, and it has mostly cost return.** From January 2014 to December 2026, with dividends, the S&P 500 (SPY) returned 12.7% a
+year, and a fund that owns it and sells calls on it each month at about its price (XYLD) 6.5%, and both fell about 34% at worst; for the Nasdaq 100, QQQ
+returned 17.5% a year and QYLD, which does the same with it, 8.0%. Those sell calls on every share, at the money, whatever they fetch. The screen tries to do better by being choosy.
+
+**A fat premium is mostly the sign of a stock that moves a lot**, so ranking by premium finds the riskiest stocks, not the best-paid calls. What can make
+a call worth selling is that it is priced for more movement than the stock makes: its *implied volatility* is above the stock's *actual volatility*. That
+is what `covered-call-screen` ranks by. (When it was first run, 13 of the 15 calls with the highest premiums were priced for *less* than their stocks had been
+moving.) The actual volatility is of the past three months, and the next month may differ: it is an indication, not a price.
+
+<!-- not run by the tests: it needs a Schwab sign-in -->
+```lisp
+(define stocks (company-screen creds))
+(define calls (covered-call-screen creds (company-screen-candidates stocks)))
+(show-covered-calls calls)
+(show-covered-calls (covered-call-screen creds stocks :tickers '("MSFT" "KO") :allow-dividends #t))        ; on stocks you own
+```
+
+#### `(covered-call-screen creds stocks [:tickers list :expiration d :delta 0.3 ...])`
+`stocks` is a table from `company-screen`, or some of its rows: choose stocks you would be content to own, and to sell at the strike. `:tickers` looks at only
+those of them. It looks at one call for each stock: above the stock's price, with its *delta* nearest `:delta` (0.30: about a 30% chance of ending above
+the strike), expiring on `:expiration` (the next monthly one at least three weeks away). The table has a row for each stock, the calls that pass first, from
+the highest volatility ratio to the lowest. Run it **while the market is open**: after the close bids and asks are far apart, and little passes. It takes about a
+second a stock, and no more than 500 at once.
+
+| Columns | What they are |
+|---|---|
+| `price`, `strike`, `expiration`, `bid`, `ask`, `delta` | The stock's price, and the call |
+| `premium %`, `premium % a year` | The bid over the stock's price; and that times the number of such periods in a year, to compare calls by. It is not what you would make: it leaves out what the stock does |
+| `if called %`, `breakeven` | The most you can make, if the shares go at the strike; and the price below which you lose |
+| `implied volatility %`, `actual volatility %`, `volatility ratio` | What the call is priced for, what the stock has done, and the one over the other |
+| `bid-ask %`, `open interest` | The ask less the bid, over the middle; how many of the calls are outstanding |
+| `next earnings`, `next ex-dividend`, `value rank`, `quality rank`, `momentum rank` | From `company-screen` |
+| `fails` | Why it doesn't pass, or empty |
+
+What fails a call, and what changes it:
+
+| `fails` says | Because | Changed by |
+|---|---|---|
+| `not priced above how much it moves` | The volatility ratio is under 1.1 | `:least-volatility-ratio` |
+| `earnings before it expires` | A call that spans a report is dear because the price may jump then | `:allow-earnings #t` |
+| `ex-dividend before it expires` | If the call is in the money then, its owner may take the shares the day before, for the dividend. (You lose the dividend, not money on the call: allow it if that is all right) | `:allow-dividends #t` |
+| `bid and ask far apart` | More than 15% of the middle: much of the premium goes to the dealer | `:most-spread` |
+| `little open interest` | Under 100 | `:least-open-interest` |
+| `no options`, `no calls that expire then`, `no call near that delta with a bid` | There is nothing to sell | `:expiration`, `:delta` |
+
+`(covered-calls-that-pass calls)` is the table of those that pass, and `show-covered-calls` shows them, with how many of the others fail for each reason.
+Nothing here sends an order: `option-spreads` with `'covered-call`, above, goes on from one stock to its orders.
+
+Before selling one: check the day of the next earnings report, which companies move; and think of taxes. If the shares have a large gain, having them
+called away makes it taxable, and the premium is a short-term gain when the call expires or is bought back. That is why covered calls suit a retirement account better, or shares with little gain.
+
+#### `(covered-call-expiration [:least-days 21 :from d])`, `(covered-call-actual-volatility prices [:earnings d :moves 60])`
+The monthly expiration: the third Friday of a month, or the day before it when that is a holiday, at least `:least-days` after `:from` (today).
+And a stock's volatility over its last `:moves` daily moves, as a year's, from a table of `date` and `close`. The moves on the day of its earnings
+report and the day after are left out: the jump of a report is in the past prices, but not in the price of a call that expires before the next one.
+
+```lisp
+(covered-call-expiration :from (date 2026 12 17))      ; => 2027-01-15
+(covered-call-expiration :from (date 2025 3 25))       ; => 2025-04-17
+```
+
+(April 18, 2025, the third Friday, was Good Friday.) To see how selling calls on one stock for years might have gone, see `covered-call-backtest` under "Backtests",
+and its caution.
+
 ### A scenario: every position, every expiration
 
 (In `lib/trade_scenario.lsp`; its functions work without loading it.) "Crude oil will be at 70 on December 1."
@@ -7798,6 +7940,10 @@ the rest, whose `days` also has `strike`, `premium`, `payout` and `vol` (the vol
 was priced at). It starts `:vol-days` days into the prices, which are only for the first
 volatility, so compare it with buy-and-hold over the same days. Taxes are left out: in a taxable
 account, a call that ends in the money is bought back at a loss or the shares are sold.
+
+**Don't take its result for what you would have made.** For SPY from 2006 to 2026 it says that selling calls 5% up beat holding the fund, 11.3% a year to 8.4% (both
+without dividends), while the funds that really did sell calls fell far behind (see "Covered calls", above; they sold them nearer the price). One reason is that it prices every
+strike at the same volatility, and the market prices an index's calls above its price at less: with `:vol-ratio 0.8` the two come out about even.
 
 How much selling calls makes depends mostly on `:vol-ratio` -- whether options sell for more than
 the stock's moves turn out to make them worth -- so try a few. For BRK.B, which pays no dividend,

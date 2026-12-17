@@ -63,14 +63,18 @@ class StockFacts:
       target_count   how many targets that is of (None for the consensus)
       target_from    "last quarter", "last year", or CONSENSUS
       next_earnings  the day of its next earnings report
+      last_earnings  the day of its latest one
       beats          of its last REPORTS_FOR_BEATS reports, how many beat the estimate of earnings per share
       debt, debt_on  its debt (in dollars) at the end of its latest quarter, and that day: FMP's total debt less the leases FMP counts in it (as
                      the SEC's debt lines and Schwab's estimate leave them out)
+      currency       the currency the company reports in, as its balance sheet says ("USD"), or None: analysts estimate its earnings in that, even
+                     when the stock trades in dollars
       sector, industry  as FMP has them"""
 
     def __init__(self):
         self.analysts, self.estimate = 0, None
-        self.buying_share = self.target = self.target_count = self.target_from = self.next_earnings = self.beats = None
+        self.buying_share = self.target = self.target_count = self.target_from = self.beats = None
+        self.next_earnings = self.last_earnings = self.currency = None
         self.debt = self.debt_on = None
         self.sector = self.industry = None
 
@@ -112,13 +116,15 @@ def next_years_estimate(years, today):
 
 
 def earnings_facts(reports, today):
-    """(the day of the next report, how many of the last REPORTS_FOR_BEATS beat the estimate) from (day, eps reported, eps estimated) of
-    each report, oldest first. The next report is the first not before today; beats is None with fewer reports than that."""
+    """(the day of the next report, the day of the latest, how many of the last REPORTS_FOR_BEATS beat the estimate) from (day, eps reported,
+    eps estimated) of each report, oldest first. The next report is the first not before today, and the latest the one before it (which FMP
+    may not have the numbers of yet); beats is None with fewer reports than that."""
     coming = [report[0] for report in reports if report[0] >= today]
+    past = [report[0] for report in reports if report[0] < today]
     reported = [report for report in reports if report[0] < today and report[1] is not None and report[2] is not None]
     last = reported[-REPORTS_FOR_BEATS:]
     beats = sum(1 for _, actual, estimate in last if actual > estimate) if len(last) == REPORTS_FOR_BEATS else None
-    return (coming[0] if coming else None), beats
+    return (coming[0] if coming else None), (past[-1] if past else None), beats
 
 
 def fmp_facts(database, today, who):
@@ -154,8 +160,10 @@ def fmp_facts(database, today, who):
     for ticker, report_day, actual, estimate in rows_of(database, EARNINGS_SQL, (since.isoformat(),), who):
         reports.setdefault(str(ticker), []).append((day(report_day), actual, estimate))
     for ticker, found in reports.items():
-        of(ticker).next_earnings, of(ticker).beats = earnings_facts(found, today)
+        stock = of(ticker)
+        stock.next_earnings, stock.last_earnings, stock.beats = earnings_facts(found, today)
     for ticker, sheet_day, currency, debt in rows_of(database, DEBT_SQL, (), who):
+        of(ticker).currency = currency
         if currency == DOLLARS and debt is not None and today - day(sheet_day) <= DEBT_AT_MOST_OLD:
             of(ticker).debt, of(ticker).debt_on = float(debt), day(sheet_day)
     for ticker, sector, industry in rows_of(database, PROFILES_SQL, (), who):

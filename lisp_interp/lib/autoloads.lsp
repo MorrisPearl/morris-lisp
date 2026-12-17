@@ -364,7 +364,7 @@
   wealth-by-type types-model types-model-responses types-crash-responses types-crash-losses plot-types-crash
   wealth-tax-responses plot-wealth-tax compare-wealth-taxes
   ai-bust-scenarios ai-bust-models ai-bust-parts ai-bust-responses compare-ai-busts plot-ai-busts plot-ai-bust ai-investment-data)
-(lazy-load "industry_returns.lsp" stock-returns-update industry-returns industry-variation
+(lazy-load "industry_returns.lsp" stock-returns--ask-schwab stock-returns-update industry-returns industry-variation
   stock-dividends-update stock-prices-update periodic-returns return-components stock-components
   other-returns rate-changes components-and-others stock-prices-last-whole-period stock-prices-asked-through
   stock-dividend-history)
@@ -421,3 +421,13 @@
   baby-bond-list baby-bond-screen baby-bond-prospectus-calls baby-bond-screen-row baby-bond-measures baby-bond-payments baby-bond-yield
   baby-bond-z-spread baby-bond-maturity baby-bond-dollar-volume baby-bond-treasury-curve baby-bond-debt-name?
   baby-bond-rank baby-bond-kind baby-bond-issuer baby-bond-coupon baby-bond-due baby-bond-schwab-symbol)
+
+; Choosing companies from company-screen's table, keeping copies of it, and seeing how the choice did (see "Choosing companies, and
+; checking the choice" in lisp_library_reference.md)
+(lazy-load "company_screens.lsp"
+  company-screen-candidates save-company-screen saved-company-screens saved-company-screen company-screen-results
+  show-company-screen-results)
+
+; Which stocks have calls worth selling against their shares (see "Covered calls" in lisp_library_reference.md)
+(lazy-load "covered_calls.lsp"
+  covered-call-screen show-covered-calls covered-calls-that-pass covered-call-expiration covered-call-actual-volatility)

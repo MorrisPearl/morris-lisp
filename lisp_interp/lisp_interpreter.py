@@ -56,6 +56,7 @@ HOW THE CODE IS ORGANIZED
     lisp_bank_screen.py   small-bank-screen, mutual-banks (small banks whose stock trades, by price to tangible book; mutual banks)
     lisp_company_screen.py  company-screen, rank-in-groups (every company whose stock trades, with its price, ratios, and ranks in its industry)
     lisp_company_screen_fmp.py  what FMP says of each stock, as the database has it, for company-screen
+    lisp_company_screen_prices.py  how each stock's price has moved, from the database's weekly prices, for company-screen
     lisp_company_brief.py   company-brief, company-red-flags (a brief on a company you don't know, and its red flags)
     lisp_fdic_facts.py    fdic-company-facts (a bank's Call Reports as the SEC's facts: three-statement-model and compare-companies from the FDIC)
     lisp_baby_bond_terms.py  baby-bond-terms (a baby bond's calls, read from its prospectus at the SEC)

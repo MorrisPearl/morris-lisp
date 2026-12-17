@@ -428,8 +428,8 @@ def brief_lines(c, flags):
     lines.append("Analysts")
     ratings = lisp_fmp.rating_counts(c.grades, c.today)
     target = number(c.target, "targetConsensus")
-    next_report, beats = screen_fmp.earnings_facts(sorted((day(r.get("date")), number(r, "epsActual"), number(r, "epsEstimated"))
-                                                          for r in c.reports if day(r.get("date"))), c.today)
+    next_report, _, beats = screen_fmp.earnings_facts(sorted((day(r.get("date")), number(r, "epsActual"), number(r, "epsEstimated"))
+                                                             for r in c.reports if day(r.get("date"))), c.today)
     parts = ["%s next year's earnings" % ("1 analyst estimates" if analysts == 1 else "%d analysts estimate" % analysts)]
     if ratings["firms"]:
         parts.append("%s rated it in the last year: %d buy, %d hold, %d sell"

@@ -58,18 +58,28 @@ six months from today.
       for. The studies disagree on whether few analysts means a bargain: it is a reason to look at a company that ranks well on the rest.
   "analysts buying %" is the part of the firms that rated it in the last year who rate it a buy (by their latest rating); a hold and a
       sell are the rest.
-  "price/estimate" is the price over the average estimate of next year's earnings per share; empty if that isn't above 0, or the SEC hasn't
-      the company in dollars (a foreign company's estimates may be in its own currency).
+  "price/estimate" is the price over the average estimate of next year's earnings per share; empty if that isn't above 0, or the
+      company reports in another currency: the estimates are in it too (Alibaba's are in yuan, and its stock trades in dollars).
   "to price target %" is how far the average of the price targets analysts set most recently is above the price (below 0 if it is
       below): those set in the last quarter, or if none were, in the last year; empty if none was set in the last year. "price targets"
       is how many that average is of, and "targets from" says which ("last quarter" or "last year"). FMP's consensus mixes targets of
       all ages, so a stock whose price has fallen could seem far below targets set before the fall. A stock the updater last asked
       about before it asked for these has the consensus ("consensus (all ages)") until it is asked again, within 28 days.
-  "next earnings" is the day of its next earnings report, and "beat estimates (last 4)" how many of its last four reports had earnings per
+  "next earnings" and "last earnings" are the days of its next earnings report and its latest, and "beat estimates (last 4)" how many of its last four reports had earnings per
       share above what analysts had estimated.
   "FMP sector" and "FMP industry" are as FMP names them; "industry" is the database's (ticker_industry), which the ranks are within.
 
-The ranks are in the company's own industry, from 0 to 100, the best 100: what is a high price or a low margin depends on the
+How the price has moved, from the database's weekly prices (lisp_company_screen_prices.py), without dividends.
+  "momentum %" is how much it rose over a year, leaving out the latest month, and "momentum rank" its place among ALL the database's stocks,
+      whatever industries are asked for, 0 to 100, the best 100. A cheap stock that is still falling is often cheap for a reason that last
+      year's earnings don't show, so it goes with the value rank. Stocks that have risen over a year have tended to go on rising over the
+      next few months, though not always: after a market's fall it has been the stocks that had fallen most that rose most.
+  "volatility %" is the standard deviation of its weekly moves over the latest 26 weeks, as a year's.
+  All are empty for a stock that split in the last year, whose prices in the database are from before and after.
+"next ex-dividend" is the first day, today or later, that the stock trades without its next dividend, from Schwab: the day declared, or if none is
+yet, Schwab's estimate. (covered-call-screen, in covered_call_screen.lsp, goes by it, and by the earnings days.)
+
+The ranks of value and quality are in the company's own industry, from 0 to 100, the best 100: what is a high price or a low margin depends on the
 business. Each is the average of the ranks of three measures (two, if one is missing; empty with fewer):
 
   value rank: the earnings yield, the free cash flow yield, and operating income over enterprise value. The highest is the cheapest.
@@ -87,6 +97,7 @@ import datetime
 import numpy as np
 
 import lisp_company_screen_fmp
+import lisp_company_screen_prices
 import lisp_financial_peers
 import lisp_schwab
 import lisp_sec
@@ -369,10 +380,13 @@ def estimated_debt(fundamental, equity, leases, interest, assets):
 class Company:
     """One stock's row: its names, and what Schwab and the SEC have for it, as numbers (None for what is missing)."""
 
-    def __init__(self, ticker, industry, fundamental, answer, sec, fmp=None):
+    def __init__(self, ticker, industry, fundamental, answer, sec, fmp=None, prices=None, momentum_rank=None):
         quote, reference = answer["quote"], answer.get("reference") or {}
         self.ticker, self.industry = ticker, industry
         self.fmp = fmp                          # what FMP says of it (lisp_company_screen_fmp.StockFacts), or None if the database doesn't say
+        # how its price has moved (lisp_company_screen_prices.PriceFacts), unless the database's prices are from before a split, and its rank
+        self.prices = prices if prices is not None and prices.fit_the_range(positive(fundamental.get("low52")), positive(fundamental.get("high52"))) else None
+        self.momentum_rank = None if self.prices is None else momentum_rank
         self.name, self.exchange = str(reference.get("description") or ""), str(reference.get("exchangeName") or "")
         self.options = reference.get("optionable")
         self.financial = industry in FINANCIAL_INDUSTRIES
@@ -451,6 +465,17 @@ class Company:
     def ebitda(self):
         return None if self.operating_income is None or self.depreciation is None else self.operating_income + self.depreciation
 
+    @property
+    def estimates_in_dollars(self):
+        """Whether the analysts' estimates are in dollars, as the price is: they are in the currency the company reports in."""
+        return self.in_sec and self.fmp is not None and self.fmp.currency in (None, lisp_company_screen_fmp.DOLLARS)
+
+    def next_ex_dividend(self):
+        """The first day, today or later, that the stock trades without its next dividend, or None. Schwab gives the latest declared
+        (dividendDate), which may be past, and its estimate of the one after it."""
+        days = [lisp_company_screen_fmp.day(self.fundamental[field]) for field in ("dividendDate", "nextDividendDate") if self.fundamental.get(field)]
+        return min((day for day in days if day >= today()), default=None)
+
     def earnings_yield(self):
         return over(self.net_income, self.market_value)
 
@@ -478,22 +503,23 @@ class Company:
 
 SCREEN_COLUMNS = [
     "ticker", "name", "industry", "FMP sector", "FMP industry", "exchange", "market cap ($M)", "price", "dollar volume a day",
-    "value rank", "quality rank",
+    "value rank", "quality rank", "momentum rank",
     "price/earnings", "price/book", "price/sales", "EV ($M)", "EV/EBITDA", "EV/operating income",
     "earnings yield %", "free cash flow yield %", "dividend yield %", "buyback yield %",
     "revenue ($M)", "net income ($M)", "revenue growth %", "EPS growth %",
     "gross margin %", "operating margin %", "net margin %", "return on equity %", "return on assets %", "operating return on capital %",
     "debt/equity", "net debt/EBITDA", "interest coverage", "current ratio",
-    "beta", "below 52-week high %", "options",
+    "beta", "volatility %", "momentum %", "below 52-week high %", "next ex-dividend", "options",
     "analysts", "usual analysts", "analysts buying %", "price/estimate", "to price target %", "price targets", "targets from",
-    "next earnings", "beat estimates (last 4)",
+    "next earnings", "last earnings", "beat estimates (last 4)",
     "debt from", "SEC", "income check", "income to",
 ]
 
 
 def screen_row(company, value_rank, quality_rank, usual_analysts):
     """A company's row of the table (SCREEN_COLUMNS)."""
-    c, f = company, company.fmp
+    c, f, moves = company, company.fmp, company.prices
+    ex_dividend = c.next_ex_dividend()
     volume = positive(c.fundamental.get("avg10DaysVolume"))
     high = positive(c.fundamental.get("high52"))
     income = c.net_income if c.net_income is not None and c.net_income > 0 else None
@@ -502,7 +528,7 @@ def screen_row(company, value_rank, quality_rank, usual_analysts):
     return (
         c.ticker, c.name, c.industry, None if f is None else f.sector, None if f is None else f.industry, c.exchange, rounded(over(c.market_value, MILLION), 1), c.price,
         None if volume is None or c.price is None else round(volume * c.price),
-        rounded(value_rank, 0), rounded(quality_rank, 0),
+        rounded(value_rank, 0), rounded(quality_rank, 0), NAN if c.momentum_rank is None else rounded(c.momentum_rank, 0),
         rounded(over(c.market_value, c.net_income)), rounded(over(c.market_value, c.equity)), rounded(over(c.market_value, c.revenue)),
         rounded(None if c.enterprise_value is None else c.enterprise_value / MILLION, 1),
         rounded(over(c.enterprise_value, c.ebitda)), rounded(over(c.enterprise_value, c.operating_income)),
@@ -514,16 +540,19 @@ def screen_row(company, value_rank, quality_rank, usual_analysts):
         percent(over(c.net_income, c.equity)), percent(over(c.net_income, c.assets)), percent(over(c.operating_income, c.capital)),
         rounded(over(c.debt, c.equity)), rounded(over(net_debt, c.ebitda)), rounded(over(c.operating_income, c.interest)),
         rounded(c.from_schwab("currentRatio")),
-        rounded(c.from_schwab("beta")), percent(None if high is None or c.price is None else max(0.0, 1 - c.price / high)),
+        rounded(c.from_schwab("beta")), NAN if moves is None or moves.volatility is None else percent(moves.volatility),
+        NAN if moves is None or moves.momentum is None else percent(moves.momentum), percent(None if high is None or c.price is None else max(0.0, 1 - c.price / high)),
+        None if ex_dividend is None else ex_dividend.isoformat(),
         None if c.options is None else int(c.options),
         # (NaN, not '(), for a number FMP hasn't, even when the database has none at all)
         NAN if f is None else f.analysts, NAN if usual_analysts is None else round(usual_analysts, 1),
         NAN if f is None or f.buying_share is None else rounded(PERCENT * f.buying_share, 0),
-        NAN if f is None or not c.in_sec else rounded(over(c.price, f.estimate), 1),
+        NAN if not c.estimates_in_dollars else rounded(over(c.price, f.estimate), 1),
         NAN if f is None or f.target is None or not c.price else rounded(PERCENT * (f.target / c.price - 1), 1),
         NAN if f is None or f.target_count is None else f.target_count,
         None if f is None else f.target_from,
         None if f is None or f.next_earnings is None else f.next_earnings.isoformat(),
+        None if f is None or f.last_earnings is None else f.last_earnings.isoformat(),
         NAN if f is None or f.beats is None else f.beats,
         c.debt_from, int(c.in_sec), c.income_check(),
         None if c.income_to is None else c.income_to.isoformat())
@@ -615,12 +644,12 @@ def company_screen(credentials_path, *options):
     trades, to choose from with table-filter: a table with a row for each stock of the database's table ticker_industry that Schwab knows,
     the largest company first. Its columns are the stock's name, industry (and FMP's sector and industry), market value, price, and dollars
     traded a day; its value rank and quality rank (its place in its industry, 0 to 100, the best 100: how cheap it is for what it earns, and
-    how good a business); what it is priced at (price/earnings, price/book, price/sales, EV/EBITDA, EV/operating income, and the yields of
-    earnings, free cash flow, dividends, and buybacks); revenue and net income and their growth; margins and returns; debt; beta; how far it
-    is below its 52-week high; options (1 if options on it are listed); analysts (how many estimate its earnings for next year, from FMP, as
+    how good a business), and momentum rank (its place among all stocks, by how much it rose over a year, leaving out the latest month); what it is priced at (price/earnings, price/book, price/sales, EV/EBITDA, EV/operating income, and the yields of
+    earnings, free cash flow, dividends, and buybacks); revenue and net income and their growth; margins and returns; debt; beta; volatility; momentum; how far it
+    is below its 52-week high; next ex-dividend (the day); options (1 if options on it are listed); analysts (how many estimate its earnings for next year, from FMP, as
     the database has them), usual analysts (for companies of about its size), analysts buying % (the part of the firms that rated it in the
     last year who rate it a buy), price/estimate (over next year's estimated earnings), to price target % (of the targets set lately; price
-    targets and targets from say how many and when), next earnings (the day of its next report), and beat estimates (last 4); debt from ("SEC", "FMP", or "Schwab" for an estimate); SEC (1 if the SEC has its figures);
+    targets and targets from say how many and when), next earnings and last earnings (the days of its next report and its latest), and beat estimates (last 4); debt from ("SEC", "FMP", or "Schwab" for an estimate); SEC (1 if the SEC has its figures);
     income check (0 if Schwab's earnings disagree with the SEC's: look into it); and the day its last four quarters end. Missing numbers are
     NaN. Prices, growth, gross margin, and the current ratio are Schwab's, the rest worked out from what the companies reported to the SEC:
     income over the last four quarters, cash flows of the latest fiscal year, debt and equity at the latest quarter. :industries are names
@@ -639,7 +668,9 @@ def company_screen(credentials_path, *options):
     quotes = schwab_quotes(credentials_path, list(fundamentals), who)
     sec = SecFigures(credentials_path, who)
     fmp = lisp_company_screen_fmp.fmp_facts(database, today(), who)
-    companies = [Company(t, industry_of[t], fundamentals[t], quotes[t], sec, fmp.get(t)) for t in quotes]
+    prices = lisp_company_screen_prices.price_facts(database, today(), who)
+    momentum_ranks = lisp_company_screen_prices.momentum_ranks(prices)
+    companies = [Company(t, industry_of[t], fundamentals[t], quotes[t], sec, fmp.get(t), prices.get(t), momentum_ranks.get(t)) for t in quotes]
     companies = [c for c in companies if c.market_value is not None]
     companies.sort(key=lambda c: -c.market_value)
     value_ranks, quality_ranks = combined_ranks(companies, Company.value_measures), combined_ranks(companies, Company.quality_measures)
