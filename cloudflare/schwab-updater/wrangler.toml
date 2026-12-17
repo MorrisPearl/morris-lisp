@@ -29,4 +29,5 @@ SCHWAB_SECONDS_BETWEEN_CALLS = "0.6"
 # own address followed by /schwab/callback.
 # CALLBACK_URL = "https://schwab-updater.YOUR-NAME.workers.dev/schwab/callback"
 
-# The secrets are not here. Set them with `wrangler secret put NAME`: SCHWAB_CLIENT_ID, SCHWAB_CLIENT_SECRET, ADMIN_PASSWORD.
+# The secrets are not here. Set them with `wrangler secret put NAME`: SCHWAB_CLIENT_ID, SCHWAB_CLIENT_SECRET, ADMIN_PASSWORD, and
+# the others in README.md (DATABASE_KEY and SCHWAB_SIGN_IN_KEY are set by the scripts that make them).

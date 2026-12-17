@@ -1,9 +1,10 @@
 # Schwab updater
 
-A small Cloudflare Worker with three jobs:
+A small Cloudflare Worker with four jobs:
 
 1. **A page you sign in from, anywhere.** Open it, enter its password, click *Sign in to Schwab*, and sign in on Schwab's own page. The Worker keeps the
-   tokens (encrypted) in the database. A Schwab sign-in lasts 7 days, so do this at least once a week.
+   tokens (encrypted) in the database. A Schwab sign-in lasts 7 days, so do this at least once a week. (Or sign in on the Mac, with `(schwab-login creds)`:
+   it is the same sign-in, below.)
 2. **An update every morning** (11:00 UTC, 6 or 7 in New York). First the market data that needs no Schwab sign-in, each source from its own last day (as
    `financial-data-update` does on the Mac): the TBA prices from FINRA (`tba_prices`), the Treasury's par yields, SOFR and its averages from the New York Fed,
    and Freddie Mac's mortgage rates from FRED (all `time_series`), and the current coupons worked out from the TBA prices. A source that fails does not stop
@@ -15,8 +16,10 @@ A small Cloudflare Worker with three jobs:
    stocks, so that each is asked every 28 days (analysts, price targets, earnings reports, debt, sector and industry: below), which
    `company-screen` shows. A morning with nothing behind does nothing.
 3. **The database, read-only, for the Lisp programs** (`/api/...`, below), with a key of its own, so that they can read it from any computer.
+4. **The Schwab sign-in, for the Lisp programs** (`/schwab/token`, below), with another key, so that the Mac and the Worker have one sign-in between them.
 
-It does not touch accounts, positions or orders: it asks only for `/marketdata/v1/pricehistory` and `/marketdata/v1/instruments`.
+It does not touch accounts, positions or orders itself: it asks only for `/marketdata/v1/pricehistory` and `/marketdata/v1/instruments`. But the sign-in it
+keeps, and the tokens it gives the Lisp programs, can: see "The Schwab sign-in, shared with the Mac".
 
 ## Reading the database: the API
 
@@ -37,6 +40,32 @@ to ask for the next page with, or `null`. Each row is a JSON list that SQLite it
 `100.0`, and the client can tell it from an `INTEGER`. Every write of the updater also adds one to the setting `data_version`, in the same transaction, and
 every page says which version it is of: a client that sees the same version on every page knows that the pages are of one state of the data, and asks again
 if not (the client does).
+
+## The Schwab sign-in, shared with the Mac
+
+Schwab keeps only the latest sign-in of an app (seen on December 14 and 17, 2026), so if the Mac and the Worker each had one, whichever signed in last would
+lock the other out. So there is one, and the Worker keeps it (`src/handout.js`; `lisp_interp/lisp_schwab_worker.py` is the Mac's side). Signing in once, on
+this page or with `(schwab-login creds)` on the Mac, does for both for 7 days.
+
+* **When a Lisp program needs Schwab**, it asks the Worker for an access token, which is good for 30 minutes at most, and keeps it until it runs out. The
+  refresh token, which is good for the 7 days, is never given to anyone.
+* **When you sign in on the Mac**, Schwab's page ends with a code that can be used once. The Mac sends the code here, and the Worker trades it for the
+  tokens, and starts an update.
+* Only the Worker renews the token, and both use the same one. If Schwab refuses a token before its time, the Mac says so and asks for another, once. An
+  update's batch starts with a token that has at least 5 minutes left, so that nobody renews it while the batch is using it.
+
+| Address | What |
+|---|---|
+| `POST /schwab/token` | `{}`, or `{"refused": "a token Schwab would not take"}`, gives `{"access_token", "access_expires"}` |
+| `POST /schwab/sign-in` | `{"code", "callback"}` gives `{"sign_in_expires"}` |
+
+**Whoever has the key to these two addresses can see the Schwab accounts and trade in them**, from anywhere, for as long as someone keeps signing in. So it is a
+key of its own, `SCHWAB_SIGN_IN_KEY`: the database's key does not open them, nor does the page's password. Put it only on a computer that uses Schwab. The
+page says when a token was last asked for. If that was not you, or a computer with the key is lost, run `set-schwab-sign-in-key.sh` again: the old key stops
+working at once, though a token already given is good until it runs out (30 minutes at most).
+
+If Cloudflare is down, the Mac cannot use Schwab either, once the token it has runs out. To go back to a sign-in of the Mac's own, take `schwab_sign_in_key`
+out of the credentials file and use `(schwab-login creds)`, which ends the Worker's.
 
 ## How the update goes
 
@@ -166,6 +195,13 @@ The API has its own key, `DATABASE_KEY`, which the Lisp programs send. Make it, 
 
 Run it again for a new key. Until the Worker has a key, the API answers "no key yet".
 
+The Schwab sign-in has another, `SCHWAB_SIGN_IN_KEY`, which can trade in your accounts ("The Schwab sign-in, shared with the Mac", above). After step 5, make
+it, give it to the Worker, and write it into the credentials file (as `schwab_sign_in_key`), without showing it, with:
+
+```bash
+./set-schwab-sign-in-key.sh /path/to/credentials.json
+```
+
 **5. Deploy.** It prints the page's address, `https://schwab-updater.YOUR-NAME.workers.dev`.
 
 ```bash
@@ -186,11 +222,12 @@ to see how far it is. After that, one starts every morning; sign in again once a
 
 ## Things to know
 
-* **One sign-in at a time.** Schwab keeps only the latest sign-in of an app: signing in on this page ends the Mac's `(schwab-login ...)`, and the reverse
-  (seen on December 14 and 17, 2026). After you sign in on the Mac, the morning's update says "sign in again", and does only what needs no sign-in, until
-  you sign in here. What it missed (the prices of whole weeks and months, and stocks that split) it makes up then, but not the missed days' dividends.
+* **One sign-in at a time.** Schwab keeps only the latest sign-in of an app, so the Mac uses the Worker's (above). A computer whose credentials file has no
+  `schwab_sign_in_key`, or that has an older version of the Lisp interpreter, still signs in by itself, and that ends the Worker's. Then the morning's
+  update says "sign in again", and does only what needs no sign-in, until you do. What it missed (the prices of whole weeks and months, and stocks that
+  split) it makes up then, but not the missed days' dividends.
 * **`cloud_settings` holds the key to your Schwab account** (encrypted, with a key made from `SCHWAB_CLIENT_SECRET`). The API never serves it, nor
-  `cloud_runs`; anything else that ever serves this database to other programs must not either.
+  `cloud_runs`; anything else that ever serves this database to other programs must not either. `src/handout.js` gives out access tokens, with a key of its own.
 * **The returns** are the biggest job of a week (about as many requests to Schwab as the weekly prices), so on a Monday the update takes two hours or so,
   and the stocks' returns come last, after the prices. Their year ends on the last day of the last whole week, so every stock has the same year.
 * The page shows, for each kind of data, its earliest and latest day, its rows and how it stands (`src/coverage.js`), and the log of recent updates, a line to each source. `GET /status.json` gives the same as data.
@@ -204,8 +241,10 @@ checked against the Mac's own values), a full fill of dividends and weekly and m
 one-row-a-stock update a week later, each stock's return over a year (and again the week after), a day's update as a Workflow (waiting when Schwab says "too many requests", stopping when the sign-in has run out or
 Schwab answers nothing), what a fake FMP says of the stocks (all at first, then a share a day, a new stock, each of the seven tables, the ratings counted, a stock the plan does not cover, a wrong key, "too many requests"), and two batches at once; in `test/splits.test.js`, a split, a reverse split, a split already handled,
 a Schwab that is late, has no prices, or misses the split, and requests that fail; and, in `test/api.test.js`, the API: the key, what a statement may be (every kind of writing and every
-way found of hiding one, refused), the answer a page at a time, and the version. `test/serve.js` runs the Worker's API on a port of this computer, from a SQLite
-file, and the Lisp interpreter's own tests (`lisp_interp/tests/test_cloud_database.py`) read it through the real client. The Workflow itself (`src/workflow.js`) is too small to test without Cloudflare; its logic is in `src/daily.js`.
+way found of hiding one, refused), the answer a page at a time, and the version; and, in `test/handout.test.js`, the sign-in given to the Lisp programs: its key
+(no other opens it), a sign-in made on the Mac, and a token renewed when it has run out or been refused, and not in the middle of a batch. `test/serve.js` runs
+the Worker on a port of this computer, from a SQLite file, and the Lisp interpreter's own tests (`test_cloud_database.py` and `test_schwab_worker.py`, in
+`lisp_interp/tests`) use it through the real clients. The Workflow itself (`src/workflow.js`) is too small to test without Cloudflare; its logic is in `src/daily.js`.
 
 ## The files
 
@@ -223,10 +262,12 @@ file, and the Lisp interpreter's own tests (`lisp_interp/tests/test_cloud_databa
 | `src/coverage.js` | what the database has of each kind of data: earliest day, latest day, rows |
 | `src/returns.js` | each stock's return over a year, with its market cap and dividend |
 | `src/api.js`, `src/readonly.js` | the read-only API, and the check that a statement only reads |
+| `src/handout.js` | the Schwab sign-in, for the Lisp programs: an access token, and a sign-in made on the Mac |
 | `src/shared.js` | what the jobs that ask Schwab share: pacing, the kinds of error |
 | `set-database-key.sh` | makes the API's key, gives it to the Worker and the credentials file |
+| `set-schwab-sign-in-key.sh` | makes the key to the Schwab sign-in, gives it to the Worker and the credentials file |
 | `set-secrets.sh` | gives the Worker its keys from the credentials file |
-| `src/session.js` | the password and its cookie |
+| `src/session.js` | the password and its cookie, and the check of a program's key |
 | `src/dates.js` | weeks and months, as the Lisp library has them |
 | `src/store.js` | settings, the lock, the log |
 | `src/page.js` | the HTML |

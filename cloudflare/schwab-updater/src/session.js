@@ -1,4 +1,5 @@
 // Who may use the page: whoever knows ADMIN_PASSWORD. A correct password gets a cookie, signed so that it cannot be made without the password.
+// And who may use the addresses that are for programs (api.js, handout.js): a request that has the right key.
 
 import { MILLISECONDS_PER_SECOND, PAGE_SESSION_DAYS, SECONDS_PER_DAY } from "./config.js";
 
@@ -21,6 +22,14 @@ function sameText(first, second) {
   let difference = 0;
   for (let i = 0; i < first.length; i++) difference |= first.charCodeAt(i) ^ second.charCodeAt(i);
   return difference === 0;
+}
+
+/** Whether a request carries the key ("Authorization: Bearer ..."). */
+export async function hasKey(request, key) {
+  const sent = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  // (The digests are the same length, whatever was sent.)
+  const [given, wanted] = await Promise.all([sent, key].map(async (text) => hex(await crypto.subtle.digest("SHA-256", encoder.encode(text)))));
+  return sameText(given, wanted);
 }
 
 export async function passwordIsRight(env, attempt) {

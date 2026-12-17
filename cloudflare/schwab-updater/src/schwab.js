@@ -122,11 +122,12 @@ export async function signInWithCode(env, code, callbackUrl, nowSeconds) {
   await saveTokens(env, tokensFrom(answer, nowSeconds, nowSeconds + SIGN_IN_DAYS * SECONDS_PER_DAY));
 }
 
-/** A current access token: the saved one, or -- if it has run out -- a new one, from the refresh token. */
-export async function accessToken(env, nowSeconds) {
+/** A current access token: the saved one, or -- if it has run out -- a new one, from the refresh token. A new one is also got if the saved one has fewer than
+ *  `lasting` seconds left, or is the one Schwab has `refused`. */
+export async function accessToken(env, nowSeconds, { lasting = 0, refused = null } = {}) {
   const tokens = await loadTokens(env);
   if (!tokens) throw new SignInError("not signed in to Schwab");
-  if (nowSeconds < tokens.access_expires) return tokens.access_token;
+  if (nowSeconds + lasting < tokens.access_expires && tokens.access_token !== refused) return tokens.access_token;
   if (nowSeconds >= tokens.refresh_expires) throw new SignInError(`the Schwab sign-in has run out (it lasts ${SIGN_IN_DAYS} days)`);
   let answer;
   try {

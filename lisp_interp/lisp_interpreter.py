@@ -78,6 +78,7 @@ HOW THE CODE IS ORGANIZED
     lisp_financial_equity_valuation.py  a bank's or insurer's Valuation tab (excess returns on tangible equity, price to tangible book)
     lisp_financial_quality.py the Quality and Risk tab (leverage, quality of earnings, Altman Z'', Piotroski F-score)
     lisp_schwab.py        schwab-*  (your Schwab accounts: positions, quotes, prices, orders, transactions)
+    lisp_schwab_worker.py the Schwab sign-in that the Worker on Cloudflare keeps, shared with this computer
     lisp_alpha_vantage.py alpha-vantage-dividends, alpha-vantage-price, alpha-vantage-estimates  (dividends, the latest price, analysts' estimates)
     lisp_fmp.py           fmp-dividends, dividend-history, fmp-prices, fmp-earnings, fmp-price-target, fmp-profile  (Financial Modeling Prep)
     lisp_finra.py         finra-tba-prices, finra-mbs-prices, ...  (agency MBS prices reported to FINRA's TRACE); finra-corporate-market, finra-datasets; finra-short-interest

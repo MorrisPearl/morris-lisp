@@ -200,18 +200,24 @@ def run(database, sql, values=()):
 default_database = None             # what use-cloud-database chose: the database that functions with a :database option use when it is not given
 
 
-def database_from(credentials_path, who, needed=True):
-    """The database the credentials file names; with needed False, None if it does not say."""
+def worker_address(credentials_path, who, needed=True):
+    """The address of the Worker on Cloudflare, from the credentials file; with needed False, None if it does not say."""
     url = credential(credentials_path, URL_ENTRY, who, "the address of the database on Cloudflare" if needed else None)
-    key = credential(credentials_path, KEY_ENTRY, who, "the key to it (the Worker's DATABASE_KEY)" if needed else None)
-    if not url or not key:
+    if not url:
         return None
     if "://" not in url:
         url = "https://" + url
     parts = urllib.parse.urlparse(url)
     if parts.scheme != "https" and parts.hostname not in LOCAL_HOSTS:         # (the key goes with every request: not in the clear)
         raise LispError("%s: the credentials file's %s must be an https:// address, not %s" % (who, URL_ENTRY, url.split("://")[0] + "://"))
-    return LispCloudDatabase(url.rstrip("/"), key)
+    return url.rstrip("/")
+
+
+def database_from(credentials_path, who, needed=True):
+    """The database the credentials file names; with needed False, None if it does not say."""
+    url = worker_address(credentials_path, who, needed)
+    key = credential(credentials_path, KEY_ENTRY, who, "the key to it (the Worker's DATABASE_KEY)" if needed else None)
+    return LispCloudDatabase(url, key) if url and key else None
 
 
 def cloud_database_fn(credentials_path):

@@ -62,6 +62,12 @@ function signInBox(signIn, nowSeconds) {
     Signing in again starts another 7 days.<p>${button}</p></div>`;
 }
 
+/** When a Lisp program was last given an access token, so that you can see it if someone else has the key. */
+function tokenGivenText(tokenGiven) {
+  if (!tokenGiven) return "The Lisp programs have not asked for this sign-in.";
+  return `The Lisp programs last asked for this sign-in on ${atMarketTime(tokenGiven)}. If that was not you, change the key (set-schwab-sign-in-key.sh).`;
+}
+
 function countText(number) {
   return Number(number).toLocaleString("en-US");
 }
@@ -112,6 +118,7 @@ export function statusPage(summary, nowSeconds, flash = "") {
     <h1>Schwab updater</h1>
     ${flash ? `<p class="box">${escapeHtml(flash)}</p>` : ""}
     ${signInBox(summary.signIn, nowSeconds)}
+    <p class="small">${tokenGivenText(summary.tokenGiven)}</p>
     <h2>What the database has</h2>
     <div class="scroll">${coverageTable(summary)}</div>
     <p><form method="post" action="/run"><button>Start an update now</button></form>

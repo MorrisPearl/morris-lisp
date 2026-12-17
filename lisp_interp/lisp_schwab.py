@@ -11,6 +11,10 @@ minutes, and renewed here as needed) and a refresh token (good for 7 days).
 After that the other functions just work, until the refresh token runs out
 a week later; then (schwab-login creds) again.
 
+Schwab keeps only the latest sign-in of an app. If the Worker on Cloudflare
+(cloudflare/schwab-updater) uses the same app, the two share one sign-in,
+which the Worker keeps: see lisp_schwab_worker.py.
+
   (schwab-login creds)                       sign in: opens a browser window
   (schwab-accounts creds)                    each account: its name, type, value, and cash
   (schwab-positions creds [:account a])      what's in each account: a row per holding
@@ -38,7 +42,8 @@ Orders:
 The credentials file's "Schwab_Client_ID" and "Schwab_Client_Secret"
 entries are the app's key and secret ("Schwab_Callback_URL" too, if the
 app's isn't https://127.0.0.1). The tokens are kept in schwab_tokens.json,
-next to the credentials file, readable only by you. Nothing is cached:
+next to the credentials file, readable only by you (with a Worker, only the
+access token is). Nothing is cached:
 every call asks Schwab.
 
 Accounts are shown by name: the nickname you gave each one on Schwab's
@@ -67,6 +72,7 @@ from lisp_core import (
     NETWORK, is_true, lisp_error_of_kind, pairs_to_list,
 )
 import lisp_data_common
+import lisp_schwab_worker
 from lisp_data_common import credential, text_list
 from lisp_http import json_to_lisp, unavailable
 from lisp_json import lisp_to_json
@@ -79,6 +85,7 @@ TOKEN_URL = API_URL + "/v1/oauth/token"
 DEFAULT_CALLBACK = "https://127.0.0.1"
 REFRESH_DAYS = 7                # how long a sign-in lasts
 TIMEOUT_SECONDS = 30
+HTTP_UNAUTHORIZED = 401
 
 
 # ---------------------------------------------------------------------------
@@ -101,6 +108,10 @@ def schwab_message(text):
     return " ".join(text.split())[:300]
 
 
+class SchwabRefusedToken(LispError):
+    """Schwab didn't take the token (HTTP 401): it has run out, or another sign-in has ended it."""
+
+
 def schwab_request(method, url, who, headers, body=None):
     """One request to Schwab: its status, its headers, and its answer's JSON
     (None if it has no answer). The tokens go in the headers, so they're
@@ -114,8 +125,10 @@ def schwab_request(method, url, who, headers, body=None):
     except urllib.error.HTTPError as e:
         text = e.read().decode("utf-8", errors="replace")
         e.close()
-        raise lisp_error_of_kind("%s: Schwab says (HTTP %d): %s" % (who, e.code, schwab_message(text)),
-                                 NETWORK if unavailable(e.code) else None)
+        message = "%s: Schwab says (HTTP %d): %s" % (who, e.code, schwab_message(text))
+        if e.code == HTTP_UNAUTHORIZED:
+            raise SchwabRefusedToken(message)
+        raise lisp_error_of_kind(message, NETWORK if unavailable(e.code) else None)
     except (urllib.error.URLError, OSError) as e:
         raise lisp_error_of_kind("%s: couldn't reach Schwab: %s" % (who, e), NETWORK)
 
@@ -172,8 +185,14 @@ def tokens_from(answer, refresh_expires):
 
 def access_token(credentials_path, who):
     """A current access token: the saved one, or -- if it has run out -- a
-    new one, from the refresh token."""
+    new one, from the refresh token (or from the Worker, if it keeps the
+    sign-in)."""
+    worker = lisp_schwab_worker.sign_in_worker(credentials_path, who)
+    if worker:
+        return lisp_schwab_worker.access_token(worker, credentials_path, who)
     tokens = load_tokens(credentials_path, who)
+    if not tokens.get("refresh_token"):         # (only an access token, from a Worker that is no longer used)
+        raise LispError("%s: not signed in to Schwab -- sign in with (schwab-login creds)" % who)
     if time.time() < tokens["access_expires"]:
         return tokens["access_token"]
     if time.time() >= tokens["refresh_expires"]:
@@ -267,7 +286,8 @@ def login_in_your_browser(url, callback):
 def schwab_login(credentials_path):
     """(schwab-login creds) -- sign in to Schwab: shows its sign-in page in a
     small browser window (or, without PyQt6's web engine, your own browser),
-    where you log in and approve the app; then saves the tokens. The sign-in
+    where you log in and approve the app; then saves the tokens, or has the
+    Worker on Cloudflare do it, if the Worker keeps the sign-in. The sign-in
     lasts 7 days. Returns #t."""
     who = "schwab-login"
     key, _, callback = app_settings(credentials_path, who)
@@ -278,6 +298,10 @@ def schwab_login(credentials_path):
     code = urllib.parse.parse_qs(urllib.parse.urlparse(landed).query).get("code")
     if not code:
         raise LispError("%s: Schwab didn't send a sign-in code (the address was %s)" % (who, landed.split("?")[0]))
+    worker = lisp_schwab_worker.sign_in_worker(credentials_path, who)
+    if worker:
+        lisp_schwab_worker.finish_sign_in(worker, credentials_path, code[0], callback, who)
+        return True
     answer = token_request(credentials_path, {"grant_type": "authorization_code", "code": code[0],
                                               "redirect_uri": callback}, who)
     save_tokens(credentials_path, tokens_from(answer, time.time() + REFRESH_DAYS * 24 * 3600))
@@ -289,9 +313,25 @@ def schwab_login(credentials_path):
 # ---------------------------------------------------------------------------
 
 def api_call(credentials_path, method, path, who, params=None, json_body=None):
-    """One request to the API, signed in: its headers and its answer's JSON."""
+    """One request to the API, signed in: its headers and its answer's JSON.
+    If the Worker keeps the sign-in, and Schwab doesn't take the token (it
+    was ended by a new sign-in, say), the Worker is asked for another, once.
+    (Schwab does nothing for a request whose token it doesn't take, so an
+    order can't be placed twice by this.)"""
+    token = access_token(credentials_path, who)
+    try:
+        return api_call_with_token(token, method, path, who, params, json_body)
+    except SchwabRefusedToken:
+        worker = lisp_schwab_worker.sign_in_worker(credentials_path, who)
+        if not worker:
+            raise
+    token = lisp_schwab_worker.access_token(worker, credentials_path, who, refused=token)
+    return api_call_with_token(token, method, path, who, params, json_body)
+
+
+def api_call_with_token(token, method, path, who, params, json_body):
     url = API_URL + path + ("?" + urllib.parse.urlencode(params) if params else "")
-    headers = {"Authorization": "Bearer " + access_token(credentials_path, who)}
+    headers = {"Authorization": "Bearer " + token}
     body = None
     if json_body is not None:
         headers["Content-Type"] = "application/json"

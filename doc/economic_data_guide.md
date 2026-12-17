@@ -53,6 +53,7 @@ Never put it in a repository.
 | `sec_user_agent` | SEC. There's no key, but the SEC asks every program to send a name and an email address. | — |
 | `client_secret`, `refresh_token` | tastytrade, a brokerage account | see `tasty_api/README.md` |
 | `Schwab_Client_ID`, `Schwab_Client_Secret` | Charles Schwab, a brokerage account: your app's key and secret | https://developer.schwab.com; then sign in once a week with `(schwab-login creds)` |
+| `schwab_sign_in_key` | The Schwab sign-in that the updater on Cloudflare keeps, so that you sign in once for both. Whoever has it can trade in your accounts. | `set-schwab-sign-in-key.sh`, in `cloudflare/schwab-updater`, makes it |
 | `fmp_api_key` | Financial Modeling Prep (a paid plan): a stock's dividends, prices, earnings reports, price targets and profile (`fmp-` functions), and, through the updater on Cloudflare (`set-secrets.sh` gives it the key), what `company-screen` shows of analysts, sectors and industries | https://site.financialmodelingprep.com |
 | `google_client_id`, `google_client_secret` | Google Sheets (`google-sheet`): your app's client ID and secret | set up once at https://console.cloud.google.com ("Google Sheets", in `lisp_library_reference.md`, says how); then sign in with `(google-login creds)` |
 
@@ -91,7 +92,8 @@ up to date every morning, at 6 or 7 New York time, with no computer of yours on:
 SOFR, the Freddie Mac mortgage rate and the current coupons, and, from Schwab, the stocks' weekly and monthly
 prices, dividends and returns over a year. The only thing it needs from you is a Schwab sign-in at least once a
 week: open the Worker's page from any computer, log in, and press *Sign in to Schwab* (the page says how many days
-the sign-in has left, and the log of what each morning's update did). The Lisp programs read the database from there:
+the sign-in has left, and the log of what each morning's update did), or use `(schwab-login creds)`, which signs in both if the
+credentials file has a `schwab_sign_in_key`. The Lisp programs read the database from there:
 `(define db (cloud-database creds))` gives it where a database path goes (see "The database on Cloudflare" in the
 [library manual](lisp_library_reference.md#the-database-on-cloudflare)), and `init.lsp` has `(use-cloud-database creds)`
 for the functions that are not given one. It does that only if the credentials file has the two entries

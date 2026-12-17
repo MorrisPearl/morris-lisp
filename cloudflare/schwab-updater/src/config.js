@@ -66,6 +66,7 @@ export const SECONDS_PER_MINUTE = 60;
 export const SECONDS_PER_DAY = 24 * 60 * 60;
 
 export const LOCK_SECONDS = 10 * SECONDS_PER_MINUTE;         // a batch that has not finished by then is taken to have died
+export const BATCH_TOKEN_SECONDS = 5 * SECONDS_PER_MINUTE;    // a batch starts with an access token good for at least this long (a batch takes a minute or two)
 export const LOGIN_PENDING_SECONDS = 10 * SECONDS_PER_MINUTE; // how long after "Sign in" Schwab's answer is accepted
 export const PAGE_SESSION_DAYS = 30;                          // how long you stay logged in to the page
 export const RUNS_KEPT = 500;                                 // how many lines of the log of updates to keep

@@ -13,25 +13,16 @@
 
 import { API_MAX_COLUMNS, API_PAGE_CELLS, DATA_VERSION_SETTING } from "./config.js";
 import { ApiError, checkQuery } from "./readonly.js";
+import { hasKey } from "./session.js";
 
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_BAD_REQUEST = 400;
 const HTTP_NOT_FOUND = 404;
 const HTTP_UNAVAILABLE = 503;
 const JSON_HEADERS = { "Content-Type": "application/json", "Cache-Control": "no-store" };
-const encoder = new TextEncoder();
 
 function reply(body, status = 200) {
   return new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: JSON_HEADERS });
-}
-
-/** Whether the request has the key, taking as long to say no as to say yes. */
-async function hasKey(env, request) {
-  const sent = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
-  const [wanted, given] = await Promise.all([env.DATABASE_KEY, sent].map(async (text) => new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(text)))));
-  let difference = 0;
-  wanted.forEach((byte, index) => { difference |= byte ^ given[index]; });
-  return difference === 0;
 }
 
 /** D1's message without its wrapping: what is wrong with the SQL, as SQLite said it. */
@@ -94,7 +85,7 @@ async function tables(env) {
 /** Answers a request for /api/...: the key is checked first, and nothing is said of the database to a request without it. */
 export async function handleApi(request, env, url) {
   if (!env.DATABASE_KEY) return reply({ error: "the API has no key yet: set the secret DATABASE_KEY (wrangler secret put DATABASE_KEY)" }, HTTP_UNAVAILABLE);
-  if (!(await hasKey(env, request))) return reply({ error: "the key is missing or wrong" }, HTTP_UNAUTHORIZED);
+  if (!(await hasKey(request, env.DATABASE_KEY))) return reply({ error: "the key is missing or wrong" }, HTTP_UNAUTHORIZED);
   try {
     if (request.method === "GET" && url.pathname === "/api/ping") return reply({ ok: true, version: await dataVersion(env.DB) });
     if (request.method === "GET" && url.pathname === "/api/tables") return await tables(env);

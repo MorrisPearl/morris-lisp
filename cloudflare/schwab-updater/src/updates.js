@@ -9,7 +9,8 @@
 // stops; daily.js, which goes on from batch to batch, takes the next ones. When every stock has been asked, a batch does nothing.
 
 import { fmpProgress } from "./fmp.js";
-import { DIVIDEND_BATCH, FREQUENCIES, MILLISECONDS_PER_SECOND } from "./config.js";
+import { BATCH_TOKEN_SECONDS, DIVIDEND_BATCH, FREQUENCIES, MILLISECONDS_PER_SECOND } from "./config.js";
+import { TOKEN_GIVEN_SETTING } from "./handout.js";
 import { lastWholePeriod, marketToday } from "./dates.js";
 import { coverage } from "./coverage.js";
 import { priceJobs, pricesProgress, updatePrices } from "./prices.js";
@@ -95,7 +96,8 @@ async function doBatch(env, now) {
 
   const signIn = await signInStatus(env, nowSeconds);
   if (signIn.state !== "ok") throw new SignInError(signIn.state === "none" ? "not signed in to Schwab" : "the Schwab sign-in has run out");
-  const token = await accessToken(env, nowSeconds);
+  // (The token must last the batch, so that the Lisp programs, which share it, have no reason to renew it in the middle.)
+  const token = await accessToken(env, nowSeconds, { lasting: BATCH_TOKEN_SECONDS });
 
   if (dividendsDue) {
     const { saved, text } = await updateDividends(env, token, today);
@@ -151,6 +153,7 @@ export async function summary(env, now = new Date()) {
   }
   return {
     signIn: await signInStatus(env, nowSeconds),
+    tokenGiven: Number(await getSetting(env.DB, TOKEN_GIVEN_SETTING)) || null,       // (in seconds since 1970)
     prices,
     returns: { end: returnsEnd(today), ...(await returnsProgress(env.DB, returnsEnd(today))) },
     dividendsDay: await getSetting(env.DB, DIVIDENDS_DAY_SETTING),

@@ -2173,6 +2173,26 @@ about a few times.
   paste that address when asked.
 - It works from a notebook or the console.
 
+**One sign-in for this and the Worker on Cloudflare.** Schwab keeps only the latest sign-in of an app. The Worker that
+brings the [database on Cloudflare](#the-database-on-cloudflare) up to date uses the same app, so if each signed in by itself,
+whichever signed in last would lock the other out. So the Worker keeps the only sign-in, if the credentials file has
+these two entries (`lisp_schwab_worker.py`):
+
+| Entry | What |
+|---|---|
+| `financial_database_url` | The Worker's address |
+| `schwab_sign_in_key` | The key to its Schwab sign-in (the Worker's secret `SCHWAB_SIGN_IN_KEY`), which `set-schwab-sign-in-key.sh`, in the Worker's folder, makes and writes |
+
+- Sign in once a week, with `(schwab-login creds)` or on the Worker's page, from any computer: either does for both. `schwab-login`
+  looks the same as ever, but the Worker gets the tokens.
+- A function that needs Schwab asks the Worker for an access token when it has none that is current. Only that token, good for 30
+  minutes at most, is kept in `schwab_tokens.json`.
+- **Whoever has `schwab_sign_in_key` can see your accounts and trade in them, from anywhere.** It is not the key to the
+  database. Copy it only to a computer that uses Schwab, and if it is lost, run `set-schwab-sign-in-key.sh` for a new one.
+- If the Worker can't be reached, neither can Schwab, once the token runs out.
+
+Without a `schwab_sign_in_key`, this computer signs in by itself, as above.
+
 Nothing is cached: every call asks Schwab.
 
 **Accounts are shown by name**, the nickname you gave each one on
@@ -2189,7 +2209,7 @@ for a holding, dividends and P/E for a quote, fills for an order, etc.
 `schwab-get` gets any of them, as Lisp data.
 
 #### `(schwab-login creds)`
-Sign in, as above. Returns `#t`.
+Sign in, as above: for this computer, or, with a `schwab_sign_in_key`, for the Worker on Cloudflare too. Returns `#t`.
 
 #### `(schwab-accounts creds)`
 Each of your accounts, as a table:
@@ -2814,7 +2834,7 @@ computer, and is brought up to date every morning at 6 or 7, New York time, with
 be on. The update has the market data that needs no sign-in (the TBA prices, the Treasury's par yields, SOFR,
 Freddie Mac's mortgage rates, the current coupons), and the stocks' weekly and monthly prices, their dividends
 and their returns over the last year (`stock_returns`, once a week), from Schwab, which needs a Schwab sign-in
-at least once a week (the Worker's page, signed in from anywhere). Everything in the sections above and below
+at least once a week (on the Worker's page, from anywhere, or with [`schwab-login`](#schwab-your-accounts)). Everything in the sections above and below
 that *reads* the database works on it, in place of the path of a file: `time-series`, `financial-data-summary`,
 `industry-returns`, `periodic-returns`, `return-components`, `rate-changes`, `stock-dividend-history`, and a
 query of your own.
