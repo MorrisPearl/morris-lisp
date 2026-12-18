@@ -99,7 +99,7 @@ class TestSavedScreens(ScreensTestCase):
             return {"ticker": ticker, "stopped trading": stopped, "how it ended": how, "value when it stopped": value}
         live = {"stopped trading": None, "how it ended": None, "value when it stopped": NAN}
         with in_a_temporary_folder():
-            self.save("2026-01-01", dict(live), ended("BUST", "2026-01-20", "bankrupt", 0.0),
+            self.save("2026-01-01", dict(live, **{"market cap ($M)": 3000.0}), ended("BUST", "2026-01-20", "bankrupt", 0.0),
                       ended("BOUGHT", "2026-01-15", "bought", 130.0), ended("LATER", "2026-05-01", "other", 70.0),
                       dict(live, ticker="DEAR", **{"price/earnings": 50.0}))
             self.save("2026-02-01", dict(live, price=110.0, **{"market cap ($M)": 5500.0}), dict(live, ticker="LATER"),

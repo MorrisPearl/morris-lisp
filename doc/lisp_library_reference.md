@@ -4256,24 +4256,46 @@ The first run of `delisted-stocks-update` takes an hour or more (some thousands 
 - **Rules fitted to the past.** Every rule tried on the same two years makes the best of them look better than it is. Choose the rule first,
   and try few.
 
-A stock whose weekly prices don't fit Schwab's range of the last 52 weeks today, because of a split they don't allow for, is left out.
+**What it found, run on December 18, 2026.** The screens of the first of each month from January 2020 (the first with a year of prices
+before it, for momentum) to December 2026, 83 months, from eight years of Schwab's weekly prices and the stocks that stopped trading
+(`delisted-stocks-update`), each choice held a month, every stock counting the same, compared with every stock over $1 billion that the screen
+could value (equally weighted, as the chosen are) and with SPY (dividends included):
 
-**What it found, run on December 18, 2026.** The screens of the first of each month from January 2025 to December 2026, 23 months, each choice held a
-month, every stock counting the same, compared with every stock over $1 billion (equally weighted, as the chosen are) and with SPY (dividends included):
-
-| Chosen | Stocks | Made | Better a month than all over $1 billion | Better a month than SPY |
+| Chosen | Stocks | A year | Better a month than all over $1 billion | Better a month than SPY |
 |---|---|---|---|---|
-| `company-screen-candidates`: cheap, good, and rising | about 31 | 43.4% | +0.81 points (standard error 0.73) | +0.52 (0.77) |
-| The candidates without the momentum rank | about 59 | 45.6% | +0.87 (0.50) | +0.58 (0.65) |
-| Value rank 80 or more | about 341 | 32.2% | +0.44 (0.38) | +0.16 (0.62) |
-| Quality rank 80 or more | about 210 | 21.5% | +0.08 (0.27) | -0.20 (0.49) |
-| Momentum rank 80 or more | about 473 | 22.6% | +0.22 (0.68) | -0.07 (0.63) |
-| Every stock over $1 billion | about 2,165 | 19.1% | | |
+| `company-screen-candidates`: cheap, good, and rising | about 30 | 18.2% | +0.55 points (standard error 0.32) | +0.34 (0.43) |
+| The candidates without the momentum rank | about 49 | 18.6% | +0.58 (0.23) | +0.37 (0.39) |
+| Value rank 80 or more | about 291 | 13.9% | +0.24 (0.15) | +0.03 (0.37) |
+| Quality rank 80 or more | about 185 | 11.9% | +0.07 (0.16) | -0.14 (0.32) |
+| Momentum rank 80 or more | about 406 | 13.9% | +0.28 (0.28) | +0.07 (0.41) |
+| Every stock over $1 billion | about 2,000 | 10.4% | | |
 
-SPY made 27.5%. The candidates did best, and most of it came from cheapness; quality alone and momentum alone did little, and leaving momentum out
-did as well. But none of the differences is two standard errors from 0: 23 months can't tell this much skill from luck, and every one of these returns
-is of survivors. The stocks over $1 billion, each counting the same, did worse than SPY, which counts each by its size and so had more of the very
-largest companies, which did best. Read it as no evidence against the screen, not as proof that it works.
+SPY made 14.2% a year. Year by year, the candidates, all over $1 billion, and SPY:
+
+| | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 |
+|---|---|---|---|---|---|---|---|
+| The candidates | 13.8% | 30.3% | -6.0% | 28.3% | 28.0% | 22.8% | 12.8% |
+| All over $1 billion | 20.6% | 19.2% | -19.6% | 20.4% | 13.5% | 13.2% | 11.0% |
+| SPY | 18.3% | 28.7% | -18.2% | 26.2% | 24.9% | 17.7% | 8.3% |
+
+What it says, and how sure it is:
+
+- **Against the average large stock**, the candidates did better by about half a point a month, and without the momentum rank a little more:
+  2.5 standard errors from 0, more than luck often makes. Cheapness did most of it; quality alone did nothing, and momentum alone little.
+- **Against SPY**, they did better by a third of a point a month, but that is less than one standard error: luck could well have made it. SPY
+  counts each company by its size, and the largest companies did best in these years, which no screen of cheap companies would have owned.
+- **They fell far less in 2022** (-6% against SPY's -18%), and lagged in 2020's rebound from the crash.
+- **The stocks that stopped trading** lowered the returns only a little (the candidates made 18.8% a year without them), since few companies over
+  $1 billion fail in a month; but the earliest years' are the least complete (FMP has none of the companies that stopped trading before 2021,
+  and the SEC's covers give only some of their tickers).
+- **Five rules were tried.** The best of five looks better than it is: 2.5 standard errors from the best of five is weaker than from one rule
+  chosen first.
+
+Left out of every screen, as data that can't be trusted: a stock the SEC has no share count of, then or now (mostly foreign companies, which the screen
+can't rank anyway, and a few that report their shares by class, such as Visa); one whose shares changed more than 4 times over; one that moved 5
+times over in a week of the year before; and one whose prices don't fit Schwab's 52-week range today. Every stock's prices start on the same week,
+so that the stocks that stopped trading, whose prices are older, don't have a momentum before the others. Costs and taxes are left out; a
+month's 30 stocks bought and sold each month would cost something. Read it as some evidence for cheapness, and no proof of the rest.
 
 ### A brief on a company
 

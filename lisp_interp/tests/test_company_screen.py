@@ -369,6 +369,8 @@ class TestScreenOfADayInThePast(ScreenTestCase):
         self.filed = {}
         self.splits = {}                        # (FMP's splits of each stock: none, unless a test gives some)
         self.delisted = []                      # (the rows of delisted_stocks: none, unless a test gives some)
+        for ticker in COMPANIES:                # (each company's shares, then and now: as many as its market value says)
+            self.shares(ticker, SHARES, SHARES)
         for target, name, fake in ((lisp_company_screen_history, "splits_of", lambda creds, ticker, who: self.splits.get(ticker, [])),
                                    (lisp_company_screen_prices, "rows_of", self.database_rows),
                                    (lisp_sec, "report_filing_days", lambda creds, first, last, who: self.filed)):
@@ -398,10 +400,17 @@ class TestScreenOfADayInThePast(ScreenTestCase):
         self.assertTrue(missing(self.rows_then()["W1"]["stopped trading"]), "one that trades")
         self.assertNotIn("OLD", self.rows_then("(date 2026 10 1)"), "after its last day")
 
+    def test_a_stock_that_no_longer_trades_has_no_older_prices_than_the_others(self):
+        self.gone("OLD", datetime.date(2026, 8, 24), "bought", 30.0)
+        oldest = min(self.weekly["W1"])
+        self.weekly["OLD"].update({oldest - back * WEEK: 20.0 for back in range(1, 60)})      # (a year more of prices than the others)
+        rows = self.rows_then("(date 2025 12 1)")                  # (the SEC has the shares then, and the others haven't a year of prices)
+        self.assertTrue(missing(rows["OLD"]["momentum %"]) and missing(rows["W1"]["momentum %"]), "neither has a year of prices")
+
     def test_a_stock_that_no_longer_trades_needs_the_secs_shares(self):
         self.gone("OLD", datetime.date(2026, 8, 24), "bought", 30.0)
-        self.frames[("WeightedAverageNumberOfDilutedSharesOutstanding", "CY2025Q4")].pop(COMPANIES["W6"][0])
-        self.frames[("WeightedAverageNumberOfDilutedSharesOutstanding", "CY2026Q3")].pop(COMPANIES["W6"][0])
+        for period in ("CY2025Q3", "CY2025Q4", "CY2026Q3"):
+            self.frames[("WeightedAverageNumberOfDilutedSharesOutstanding", period)].pop(COMPANIES["W6"][0])
         self.assertNotIn("OLD", self.rows_then())
 
     def rows_then(self, day=None):
@@ -430,7 +439,10 @@ class TestScreenOfADayInThePast(ScreenTestCase):
         self.assertAlmostEqual(row["price/earnings"], round(800 / (3 * 11 + 12), 2))
 
     def shares(self, ticker, then, now):
+        """The company's diluted shares: then, in the last quarters of 2025, and now, in the third quarter of 2026."""
         cik = COMPANIES[ticker][0]
+        self.frames.setdefault(("WeightedAverageNumberOfDilutedSharesOutstanding", "CY2025Q3"), {})[cik] = {
+            "cik": cik, "start": "2025-07-01", "end": "2025-09-30", "val": then}
         self.frames.setdefault(("WeightedAverageNumberOfDilutedSharesOutstanding", "CY2025Q4"), {})[cik] = {
             "cik": cik, "start": "2025-10-01", "end": "2025-12-31", "val": then}
         self.frames.setdefault(("WeightedAverageNumberOfDilutedSharesOutstanding", "CY2026Q3"), {})[cik] = {
@@ -439,12 +451,18 @@ class TestScreenOfADayInThePast(ScreenTestCase):
     def test_the_number_of_shares_then_allowing_for_splits(self):
         self.shares("W2", 16 * M, 20 * M)                       # (buybacks)
         self.shares("W3", 7 * M, 21 * M)                        # (split 3 for 1 in March 2026)
-        self.shares("W4", 2 * M, 20 * M)                        # (ten times as many, and no split: a mistake)
+        self.shares("W4", 2 * M, 20 * M)                        # (ten times as many, and no split: its value then can't be told)
         self.splits = {"W3": [(datetime.date(2026, 3, 2), 3.0)]}
         rows = self.rows_then()
         self.assertAlmostEqual(rows["W2"]["market cap ($M)"], 800 * 16 / 20)
         self.assertAlmostEqual(rows["W3"]["market cap ($M)"], 800, msg="the split's shares aren't new shares")
-        self.assertAlmostEqual(rows["W4"]["market cap ($M)"], 800)
+        self.assertNotIn("W4", rows)
+
+    def test_a_stock_without_the_secs_shares_is_left_out(self):
+        self.shares("W2", 16 * M, 20 * M)
+        for period in ("CY2025Q3", "CY2025Q4", "CY2026Q3"):
+            self.frames[("WeightedAverageNumberOfDilutedSharesOutstanding", period)].pop(COMPANIES["W2"][0])
+        self.assertNotIn("W2", self.rows_then())
 
     def test_without_fmps_splits_a_big_change_is_taken_for_a_split(self):
         self.shares("W2", 16 * M, 20 * M)
@@ -478,6 +496,15 @@ class TestScreenOfADayInThePast(ScreenTestCase):
         self.assertNotIn("W5", rows)
         for column in ("dollar volume a day", "analysts", "income check", "price/estimate"):
             self.assertTrue(missing(rows["W1"][column]), column)
+
+    def test_a_stock_whose_price_jumped_wildly_in_a_week_is_left_out(self):
+        jump = datetime.date(2026, 3, 2)
+        self.weekly["W1"] = {week: (close if week >= jump else close / 10) for week, close in self.weekly["W1"].items()}   # (a reverse split)
+        self.weekly["W2"] = {week: (close if week >= jump else close / 4) for week, close in self.weekly["W2"].items()}    # (four times: kept)
+        self.range = (1.0, 200.0)
+        rows = self.rows_then()
+        self.assertNotIn("W1", rows)
+        self.assertIn("W2", rows)
 
     def test_a_day_that_isnt_past(self):
         self.assertLispError('(company-screen-as-of "creds.json" (date 2026 12 14))', "isn't in the past")

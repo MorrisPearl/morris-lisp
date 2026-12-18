@@ -116,8 +116,10 @@ just the candidates: the rest are what they are compared with."
 ; How the choice did
 ; ---------------------------------------------------------------------------
 ; A stock's return from one saved screen to the next is what its price gained, plus its dividend yield for the days between.
-; If it split, its price alone would be wrong: the number of shares (the market value over the price) then jumps, and the
-; return is what the market value gained. Every stock chosen counts the same.
+; In screens that company-screen saved, the prices are as they traded, so a stock that split would have its price alone wrong:
+; the number of shares (the market value over the price) then jumps, and the return is what the market value gained. A screen
+; of a day in the past (company-screen-as-of, which has the column "stopped trading") has prices that allow for splits already,
+; and its market values are worked out from them, so there the price alone is right. Every stock chosen counts the same.
 ;
 ; A stock that stopped trading in between isn't in the next screen. A screen of a day in the past (company-screen-as-of, given
 ; delisted-stocks-update's table) says what became of it: its return is what a holder got for a share ("value when it stopped":
@@ -157,8 +159,10 @@ percent, with those that stopped trading in between (company-screens--ended-retu
          (price-growth (/ (table-column both "price_right") (table-column both "price")))
          (value-growth (/ (table-column both "market cap ($M)_right") (table-column both "market cap ($M)")))
          (share-growth (/ value-growth price-growth))
-         (split? (vector-or (vector> share-growth company-screens--split-factor)
-                            (vector< share-growth (/ 1 company-screens--split-factor))))
+         (split? (if (member "stopped trading" (table-column-names before))
+                     (make-vector (table-row-count both) 0)
+                     (vector-or (vector> share-growth company-screens--split-factor)
+                                (vector< share-growth (/ 1 company-screens--split-factor)))))
          (growth (vector-where split? value-growth price-growth))
          (dividends (* (table-column both "dividend yield %") (/ (days-between from to) company-screens--days-a-year))))
     (table-append (make-table "ticker" (table-column both "ticker")
