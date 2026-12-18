@@ -6,6 +6,7 @@ see COMPANIES.
 """
 
 import datetime
+import gzip
 import math
 import os
 import sqlite3
@@ -17,6 +18,7 @@ from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mo
 import lisp_company_screen as screen
 import lisp_company_screen_fmp
 import lisp_company_screen_prices
+import lisp_company_screen_history
 import lisp_financial_peers
 import lisp_schwab
 import lisp_sec
@@ -277,6 +279,11 @@ class TestWhatFmpSays(ScreenTestCase):
         self.assertEqual(usual[0], float(np.median(sizes[1:1 + screen.NEARBY_IN_SIZE])))   # (the smallest: only larger ones)
 
 
+def missing(value):
+    """Whether a cell of a table is empty: NaN, or '() in a column without numbers."""
+    return value is None or value is lisp_core.NIL or (isinstance(value, float) and math.isnan(value))
+
+
 MONDAY = datetime.date(2026, 12, 7)             # (the last whole week before December 14, 2026)
 WEEK = datetime.timedelta(days=7)
 
@@ -343,6 +350,176 @@ class TestReadingPricesFromTheDatabase(unittest.TestCase):
             found = lisp_company_screen_prices.price_facts(path, today, "company-screen")
         self.assertEqual(list(found), ["AAA"])
         self.assertAlmostEqual(found["AAA"].momentum, 49.6 / 44.8 - 1)
+
+
+class TestScreenOfADayInThePast(ScreenTestCase):
+    """It is December 14, 2026. A company not in EDGAR's index of filings (self.filed: none, unless a test gives some) has filed a quarter
+    52 days after it ended, and a year 97 days after: the screen as of June 1, 2026 knows 2025's year and the first quarter of 2026 (filed
+    May 22), and the screen as of May 15 knows only 2025's year."""
+
+    THEN = "(date 2026 6 1)"
+
+    def setUp(self):
+        super().setUp()
+        lisp_company_screen_history._today_cache.clear()
+        self.addCleanup(lisp_company_screen_history._today_cache.clear)
+        # every company's weekly closes: 40 to the end of May, and 50 since
+        self.weekly = {ticker: {MONDAY - back * WEEK: (50.0 if MONDAY - back * WEEK >= datetime.date(2026, 6, 1) else 40.0)
+                                for back in range(100)} for ticker in COMPANIES}
+        self.filed = {}
+        self.splits = {}                        # (FMP's splits of each stock: none, unless a test gives some)
+        self.delisted = []                      # (the rows of delisted_stocks: none, unless a test gives some)
+        for target, name, fake in ((lisp_company_screen_history, "splits_of", lambda creds, ticker, who: self.splits.get(ticker, [])),
+                                   (lisp_company_screen_prices, "rows_of", self.database_rows),
+                                   (lisp_sec, "report_filing_days", lambda creds, first, last, who: self.filed)):
+            patcher = mock.patch.object(target, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def database_rows(self, database, sql, parameters, who):
+        if "delisted_stocks" in sql:
+            return self.delisted
+        return [(ticker, week.isoformat(), close) for ticker, weeks in self.weekly.items() for week, close in weeks.items()]
+
+    def gone(self, ticker, last_day, ended, value):
+        """A stock that no longer trades, of the company with W6's SEC number (W6 is left out of the stocks that trade): its weekly closes
+        are 30 to its last day."""
+        cik = COMPANIES["W6"][0]
+        del self.weekly["W6"]
+        self.weekly[ticker] = {week: 30.0 for week in self.weekly["W1"] if week <= last_day}
+        self.shares("W6", 10 * M, 10 * M)
+        self.delisted = [(ticker, cik, "GONE INC", "Widgets", last_day.isoformat(), ended, value)]
+
+    def test_a_stock_that_no_longer_trades_is_in_the_screens_while_it_traded(self):
+        self.gone("OLD", datetime.date(2026, 8, 24), "bankrupt", 0.0)
+        row = self.rows_then()["OLD"]
+        self.assertAlmostEqual(row["market cap ($M)"], 10 * 30)                                # (its shares then, times its price)
+        self.assertEqual((str(row["stopped trading"]), str(row["how it ended"]), row["value when it stopped"]), ("2026-08-24", "bankrupt", 0.0))
+        self.assertTrue(missing(self.rows_then()["W1"]["stopped trading"]), "one that trades")
+        self.assertNotIn("OLD", self.rows_then("(date 2026 10 1)"), "after its last day")
+
+    def test_a_stock_that_no_longer_trades_needs_the_secs_shares(self):
+        self.gone("OLD", datetime.date(2026, 8, 24), "bought", 30.0)
+        self.frames[("WeightedAverageNumberOfDilutedSharesOutstanding", "CY2025Q4")].pop(COMPANIES["W6"][0])
+        self.frames[("WeightedAverageNumberOfDilutedSharesOutstanding", "CY2026Q3")].pop(COMPANIES["W6"][0])
+        self.assertNotIn("OLD", self.rows_then())
+
+    def rows_then(self, day=None):
+        table = self.run_lisp('(company-screen-as-of "creds.json" %s :dividends #f)' % (day or self.THEN))
+        columns = [(str(pair.car), pair.cdr.items) for pair in lisp_core.pairs_to_list(table)]
+        return {str(dict(columns)["ticker"][i]): {name: values[i] for name, values in columns} for i in range(len(columns[0][1]))}
+
+    def test_a_week_after_the_deadline_when_the_filings_arent_known(self):
+        self.assertAlmostEqual(self.rows_then()["W5"]["net income ($M)"], 3 * 13 + 14)         # (2025's year and 2026's first quarter)
+        self.assertAlmostEqual(self.rows_then("(date 2026 5 15)")["W5"]["net income ($M)"], 4 * 13)    # (2025's year alone)
+        self.assertAlmostEqual(self.rows()["W5"]["net income ($M)"], 13 + 3 * 14)              # (today: with all three quarters of 2026)
+        self.assertTrue(missing(self.rows_then("(date 2026 2 1)")["W5"]["net income ($M)"]), "2025's year wasn't filed yet")
+
+    def test_the_day_a_report_was_filed(self):
+        w5 = COMPANIES["W5"][0]
+        self.filed = {w5: [datetime.date(2026, 1, 20), datetime.date(2026, 6, 10)]}            # (the year early, and the quarter late)
+        self.assertAlmostEqual(self.rows_then("(date 2026 2 1)")["W5"]["net income ($M)"], 4 * 13)
+        self.assertAlmostEqual(self.rows_then()["W5"]["net income ($M)"], 4 * 13, msg="the first quarter's report was filed after June 1")
+        self.filed = {w5: [datetime.date(2026, 1, 20)]}
+        self.assertAlmostEqual(self.rows_then("(date 2026 6 2)")["W5"]["net income ($M)"], 4 * 13, msg="a company in the index that hasn't filed")
+
+    def test_the_price_and_market_value_then(self):
+        row = self.rows_then()["W4"]
+        self.assertEqual(row["price"], 40.0)                                                    # (the close of the week before)
+        self.assertAlmostEqual(row["market cap ($M)"], 1000 * 40 / 50)                         # (today's, moved by the price)
+        self.assertAlmostEqual(row["price/earnings"], round(800 / (3 * 11 + 12), 2))
+
+    def shares(self, ticker, then, now):
+        cik = COMPANIES[ticker][0]
+        self.frames.setdefault(("WeightedAverageNumberOfDilutedSharesOutstanding", "CY2025Q4"), {})[cik] = {
+            "cik": cik, "start": "2025-10-01", "end": "2025-12-31", "val": then}
+        self.frames.setdefault(("WeightedAverageNumberOfDilutedSharesOutstanding", "CY2026Q3"), {})[cik] = {
+            "cik": cik, "start": "2026-07-01", "end": "2026-09-30", "val": now}
+
+    def test_the_number_of_shares_then_allowing_for_splits(self):
+        self.shares("W2", 16 * M, 20 * M)                       # (buybacks)
+        self.shares("W3", 7 * M, 21 * M)                        # (split 3 for 1 in March 2026)
+        self.shares("W4", 2 * M, 20 * M)                        # (ten times as many, and no split: a mistake)
+        self.splits = {"W3": [(datetime.date(2026, 3, 2), 3.0)]}
+        rows = self.rows_then()
+        self.assertAlmostEqual(rows["W2"]["market cap ($M)"], 800 * 16 / 20)
+        self.assertAlmostEqual(rows["W3"]["market cap ($M)"], 800, msg="the split's shares aren't new shares")
+        self.assertAlmostEqual(rows["W4"]["market cap ($M)"], 800)
+
+    def test_without_fmps_splits_a_big_change_is_taken_for_a_split(self):
+        self.shares("W2", 16 * M, 20 * M)
+        self.shares("W3", 7 * M, 21 * M)
+        self.splits = {"W2": None, "W3": None}
+        rows = self.rows_then()
+        self.assertAlmostEqual(rows["W2"]["market cap ($M)"], 800 * 16 / 20)
+        self.assertAlmostEqual(rows["W3"]["market cap ($M)"], 800)
+
+    def test_a_split_the_prices_dont_allow_for(self):
+        # W1's closes: 80 to the end of April 2026, then 40 after a 2 for 1 split on May 4 that Schwab missed, and 50 from June
+        self.weekly["W1"] = {week: (80.0 if week < datetime.date(2026, 5, 4) else close) for week, close in self.weekly["W1"].items()}
+        self.splits = {"W1": [(datetime.date(2026, 5, 4), 2.0)]}
+        self.range = (10.0, 200.0)
+        row = self.rows_then()["W1"]
+        self.assertAlmostEqual(row["momentum %"], 0.0, msg="40 a year before, and 40 a month before")
+
+    def test_momentum_is_to_the_day(self):
+        self.weekly["W1"] = {MONDAY - back * WEEK: 100.0 - back / 2 for back in range(100)}
+        then = datetime.date(2026, 6, 1)
+        last_week = max(week for week in self.weekly["W1"] if week + datetime.timedelta(days=4) < then)
+        expected = self.weekly["W1"][last_week - 4 * WEEK] / self.weekly["W1"][last_week - 52 * WEEK] - 1
+        self.range = (40.0, 110.0)
+        self.assertAlmostEqual(self.rows_then()["W1"]["momentum %"], round(100 * expected, 2))
+
+    def test_what_cant_be_known_and_who_isnt_there(self):
+        del self.weekly["W6"]                                                                   # (no prices: not in it)
+        self.weekly["W5"] = {week: close for week, close in self.weekly["W5"].items() if week >= datetime.date(2026, 6, 1)}   # (not trading then)
+        rows = self.rows_then()
+        self.assertNotIn("W6", rows)
+        self.assertNotIn("W5", rows)
+        for column in ("dollar volume a day", "analysts", "income check", "price/estimate"):
+            self.assertTrue(missing(rows["W1"][column]), column)
+
+    def test_a_day_that_isnt_past(self):
+        self.assertLispError('(company-screen-as-of "creds.json" (date 2026 12 14))', "isn't in the past")
+
+    def test_the_dividends_of_the_year_before(self):
+        paid = [{"date": "2026-05-01", "adjDividend": 0.5}, {"date": "2025-11-01", "adjDividend": 0.5}, {"date": "2025-05-01", "adjDividend": 9.0},
+                {"date": "2026-06-15", "adjDividend": 9.0}]
+        with mock.patch.object(lisp_company_screen_history.lisp_fmp, "fmp_list", lambda creds, path, parameters, who: paid):
+            self.assertAlmostEqual(lisp_company_screen_history.dividend_yield("creds", "W1", datetime.date(2026, 6, 1), 40.0, "x"), 100 * 1.0 / 40)
+
+
+class TestMissedSplits(unittest.TestCase):
+
+    def test_only_a_move_like_the_splits_is_taken_for_it(self):
+        allow = lisp_company_screen_history.allow_for_missed_splits
+        weeks = [datetime.date(2026, 1, 5) + i * WEEK for i in range(4)]
+        missed = dict(zip(weeks, [100.0, 102.0, 51.0, 52.0]))                    # (2 for 1 on January 20)
+        split = [(datetime.date(2026, 1, 20), 2.0)]
+        self.assertEqual(list(allow(missed, split).values()), [50.0, 51.0, 51.0, 52.0])
+        allowed_for = dict(zip(weeks, [50.0, 51.0, 51.0, 52.0]))
+        self.assertEqual(allow(allowed_for, split), allowed_for, "Schwab's prices allow for it already")
+        self.assertEqual(allow(missed, [(datetime.date(2026, 1, 20), 1.05)]), missed, "a stock dividend isn't looked for")
+        reverse = dict(zip(weeks, [2.0, 2.1, 20.0, 21.0]))                       # (1 for 10)
+        self.assertEqual([round(v, 6) for v in allow(reverse, [(datetime.date(2026, 1, 20), 0.1)]).values()], [20.0, 21.0, 20.0, 21.0])
+
+
+class TestEdgarsIndex(unittest.TestCase):
+
+    def test_the_index_of_filings(self):
+        lines = ["Description: Master Index of EDGAR Dissemination Feed", "CIK|Company Name|Form Type|Date Filed|Filename", "-" * 40,
+                 "1750|AAR CORP|10-Q|2025-01-07|edgar/data/1750/a.txt", "1750|AAR CORP|8-K|2025-01-08|edgar/data/1750/b.txt",
+                 "1750|AAR CORP|10-Q/A|2025-02-01|edgar/data/1750/c.txt", "20|OTHER|10-K|2025-03-01|edgar/data/20/d.txt"]
+        asked = []
+
+        def fake_download(url, hours, headers, who):
+            asked.append((url, hours))
+            return gzip.compress("\n".join(lines).encode("latin-1"))
+        with mock.patch.object(lisp_sec.lisp_http, "download", fake_download), mock.patch.object(lisp_sec, "user_agent", lambda creds, who: "me"):
+            days = lisp_sec.report_filing_days("creds", datetime.date(2025, 2, 1), datetime.date(2025, 4, 1), "x")
+        self.assertEqual(days, {1750: [datetime.date(2025, 1, 7)] * 2, 20: [datetime.date(2025, 3, 1)] * 2})    # (the same index, twice)
+        self.assertEqual([url[-len("2025/QTR1/master.gz"):] for url, _ in asked], ["2025/QTR1/master.gz", "2025/QTR2/master.gz"])
+        self.assertEqual(asked[0][1], lisp_sec.FINISHED_INDEX_CACHE_HOURS)
 
 
 class TestReadingFmpFromTheDatabase(unittest.TestCase):

@@ -426,7 +426,7 @@
 ; checking the choice" in lisp_library_reference.md)
 (lazy-load "company_screens.lsp"
   company-screen-candidates save-company-screen saved-company-screens saved-company-screen company-screen-results
-  show-company-screen-results)
+  show-company-screen-results company-screen-backtest add-benchmark-returns)
 
 ; Which stocks have calls worth selling against their shares (see "Covered calls" in lisp_library_reference.md)
 (lazy-load "covered_calls.lsp"

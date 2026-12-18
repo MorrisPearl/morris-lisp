@@ -15,9 +15,10 @@ GOOD = {"ticker": "GOOD", "name": "GOOD INC", "market cap ($M)": 5000.0, "price"
 
 
 def stocks_table(*changes):
-    """A table of stocks, each GOOD but for the changes given."""
+    """A table of stocks, each GOOD but for the changes given (which may add columns: each row must have them)."""
     rows = [dict(GOOD, **change) for change in changes]
-    return table_from_tuples([tuple(row.values()) for row in rows], list(GOOD))
+    names = list(rows[0])
+    return table_from_tuples([tuple(row[name] for name in names) for row in rows], names)
 
 
 class ScreensTestCase(LispTestCase):
@@ -51,8 +52,8 @@ class TestCandidates(ScreensTestCase):
         self.assertEqual(self.column("(company-screen-candidates stocks :least-momentum-rank 0)", "ticker"), ["GOOD", "momentum rank"])
 
     def test_what_is_not_known(self):
-        optional = ("price/estimate", "free cash flow yield %", "net debt/EBITDA")
-        needed = ("price/earnings", "value rank", "quality rank", "momentum rank", "income check")
+        optional = ("price/estimate", "free cash flow yield %", "net debt/EBITDA", "dollar volume a day", "income check")
+        needed = ("price/earnings", "value rank", "quality rank", "momentum rank")
         self.define("stocks", stocks_table(*[{"ticker": column, column: NAN} for column in optional + needed]))
         self.assertEqual(self.column("(company-screen-candidates stocks)", "ticker"), list(optional))
 
@@ -93,6 +94,21 @@ class TestSavedScreens(ScreensTestCase):
                             ':among (lambda (s) (table-where s "ticker" "DEAR")))')
             self.assertAlmostEqual(self.column(all_the_same, "difference %")[0], 0.0)
 
+    def test_a_stock_that_stopped_trading_counts_at_what_its_holders_got(self):
+        def ended(ticker, stopped, how, value):
+            return {"ticker": ticker, "stopped trading": stopped, "how it ended": how, "value when it stopped": value}
+        live = {"stopped trading": None, "how it ended": None, "value when it stopped": NAN}
+        with in_a_temporary_folder():
+            self.save("2026-01-01", dict(live), ended("BUST", "2026-01-20", "bankrupt", 0.0),
+                      ended("BOUGHT", "2026-01-15", "bought", 130.0), ended("LATER", "2026-05-01", "other", 70.0),
+                      dict(live, ticker="DEAR", **{"price/earnings": 50.0}))
+            self.save("2026-02-01", dict(live, price=110.0, **{"market cap ($M)": 5500.0}), dict(live, ticker="LATER"),
+                      dict(live, ticker="DEAR", **{"price/earnings": 50.0}))
+            self.run_lisp('(define results (company-screen-results "screens.db"))')
+            self.assertEqual((self.column("results", "chosen"), self.column("results", "gone")), ([4], [0]))
+            self.assertAlmostEqual(self.column("results", "chosen return %")[0], (10 - 100 + 30 + 0) / 4)
+            self.assertAlmostEqual(self.column("results", "all return %")[0], (10 - 100 + 30 + 0 + 0) / 5)
+
     def test_periods_are_compounded(self):
         with in_a_temporary_folder():
             for day, price in (("2026-01-01", 100.0), ("2026-02-01", 110.0), ("2026-03-01", 121.0)):
@@ -100,10 +116,69 @@ class TestSavedScreens(ScreensTestCase):
             self.assertIn("Over 2 periods, the stocks chosen made 21.0%",
                           self.shown_by('(show-company-screen-results (company-screen-results "screens.db"))'))
 
+    def test_how_sure_the_difference_is(self):
+        with in_a_temporary_folder():
+            for day, chosen, others in (("2026-01-01", 100.0, 100.0), ("2026-02-01", 110.0, 100.0), ("2026-03-01", 99.0, 100.0),
+                                        ("2026-04-01", 108.9, 100.0)):
+                self.save(day, {"price": chosen, "market cap ($M)": 50 * chosen},
+                          {"ticker": "DEAR", "price/earnings": 50.0, "price": others, "market cap ($M)": 50 * others})
+            shown = self.shown_by('(show-company-screen-results (company-screen-results "screens.db"))')
+        # The chosen made 10, -10 and 10 points more than the average of both, which is half of what they made
+        self.assertIn("On average the chosen did +1.67 points a period better, give or take 3.33 (a standard error): 0.5 standard errors from 0, "
+                      "which luck alone could well make", shown)
+
     def test_one_screen_is_not_enough(self):
         with in_a_temporary_folder():
             self.save("2026-12-16", {})
             self.assertLispError('(company-screen-results "screens.db")', "there must be two saved screens or more")
+
+
+class TestBacktest(ScreensTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.made = []
+        self.define("company-screen-as-of", self.fake_screen)
+        self.define("today", lambda: self.run_lisp("(date 2025 3 15)"))
+
+    def fake_screen(self, creds, day, *options):
+        """The screen of a day: GOOD at 100, then 1% more each month."""
+        self.made.append(str(day))
+        months = (day.date.year - 2024) * 12 + day.date.month - 12
+        return stocks_table({"price": 100.0 * 1.01 ** months, "market cap ($M)": 5000.0 * 1.01 ** months})
+
+    def test_a_screen_for_the_first_of_each_month_and_none_twice(self):
+        with in_a_temporary_folder():
+            self.run_lisp('(company-screen-backtest "creds" "past.db" :from (date 2024 12 1) :to (date 2025 2 1))')
+            self.assertEqual(self.made, ["2024-12-01", "2025-01-01", "2025-02-01"])
+            days = self.column('(company-screen-backtest "creds" "past.db")', "day")
+            self.assertEqual(days, ["2024-12-01", "2025-01-01", "2025-02-01", "2025-03-01"])
+            self.assertEqual(self.made[3:], ["2025-03-01"], "only the day not saved yet, and none after today")
+            self.assertEqual([round(r, 6) for r in self.column('(company-screen-results "past.db")', "chosen return %")], [1.0, 1.0, 1.0])
+
+    def test_the_database_is_passed_on(self):
+        given = []
+        self.define("company-screen-as-of", lambda creds, day, *options: given.append([str(o) for o in options]) or stocks_table({}))
+        with in_a_temporary_folder():
+            self.run_lisp('(company-screen-backtest "creds" "past.db" :from (date 2025 3 1) :database "prices.db")')
+        self.assertEqual(given, [[":least-market-cap", "300000000.0", ":dividends", "True", ":database", "prices.db"]])
+
+    def test_every_few_months(self):
+        with in_a_temporary_folder():
+            self.run_lisp('(company-screen-backtest "creds" "past.db" :from (date 2024 12 20) :months 2)')
+        self.assertEqual(self.made, ["2024-12-01", "2025-02-01"])
+
+    def test_the_benchmark(self):
+        prices = table_from_tuples([("2024-11-29", 100.0), ("2024-12-02", 101.0), ("2024-12-31", 110.0), ("2025-01-02", 120.0),
+                                    ("2025-01-31", 121.0)], ["date", "close"])
+        dividends = table_from_tuples([("2024-12-15", 1.0), ("2025-02-01", 5.0)], ["ex-date", "amount"])
+        self.define("fmp-prices", lambda creds, symbol, *options: prices)
+        self.define("fmp-dividends", lambda creds, symbol: dividends)
+        with in_a_temporary_folder():
+            self.run_lisp('(company-screen-backtest "creds" "past.db" :from (date 2024 12 1) :to (date 2025 2 1))')
+            self.run_lisp('(define results (add-benchmark-returns (company-screen-results "past.db") "creds" "SPY"))')
+            self.assertEqual([round(r, 6) for r in self.column("results", "SPY return %")], [11.0, 10.0])     # (110 + 1 over 100; 121 over 110)
+            self.assertIn("and SPY 22.1%", self.shown_by("(show-company-screen-results results)"))
 
 
 TODAY, EXPIRATION = "2026-12-16", "2027-01-15"

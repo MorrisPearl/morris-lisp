@@ -108,6 +108,12 @@ from lisp_tables import table_from_tuples
 MILLION = 1e6
 QUARTERS_PER_YEAR = 4
 QUARTERS_READ = 9                       # the quarter it is now, and the two years before: each quarter and the same a year before
+YEARS_READ = 2                          # the calendar years whose frames are read: this one and the one before
+# As of a day in the past, when a company's report of a period is not in EDGAR's index: the latest a company may file it, and a week more
+QUARTER_DEADLINE = datetime.timedelta(days=45)
+YEAR_DEADLINE = datetime.timedelta(days=90)     # (a balance sheet's report isn't known: it is taken to be a year's)
+DEADLINE_SLACK = datetime.timedelta(days=7)
+DAYS_IN_A_QUARTER_AT_MOST = 100
 BALANCE_QUARTERS_READ = 5               # a company whose latest balance sheet is older than these has none here (a year of them)
 FUNDAMENTALS_AT_ONCE = 200              # how many symbols are asked of Schwab in one request: its fundamental data,
 QUOTES_AT_ONCE = 500                    # and its quotes
@@ -168,11 +174,40 @@ def today():
     return datetime.date.today()
 
 
-def calendar_quarters(count):
-    """The calendar quarters, from the one it is now back, as (year, quarter)."""
-    now = today()
-    index = now.year * QUARTERS_PER_YEAR + (now.month - 1) // 3
-    return [((index - i) // QUARTERS_PER_YEAR, (index - i) % QUARTERS_PER_YEAR + 1) for i in range(count)]
+class AsOf:
+    """The day the figures are of, and what had been filed by then. Today, everything the SEC has. A day in the past
+    (company-screen-as-of, in lisp_company_screen_history.py): only the periods whose report had been filed before the day, and more
+    years are read, since the latest whole one is older. filing_days is {cik: [day, ...]}, the days each company filed its quarterly
+    and annual reports (lisp_sec.report_filing_days); a period's figures are known from the first of them after it ended. For a
+    company with none, they are known a week after the deadline for its report: 45 days after a quarter, 90 after a year."""
+
+    def __init__(self, day=None, filing_days=None):
+        self.past = day is not None
+        self.day = day or today()
+        self.filing_days = filing_days or {}
+        self.years_read = YEARS_READ + 1 if self.past else YEARS_READ
+
+    def known(self, amount, cik):
+        """Whether the company's amount had been filed before the day."""
+        return not self.past or self.filed_on(amount, cik) < self.day
+
+    def filed_on(self, amount, cik):
+        """The day the report with the amount was filed, or if the company's filings aren't known, a week after its deadline; for a
+        report not filed yet, a day after all of them."""
+        if cik in self.filing_days:
+            return next((filed for filed in self.filing_days[cik] if filed > amount.end), datetime.date.max)
+        a_year = amount.start is None or (amount.end - amount.start).days > DAYS_IN_A_QUARTER_AT_MOST
+        return amount.end + (YEAR_DEADLINE if a_year else QUARTER_DEADLINE) + DEADLINE_SLACK
+
+    def calendar_quarters(self, count):
+        """The calendar quarters, from the day's back, as (year, quarter)."""
+        index = self.day.year * QUARTERS_PER_YEAR + (self.day.month - 1) // 3
+        return [((index - i) // QUARTERS_PER_YEAR, (index - i) % QUARTERS_PER_YEAR + 1) for i in range(count)]
+
+    def year_periods(self):
+        """The calendar years whose frames have companies' latest fiscal years: the day's, and the one before (and the one before
+        that, for a day in the past)."""
+        return ["CY%d" % (self.day.year - back) for back in range(self.years_read)]
 
 
 def concepts_of(key):
@@ -193,12 +228,14 @@ class Amount:
         self.end = lisp_sec.to_date(record["end"])
 
 
-def amounts_by_company(credentials_path, concept, periods, who):
-    """A concept's amounts in each of the periods (such as "CY2025"): {cik: [Amount, ...]}, latest first."""
+def amounts_by_company(credentials_path, concept, periods, who, as_of, unit="USD"):
+    """A concept's amounts in each of the periods (such as "CY2025"), those known as of the day: {cik: [Amount, ...]}, latest first."""
     found = {}
     for period in periods:
-        for cik, record in lisp_sec.frame(credentials_path, concept, period, who).items():
-            found.setdefault(cik, []).append(Amount(record))
+        for cik, record in lisp_sec.frame(credentials_path, concept, period, who, unit=unit).items():
+            amount = Amount(record)
+            if as_of.known(amount, cik):
+                found.setdefault(cik, []).append(amount)
     for amounts in found.values():
         amounts.sort(key=lambda amount: amount.end, reverse=True)
     return found
@@ -241,38 +278,33 @@ def latest_of(found_by_concept):
     return latest
 
 
-def four_quarter_line(credentials_path, key, who):
+def four_quarter_line(credentials_path, key, who, as_of):
     """A line over the last four quarters, for every company: {cik: (value, end)}."""
-    quarters = ["CY%dQ%d" % quarter for quarter in calendar_quarters(QUARTERS_READ)]
+    quarters = ["CY%dQ%d" % quarter for quarter in as_of.calendar_quarters(QUARTERS_READ)]
     found_by_concept = []
     for concept in concepts_of(key):
-        years = amounts_by_company(credentials_path, concept, year_periods(), who)
+        years = amounts_by_company(credentials_path, concept, as_of.year_periods(), who, as_of)
         if not years:
             continue
-        by_quarter = amounts_by_company(credentials_path, concept, quarters, who)
+        by_quarter = amounts_by_company(credentials_path, concept, quarters, who, as_of)
         sums = {cik: last_four_quarters(amounts, by_quarter.get(cik, [])) for cik, amounts in years.items()}
         found_by_concept.append({cik: found for cik, found in sums.items() if found is not None})
     return latest_of(found_by_concept)
 
 
-def year_periods():
-    """The calendar years whose frames have companies' latest fiscal years: this one, and the one before."""
-    return ["CY%d" % today().year, "CY%d" % (today().year - 1)]
-
-
-def year_line(credentials_path, key, who):
+def year_line(credentials_path, key, who, as_of):
     """A line of the latest fiscal year, for every company: {cik: (value, end)}."""
     return latest_of([{cik: (amounts[0].value, amounts[0].end) for cik, amounts in
-                       amounts_by_company(credentials_path, concept, year_periods(), who).items()}
+                       amounts_by_company(credentials_path, concept, as_of.year_periods(), who, as_of).items()}
                       for concept in concepts_of(key)])
 
 
-def balance_lines(credentials_path, who):
+def balance_lines(credentials_path, who, as_of):
     """The lines of every company's latest balance sheet: {cik: {key: value, "end": day}}. Each line is at the day of the latest
     total assets, under the first of its concepts that has it then; a line the company hasn't then is left out. But the debt is
     at the latest day that has long-term debt: some companies, such as Caterpillar, give it only at the end of the year."""
-    periods = ["CY%dQ%dI" % quarter for quarter in calendar_quarters(BALANCE_QUARTERS_READ)]
-    amounts = {key: [amounts_by_company(credentials_path, concept, periods, who) for concept in concepts_of(key)]
+    periods = ["CY%dQ%dI" % quarter for quarter in as_of.calendar_quarters(BALANCE_QUARTERS_READ)]
+    amounts = {key: [amounts_by_company(credentials_path, concept, periods, who, as_of) for concept in concepts_of(key)]
                for key in BALANCE_LINES}
     sheets = {}
     for cik, assets in amounts["total-assets"][0].items():
@@ -291,15 +323,17 @@ def balance_lines(credentials_path, who):
 
 class SecFigures:
     """What the SEC has for every company: the lines over the last four quarters, of the latest fiscal year, and of the latest
-    balance sheet. `cik_of`: each ticker's company, the ticker as the database writes it (BRK.B)."""
+    balance sheet, as of a day (AsOf: today, unless another is given). `cik_of`: each ticker's company, the ticker as the database
+    writes it (BRK.B)."""
 
-    def __init__(self, credentials_path, who):
+    def __init__(self, credentials_path, who, as_of=None):
+        as_of = as_of or AsOf()
         listed = lisp_sec.sec_download(lisp_sec.TICKERS_EXCHANGE_URL, credentials_path, who)
         rows = [dict(zip(listed["fields"], row)) for row in listed["data"]]
         self.cik_of = {str(row["ticker"]).replace("-", "."): int(row["cik"]) for row in rows}
-        self.flows = {key: four_quarter_line(credentials_path, key, who) for key in FOUR_QUARTER_LINES}
-        self.years = {key: year_line(credentials_path, key, who) for key in YEAR_LINES}
-        self.balances = balance_lines(credentials_path, who)
+        self.flows = {key: four_quarter_line(credentials_path, key, who, as_of) for key in FOUR_QUARTER_LINES}
+        self.years = {key: year_line(credentials_path, key, who, as_of) for key in YEAR_LINES}
+        self.balances = balance_lines(credentials_path, who, as_of)
 
     def flow(self, cik, key):
         """A line over the last four quarters, or None. One that ends long before the company's net income does is of years ago, when
@@ -380,7 +414,7 @@ def estimated_debt(fundamental, equity, leases, interest, assets):
 class Company:
     """One stock's row: its names, and what Schwab and the SEC have for it, as numbers (None for what is missing)."""
 
-    def __init__(self, ticker, industry, fundamental, answer, sec, fmp=None, prices=None, momentum_rank=None):
+    def __init__(self, ticker, industry, fundamental, answer, sec, fmp=None, prices=None, momentum_rank=None, cik=None):
         quote, reference = answer["quote"], answer.get("reference") or {}
         self.ticker, self.industry = ticker, industry
         self.fmp = fmp                          # what FMP says of it (lisp_company_screen_fmp.StockFacts), or None if the database doesn't say
@@ -396,7 +430,7 @@ class Company:
         # (Schwab's market value is at the last close: it is moved with the price since)
         value_at_close = positive(fundamental.get("marketCap"))
         self.market_value = value_at_close * self.price / close if value_at_close and self.price and close else value_at_close
-        self.cik = sec.cik_of.get(ticker)
+        self.cik = cik or sec.cik_of.get(ticker)       # (a stock that no longer trades isn't in the SEC's list: its number is given)
         self.income_to = sec.income_to(self.cik)
         self.net_income = sec.flow(self.cik, "net-income")
         self.revenue = None if industry in BANK_INDUSTRIES else sec.flow(self.cik, "revenue")

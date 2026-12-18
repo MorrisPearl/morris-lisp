@@ -4116,8 +4116,9 @@ The companies that are cheap, good, and rising, a few dozen of them: a place to 
 | `:least-free-cash-flow-yield` | 4 | percent |
 | `:most-net-debt-to-ebitda` | 3 | |
 
-It also asks that the income check be 1. The last three rows' limits on next year's estimate, free cash flow, and debt count only where they are known: a bank
-has no free cash flow here, and an empty cell doesn't leave it out.
+It also leaves out a company that fails the income check. The limits on next year's estimate, free cash flow, debt, and the dollars traded, and the income
+check, count only where they are known: a bank has no free cash flow here, and a screen of a day in the past (below) has no estimates, volume, or income
+check, so an empty cell doesn't leave a company out.
 
 #### `(save-company-screen stocks path [:day d])`
 Keeps the table in a SQLite file, as the screen of today (or `:day`); a second one on a day replaces the first. Save the whole screen, not just the
@@ -4140,9 +4141,104 @@ The returns are averages, each stock counting the same: the price's gain and the
 of shares changed by 30% or more is taken to have split, and its return is of its market value. Costs and taxes are left out, and so are the stocks that
 are gone, which were bought by another company, mostly, or failed: look at what became of them.
 
+`show-company-screen-results` says what the periods come to, and how sure that is: the average difference a period, and its standard error (how much
+that average would vary from one run of luck to another). An average less than two standard errors from 0 is one that luck alone could well have made.
+
 **Why save them at all.** It is easy to find a rule that would have worked in the past, by trying rules until one does, and a screen of today's companies
 tested on old prices leaves out the ones that failed. A saved screen has only what was known on its day. It takes patience: with returns as uneven
 as stocks' are, two years of months only begins to tell skill from luck.
+
+#### Screens of days in the past: `company-screen-backtest`
+Until there are years of saved screens, the screens of past days can be made again, from what was known then, and tested the same way:
+
+<!-- not run by the tests: it needs a Schwab sign-in, and takes most of an hour the first time -->
+```lisp
+(company-screen-backtest creds "past.db")                  ; the first of each month, from January 2025 to now
+(define results (add-benchmark-returns (company-screen-results "past.db") creds "SPY"))
+(show-company-screen-results results)
+(show-company-screen-results (company-screen-results "past.db" :choose (lambda (screen) (company-screen-candidates screen :least-momentum-rank 0))))
+```
+
+`(company-screen-backtest creds path [:from d :to d :months 1 :least-market-cap 300e6 :dividends #t :database db])` saves in the file the screen of the first day of
+every `:months`-th month from `:from` (January 1, 2025, the first such day with a year of weekly prices before it, for momentum) to `:to` (today), as
+`(company-screen-as-of creds day)` makes it. A day already in the file is skipped, so a stopped run carries on. The first run takes a few minutes a
+screen, and about 15 more for the dividends and the splits; another the same day, much less. (EDGAR's index of the filings of a quarter that is over is kept for a year.)
+
+The database on Cloudflare has three years of weekly prices, so its screens begin in January 2025. To go further back, make a database of your own with
+more years of them, and give it as `:database`; the SEC's figures go back to about 2010:
+
+<!-- not run by the tests: it asks Schwab for every stock's prices, an hour and a half -->
+```lisp
+(with-sqlite (conn "price_history.db")
+  (sqlite-write-table conn "ticker_industry" (sqlite-query (sqlite-open (cloud-database creds)) "SELECT ticker, industry FROM ticker_industry") 'replace))
+(stock-prices-update creds "price_history.db" :years 8)
+(delisted-stocks-update creds "price_history.db")
+(company-screen-backtest creds "past.db" :from (date 2019 1 1) :database "price_history.db")
+``` `(add-benchmark-returns results creds "SPY")` adds a column of what
+a fund returned in each period, dividends and all, and `show-company-screen-results` compounds it with the rest.
+
+`(company-screen-as-of creds date [:least-market-cap m :dividends #t :database path])` is the table `company-screen` would have made on the day, from
+what was known then:
+
+| | As of the day |
+|---|---|
+| The SEC's figures | Only the periods whose report had been filed before it: a period is known from the first quarterly or annual report (10-Q, 10-K, 20-F, 40-F) the company filed after it ended, by EDGAR's index of every filing. For a company not in the index, from a week after the deadline: 52 days after a quarter, 97 after a year |
+| The price | The close of the last week that ended before it, from the database's weekly prices |
+| The market value | Today's, moved by the price since, and by the change in the number of shares: the SEC's diluted shares then and now, allowing for the splits between, as Financial Modeling Prep lists them. A change of more than 4 times is taken for a mistake and not counted; so is one of more than a third, for a stock FMP has no splits for |
+| Splits Schwab missed | When a week's move is about what a split FMP lists would make it, the prices before it are put on the footing of the shares after it, as the updater on Cloudflare does for its last three years |
+| Momentum and volatility | As `company-screen` has them, to the day |
+| The dividend yield | The dividends of the year before it (Financial Modeling Prep's), over the price |
+| Analysts, the next earnings, the volume, gross margin, current ratio, beta, the income check | Empty: there is no record of them then |
+
+**The stocks that no longer trade.** The database has prices only for the stocks that trade now. A test of those alone leaves out every
+company that failed since, and every one that was bought, so its returns are of survivors, better than anyone could have had.
+`(delisted-stocks-update creds path [:from d])` finds the others, and keeps them in the same SQLite file as the longer prices (below), where
+`company-screen-as-of` finds them:
+
+1. **Who.** Every company that filed a quarterly or annual report since `:from` (January 1, 2018), by EDGAR's index, that isn't in the SEC's list of
+   companies whose stock trades today.
+2. **Which were stocks.** Financial Modeling Prep's profile of each, found by its SEC number: kept if its stock was on the New York Stock Exchange,
+   Nasdaq, or the American Stock Exchange and no longer trades, and it wasn't a blank-check company, an ETF, or a fund. One whose old ticker has since been
+   given to a stock in the database's list is left out.
+3. **Its prices** (FMP's, to its last day, as weekly closes) and **its industry**: the one the database's list gives most often to today's companies in
+   the same FMP industry.
+4. **How it ended**, from its 8-Ks of the year before and after its last day:
+
+| `how it ended` | Because | `value when it stopped` |
+|---|---|---|
+| `bankrupt` | It reported a bankruptcy (item 1.03) | 0: shareholders mostly get nothing |
+| `bought` | It reported a change in control (item 5.01) | Its last price, about what the buyer paid |
+| `other` | Neither: dropped by its exchange, gone private, or stopped reporting | 70% of its last price: such stocks have lost about 30% more after leaving an exchange, on average (Shumway, 1997) |
+
+A screen of a day in the past then has each of them that still traded on the day, valued at the SEC's shares times its price, with those three
+columns, which are hindsight, and not for choosing. `company-screen-results` counts a chosen stock that stopped trading at what its holders got.
+The endings are rough: a company that sold its business and paid its shareholders out comes out as `other`, and so is counted at 70% of its price.
+The first run of `delisted-stocks-update` takes an hour or more (some thousands of companies to look up), and a stopped one carries on.
+
+**What else makes such a test look better than it was.**
+- **Restated figures.** The SEC's frames have each figure as it was last filed: one a company restated later is the new one.
+- **Today's industries**, by which the ranks are worked out.
+- **Rules fitted to the past.** Every rule tried on the same two years makes the best of them look better than it is. Choose the rule first,
+  and try few.
+
+A stock whose weekly prices don't fit Schwab's range of the last 52 weeks today, because of a split they don't allow for, is left out.
+
+**What it found, run on December 18, 2026.** The screens of the first of each month from January 2025 to December 2026, 23 months, each choice held a
+month, every stock counting the same, compared with every stock over $1 billion (equally weighted, as the chosen are) and with SPY (dividends included):
+
+| Chosen | Stocks | Made | Better a month than all over $1 billion | Better a month than SPY |
+|---|---|---|---|---|
+| `company-screen-candidates`: cheap, good, and rising | about 31 | 43.4% | +0.81 points (standard error 0.73) | +0.52 (0.77) |
+| The candidates without the momentum rank | about 59 | 45.6% | +0.87 (0.50) | +0.58 (0.65) |
+| Value rank 80 or more | about 341 | 32.2% | +0.44 (0.38) | +0.16 (0.62) |
+| Quality rank 80 or more | about 210 | 21.5% | +0.08 (0.27) | -0.20 (0.49) |
+| Momentum rank 80 or more | about 473 | 22.6% | +0.22 (0.68) | -0.07 (0.63) |
+| Every stock over $1 billion | about 2,165 | 19.1% | | |
+
+SPY made 27.5%. The candidates did best, and most of it came from cheapness; quality alone and momentum alone did little, and leaving momentum out
+did as well. But none of the differences is two standard errors from 0: 23 months can't tell this much skill from luck, and every one of these returns
+is of survivors. The stocks over $1 billion, each counting the same, did worse than SPY, which counts each by its size and so had more of the very
+largest companies, which did best. Read it as no evidence against the screen, not as proof that it works.
 
 ### A brief on a company
 
