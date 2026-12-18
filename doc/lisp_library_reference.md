@@ -9,8 +9,7 @@ programming, and stratification), dates and cash flows, and investments
 maps. Yield curves, and simulated paths of interest rates and of investment
 prices, are in their own manual, [lisp_paths_manual.md](lisp_paths_manual.md), regression in
 [lisp_regression_manual.md](lisp_regression_manual.md), baseball (`lib/baseball.lsp`)
-in [lisp_baseball_manual.md](lisp_baseball_manual.md), and macroeconomic models (Dynare)
-in [lisp_macro_models_manual.md](lisp_macro_models_manual.md). Most are builtins,
+in [lisp_baseball_manual.md](lisp_baseball_manual.md). Most are builtins,
 written in Python; the rest are libraries in `lib/`, written in Lisp.
 
 The language itself, and the general builtins these all work with --
@@ -468,7 +467,7 @@ Any concepts, laid out as `sec-financials` lays out the statements: a row per pe
 `fiscal-period`) and a column for each concept, named as the concept is. A balance (a value at a moment, such as `"Assets"`) is its value at
 the end of the period; a flow (such as `"Revenues"`) is its value for the period, worked out for a fourth quarter from the year less the
 nine months, as for the statements. A period or a concept the company has no value for is missing. `concepts` is a list of names as
-`sec-concepts` gives them, or one name. `vendor-financing`, in the macroeconomic models manual, is built on it.
+`sec-concepts` gives them, or one name. `vendor-financing`, below, is built on it.
 
 ```lisp
 (sec-values creds "NVDA" '("Revenues" "EquitySecuritiesFvNi") :period "quarterly" :count 4)
@@ -485,6 +484,42 @@ A hash table with the company's `"name"` and `"cik"`.
 `examples/sec_example.lsp` shows the three statements for Apple, quarters
 for Microsoft, margins and returns for three companies, and every annual
 EPS figure Coca-Cola has filed.
+
+#### Vendor financing: `(vendor-financing creds ticker [:count 8])`
+
+(In `lib/vendor_financing.lsp`.) How much of a company's sales its own money pays for. Much of the building of data centers for artificial
+intelligence is paid for with borrowed money: Oracle's bonds, private-credit funds that lend against data centers and chips, and the chip
+makers themselves. `vendor-financing` shows the last, for any company, from what it reports to the SEC: the stakes it buys in other companies (often its customers), the gains it books when they rise, and the debts of others
+it guarantees, beside its revenue (billions of dollars):
+
+```lisp
+(vendor-financing creds "NVDA")
+```
+
+For Nvidia, in the quarters to July 2026 (its fiscal year 2027 starts at the end of January 2026):
+
+| Quarter ending | Revenue | Private stakes | Public stakes | New money in stakes | Per dollar of sales | Gains on stakes | Share of pretax income | Guarantees |
+|---|---|---|---|---|---|---|---|---|
+| 2025-10-26 | 57.0 | 8.2 | | | | 1.4 | 4% | 0.9 |
+| 2026-01-25 | 68.1 | 22.3 | 12.9 | | | 5.5 | 11% | |
+| 2026-04-26 | 81.6 | 42.3 | 30.2 | 21.5 | 26 cents | 15.9 | 23% | |
+| 2026-07-26 | 96.2 | 47.9 | 42.8 | 10.3 | 11 cents | 7.8 | 11% | 108.5 |
+
+So, in the first half of its fiscal year 2027, Nvidia put about 18 cents into stakes in other companies for each dollar of its sales,
+and the rise in the value of those stakes was 11% to 23% of its income before taxes. Its 10-Q for that quarter (`sec-filings`,
+`sec-filing-text`) says more than the numbers do:
+
+- The stakes are "in AI model makers, infrastructure financiers, and other private companies": $99 billion in all, with $25 billion more
+  committed. Not all of them are customers (a stake in Intel is not a purchase of Nvidia's chips), so 18 cents is an upper limit on the
+  part of its sales paid for with its own money, and a rough one: a customer that gets money from Nvidia also gets it from others.
+- It guarantees $108.5 billion of others' obligations, $105 billion of it for leases of data centers being built in Ohio for OpenAI, under
+  which Nvidia pays the landlord if OpenAI doesn't. These begin as the buildings are finished, from 2028.
+- It has agreed to buy $36 billion of computing over about six years from "AI clouds" that buy its chips, if they can't sell it to others.
+- It gives some customers up to a year to pay.
+
+This is vendor financing, the same thing the makers of telecom equipment (Lucent, Nortel) did for their customers in the late 1990s.
+It means two things: if its customers fail, the chip maker's own shares fall with theirs (it owns their shares and stands behind their
+leases); and the gains on its stakes, a fifth of its income in one quarter, are profits that a fall in its customers' value would take back.
 
 ### SEC filings: what companies write
 

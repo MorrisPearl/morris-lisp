@@ -8,8 +8,7 @@
 ;   (vendor-financing creds "NVDA" :count 12)    ... for the last twelve quarters
 ;
 ; The SEC's data say how much a company holds in other companies' shares, not which of those companies are its customers: the filing's
-; notes say that (sec-filings and sec-filing-text read them). doc/lisp_macro_models_manual.md, "A shock to the AI companies", uses it for
-; Nvidia.
+; notes say that (sec-filings and sec-filing-text read them). "Vendor financing", in lisp_library_reference.md, shows it for Nvidia.
 
 ; The concepts read, from the US-GAAP list. Companies don't all use them: a column a company has no value for is missing.
 (define vendor-financing-concepts

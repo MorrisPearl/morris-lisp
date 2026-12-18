@@ -12,7 +12,7 @@ file. **Requires `numpy`**; everything else (ipykernel, matplotlib, pandas, the
 tastytrade package) is needed only for the features that use it. The code
 is meant to be read: "How the code is organized" says which file has what.
 
-There are ten documents. **This one is the language**: its syntax, special
+There are nine documents. **This one is the language**: its syntax, special
 forms and macros, and the general builtins -- numbers, lists, strings, hash
 tables, vectors and statistics, tables, dates, charts, input and output,
 and the debugger. **The library manual,
@@ -28,8 +28,7 @@ and of investment prices, are in [lisp_paths_manual.md](lisp_paths_manual.md); s
 deals in [lisp_cmo_manual.md](lisp_cmo_manual.md); regression in
 [lisp_regression_manual.md](lisp_regression_manual.md); baseball, in
 [lisp_baseball_manual.md](lisp_baseball_manual.md); forecasting questions in
-[lisp_forecasting_manual.md](lisp_forecasting_manual.md); macroeconomic models, run with Dynare, in
-[lisp_macro_models_manual.md](lisp_macro_models_manual.md); and which agency publishes what data, and
+[lisp_forecasting_manual.md](lisp_forecasting_manual.md); and which agency publishes what data, and
 which function gets it, in [economic_data_guide.md](economic_data_guide.md).
 
 This document aims to cover **every builtin and special form** of the
@@ -6911,7 +6910,6 @@ The Python files:
 | `lisp_factors.py` | `fama-french-factors`: the Fama-French factors, from Kenneth French's data library |
 | `lisp_fred.py` | `fred-table` (downloads from FRED, through `lisp_http.py`) |
 | `lisp_nyfed.py` | `nyfed-rates`, `nyfed-rate-details`: the New York Fed's SOFR, EFFR, and other reference rates |
-| `lisp_dynare.py` | `dynare-run`: macroeconomic models, run by Dynare under GNU Octave (see [lisp_macro_models_manual.md](lisp_macro_models_manual.md)) |
 | `lisp_data_common.py` | What the data modules share: reading the credentials file, the years and lists of names they take, and making their tables |
 | `lisp_sec.py` | `sec-income-statement`, `sec-balance-sheet`, `sec-financials`, ...: financial statements from the SEC's XBRL data |
 | `lisp_fdic.py` | `fdic-balance-sheet`, `fdic-ratios`, `fdic-financials`, `fdic-get`, ...: banks' Call Report data from the FDIC |

@@ -356,14 +356,6 @@
 (lazy-load "financial_data.lsp" financial-data-update financial-data-summary time-series time-series-table
            financial-data-behind financial-data-update-if-behind financial-data-updated-on?)
 
-; Macroeconomic models run with Dynare: the oil model and the stock-crash model (financial accelerator), their scenarios and their estimates from US data (see lisp_macro_models_manual.md)
-(lazy-load "macro_models.lsp"
-  oil-model oil-model-estimate oil-model-data oil-model-estimated-parameters oil-model-responses oil-shock-responses
-  plot-oil-shock show-oil-estimates
-  crash-model crash-model-estimate crash-model-data crash-model-responses stock-crash-responses plot-stock-crash show-crash-estimates
-  wealth-by-type types-model types-model-responses types-crash-responses types-crash-losses plot-types-crash
-  wealth-tax-responses plot-wealth-tax compare-wealth-taxes
-  ai-bust-scenarios ai-bust-models ai-bust-parts ai-bust-responses compare-ai-busts plot-ai-busts plot-ai-bust ai-investment-data)
 (lazy-load "industry_returns.lsp" stock-returns--ask-schwab stock-returns-update industry-returns industry-variation
   stock-dividends-update stock-prices-update periodic-returns return-components stock-components
   other-returns rate-changes components-and-others stock-prices-last-whole-period stock-prices-asked-through

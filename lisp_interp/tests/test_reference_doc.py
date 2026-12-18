@@ -30,10 +30,7 @@ _RISKY_BLOCK_WORDS = (
     "fred-table", "tastytrade", "schwab-", "treasury-par-curve", "gsw-curve", "tips-curve", "google-", "three-statement-model", "sensitivity-workbook", "compare-companies", "comparable-companies", "alpha-vantage-", "fmp-", "dividend-history", "text-tone", "filing-tone", "sofr-", "(sec-", "(fdic-", "baby-bond-list", "baby-bond-screen", "baby-bond-terms", "finra-", "small-bank-screen", "company-screen", "company-brief", "company-red-flags", "fdic-company-facts", "mutual-banks", "kalshi-", "weather-forecast", "(census-", "(bls-", "(bea-", "(sleep", "redirect-output", "sqlite-open", "with-sqlite", "cloud-database", "use-cloud-database", "lp-read-file",
     "save-chart", "load-csv", "write-columns-csv", "write-text-file", "display-widget", "(deal-tree ",
     "input", "(read-line", "exit", "load-init", "http-get", "http-clear-cache",
-    "dynare-run", "oil-model", "oil-shock-responses", "plot-oil-shock", "show-oil-estimates",     # these need Octave and Dynare
-    "crash-model", "stock-crash-responses", "plot-stock-crash", "show-crash-estimates",
-    "wealth-by-type", "types-model", "types-crash-", "plot-types-crash", "wealth-tax-responses", "plot-wealth-tax", "compare-wealth-taxes",
-    "fit-baseball-model", "baseball-backtest", "baseball-team-in-", "ai-bust", "compare-ai-busts", "plot-ai-bust", "ai-investment-data", "vendor-financing",
+    "fit-baseball-model", "baseball-backtest", "baseball-team-in-", "vendor-financing",
 )
 
 
@@ -245,7 +242,7 @@ class TestReferenceDocExamples(unittest.TestCase):
         defined = {}                # the document's name -> the names its blocks define, and its structs (see _names_defined_in)
         needs_not_run = {}          # the document's name -> the names that only its blocks that are not run define
         for doc, fewest in ((REFERENCE_DOC, 50), (LIBRARY_DOC, 50), (EXAMPLES_DOC, 10), (CMO_DOC, 5), (FORECASTING_DOC, 5), (PATHS_DOC, 5),
-                            (MACRO_DOC, 5), (REGRESSION_DOC, 10), (BASEBALL_DOC, 5)):
+                            (REGRESSION_DOC, 10), (BASEBALL_DOC, 5)):
             with open(doc, encoding="utf-8") as f:
                 text = f.read()
             name = os.path.basename(doc)
@@ -359,7 +356,7 @@ class TestDocumentLinks(unittest.TestCase):
     those links must go somewhere, or moving a section would leave readers at a dead end."""
 
     def test_every_link_goes_to_a_file_and_a_heading_that_exist(self):
-        documents = [REFERENCE_DOC, LIBRARY_DOC, EXAMPLES_DOC, CMO_DOC, FORECASTING_DOC, PATHS_DOC, MACRO_DOC, REGRESSION_DOC, BASEBALL_DOC,
+        documents = [REFERENCE_DOC, LIBRARY_DOC, EXAMPLES_DOC, CMO_DOC, FORECASTING_DOC, PATHS_DOC, REGRESSION_DOC, BASEBALL_DOC,
                      os.path.join(DOC_DIRECTORY, "economic_data_guide.md"),
                      os.path.join(HERE, "..", "README.md")]
         texts = {}
