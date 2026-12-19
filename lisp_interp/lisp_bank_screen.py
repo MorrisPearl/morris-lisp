@@ -58,6 +58,7 @@ table gives a ticker where one is found: such a bank has converted already.
 import re
 
 import lisp_fdic
+import lisp_fed_holding
 import lisp_financial_peers
 import lisp_schwab
 import lisp_sec
@@ -166,6 +167,9 @@ class BankGroup:
         self.year_amounts = {field: THOUSAND * sum(r[FOUR_QUARTERS][field] for r in self.reports) for field in INCOME_FIELDS}
         self.ticker = self.exchange = None
         self.filer = None                   # the SEC's Filer of its ticker, if it has one
+        rssd = str(largest.get("RSSDHCR") or "").strip()
+        self.rssd = int(rssd) if self.holder and rssd.isdigit() else None       # the Fed's number of the holding company
+        self.fed = None                     # its lisp_fed_holding.HoldingCompany, if the Fed's reports have it
 
     def amount(self, field):
         return self.amounts[field]
@@ -479,17 +483,25 @@ def screen_row(group, quote):
     """A row of the screen for one group, with its quote (or None)."""
     m = group.measures()
     filer = group.filer
+    earnings, return_on_tangible = group.annual("NETINC"), m["return-on-tangible-equity"]
     if filer is not None and filer.book is not None:
         book, book_from = filer.book, "SEC holding company"
     else:
         book, book_from = group.tangible_equity, "FDIC banks"
+        if group.fed is not None:           # (the holding company's own earnings and book, from its reports to the Fed)
+            equity = group.fed.latest_equity(group.report_date)
+            if equity is not None:
+                book, book_from = equity[0] - equity[1] - group.amount("INTAN"), "Fed holding company"
+            four_quarters = group.fed.four_quarters(group.report_date)
+            if four_quarters is not None:
+                earnings = four_quarters[0]
+            return_on_tangible = ratio(earnings, book)
     market_cap = price_to_book = price_to_earnings = dollar_volume = spread = None
     if quote is not None:
         shares = quote.shares or (filer.shares if filer is not None else None)
         if shares:
             market_cap = quote.price * shares
             price_to_book = round(market_cap / book, 3) if book > 0 else None
-            earnings = group.annual("NETINC")
             price_to_earnings = round(market_cap / earnings, 2) if earnings > 0 else None
         if quote.volume:
             dollar_volume = round(quote.volume * quote.price)
@@ -498,7 +510,7 @@ def screen_row(group, quote):
     signs = group.warnings()
     return (group.ticker or "", group.name, group.state, round(group.assets / MILLION, 1),
             None if market_cap is None else round(market_cap / MILLION, 1), None if quote is None else quote.price,
-            price_to_book, price_to_earnings, percent(m["return-on-assets"]), percent(m["return-on-tangible-equity"]),
+            price_to_book, price_to_earnings, percent(m["return-on-assets"]), percent(return_on_tangible),
             percent(m["tangible-equity-ratio"]), percent(m["nonperforming"]), percent(m["reserves-to-noncurrent"]),
             percent(m["net-charge-offs"]), percent(m["cre-to-capital"]), percent(m["construction-to-capital"]),
             percent(m["uninsured"]), percent(m["brokered"]), percent(m["loans-to-deposits"]), percent(m["efficiency"]),
@@ -595,6 +607,9 @@ def small_bank_screen(credentials_path, *options):
     groups, quotes = banks_with_tickers(credentials_path, given.get("database"),
                                         given.get("quotes", True) not in (False, NIL), who)
     chosen = [g for g in groups if in_size(g, least, most, states)]
+    holding_companies = lisp_fed_holding.holding_companies(credentials_path, who)
+    for group in chosen:
+        group.fed = holding_companies.get(group.rssd)
     return table_from_tuples(screen_rows(chosen, quotes, given.get("all") not in (None, False, NIL)), SCREEN_COLUMNS)
 
 

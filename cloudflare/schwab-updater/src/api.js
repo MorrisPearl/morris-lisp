@@ -5,6 +5,7 @@
 //   GET  /api/tables   {"tables": [{"name", "columns": [{"name", "type"}]}]}   what there is to ask about
 //   POST /api/query    {"sql": "SELECT ...", "params": [...], "offset": 0}
 //                      -> {"columns": ["date", "value"], "rows": [[...], ...], "next": null or the offset to ask for next, "version": "17"}
+//                      "database": "fed" asks the other database, the Federal Reserve's reports on bank holding companies (fed-schema.sql)
 //
 // A query answers a page at a time (a page is about API_PAGE_CELLS values), because a Worker cannot hold the whole of a table of a million rows. The program asks
 // for the next page with "offset" until "next" is null, and checks that "version" is the same in every page: every write to the data changes it, in the
@@ -47,19 +48,27 @@ async function columnNames(db, sql, params) {
   return first.length > 0 ? first[0] : [];
 }
 
+/** The database a query is of: the market history unless it names another. */
+function databaseNamed(env, name) {
+  if (name === undefined || name === null) return env.DB;
+  if (name === "fed" && env.FED_DB) return env.FED_DB;
+  throw new ApiError(HTTP_BAD_REQUEST, `there is no database called ${name}`);
+}
+
 async function query(env, body) {
+  const db = databaseNamed(env, body.database);
   const { sql, params } = checkQuery(body.sql, body.params);
   const offset = Number.isInteger(body.offset) && body.offset > 0 ? body.offset : 0;
-  const columns = await columnNames(env.DB, sql, params);
+  const columns = await columnNames(db, sql, params);
   if (columns.length > API_MAX_COLUMNS) throw new ApiError(HTTP_BAD_REQUEST, `a query may have no more than ${API_MAX_COLUMNS} columns`);
-  if (columns.length === 0) return reply({ columns: [], rows: [], next: null, version: await dataVersion(env.DB) });
+  if (columns.length === 0) return reply({ columns: [], rows: [], next: null, version: await dataVersion(db) });
 
   const rowsPerPage = Math.max(1, Math.floor((Number(env.API_PAGE_CELLS) || API_PAGE_CELLS) / columns.length));      // (the tests make pages small)
   const picks = columns.map(quoteIdentifier).join(", ");
   // (One more row than a page, to know whether there is another page. The version is read in the same transaction as the rows.)
-  const [version, page] = await env.DB.batch([
-    env.DB.prepare("SELECT value FROM cloud_settings WHERE key = ?1").bind(DATA_VERSION_SETTING),
-    env.DB.prepare(`SELECT json_array(${picks}) AS r FROM (${sql}) LIMIT ${rowsPerPage + 1} OFFSET ${offset}`).bind(...params),
+  const [version, page] = await db.batch([
+    db.prepare("SELECT value FROM cloud_settings WHERE key = ?1").bind(DATA_VERSION_SETTING),
+    db.prepare(`SELECT json_array(${picks}) AS r FROM (${sql}) LIMIT ${rowsPerPage + 1} OFFSET ${offset}`).bind(...params),
   ]);
   const rows = page.results.map((result) => result.r);
   const more = rows.length > rowsPerPage;

@@ -2,6 +2,7 @@
 // The read-only API: the key, what it will and will not run, and a big answer in pages.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, test } from "node:test";
 
 import { makeWorker } from "../src/index.js";
@@ -52,6 +53,21 @@ describe("the key", () => {
     env.ADMIN_PASSWORD = "the-password";
     assert.equal((await ask("/api/ping", { key: "the-password" })).status, 401);
     assert.equal((await ask("/api/ping")).status, 200);
+  });
+});
+
+describe("the other database, the Federal Reserve's", () => {
+  test("a query that names it reads it, and nothing else is changed", async () => {
+    const fed = fakeD1();
+    fed.sqlite.exec(readFileSync(new URL("../fed-schema.sql", import.meta.url), "utf8"));
+    fed.sqlite.exec(`INSERT INTO filings VALUES (1404632, '2026-09-30', 'FIRST BANKERS', '{"BHCK4340":6453}');
+                     INSERT INTO cloud_settings VALUES ('data_version', '3');`);
+    env.FED_DB = fed;
+    const answer = await query("SELECT json_extract(items, '$.BHCK4340') AS income FROM filings", [], { database: "fed" });
+    assert.equal(answer.status, 200, answer.text);
+    assert.deepEqual(answer.rows, [[6453]]);
+    assert.equal(answer.version, "3");
+    assert.equal((await query("SELECT 1 AS one", [], { database: "other" })).status, 400);
   });
 });
 

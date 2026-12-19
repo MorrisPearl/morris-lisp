@@ -21,6 +21,12 @@ binding = "DB"
 database_name = "finance"
 database_id = "cf713936-ae81-4b62-8c76-b7251c245d3b"
 
+# The Federal Reserve's reports on bank holding companies (fed-schema.sql), loaded by load-fed-data.py, served by the same API
+[[d1_databases]]
+binding = "FED_DB"
+database_name = "fed-holding-companies"
+database_id = "7e95f716-2854-46f9-bf35-4d9d382e2c22"
+
 [vars]
 # How many requests to Schwab one batch (one step of the update) makes, and how many seconds are left between requests. 100 requests at 0.6 seconds is a minute.
 SCHWAB_CALLS_PER_BATCH = "100"

@@ -41,6 +41,26 @@ to ask for the next page with, or `null`. Each row is a JSON list that SQLite it
 every page says which version it is of: a client that sees the same version on every page knows that the pages are of one state of the data, and asks again
 if not (the client does).
 
+## The Federal Reserve's reports on bank holding companies
+
+A second D1 database, `fed-holding-companies` (`fed-schema.sql`), has every value of the Fed's files on holding companies
+(FR Y-9C, Y-9LP and Y-9SP): one row of `filings` for each company and report date, with its values as JSON in `items`.
+The same API serves it, to a query whose body has `"database": "fed"`; `(fed-database creds)` in Lisp is that database, and
+`compare-companies` and `small-bank-screen` use it.
+
+The Fed's site refuses programs, so download the files by hand from
+<https://www.ffiec.gov/npw/FinancialReport/FinancialDataDownload>, then, on a computer where wrangler is signed in:
+
+```bash
+python3 load-fed-data.py ~/Downloads/BHCF20261231.ZIP
+```
+
+Small holding companies report only as of **June and December**, so those two files each year keep them current. The
+March and September files have only the larger ones; load them too if you want those quarter by quarter. Loading a file
+again replaces what it gave before.
+
+The database was made with `wrangler d1 create fed-holding-companies`; its id is in `wrangler.toml`.
+
 ## The Schwab sign-in, shared with the Mac
 
 Schwab keeps only the latest sign-in of an app (seen on December 14 and 17, 2026), so if the Mac and the Worker each had one, whichever signed in last would

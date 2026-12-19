@@ -48,18 +48,20 @@ MAY_PASS = (408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524)
 class LispCloudDatabase:
     """The database on Cloudflare, from (cloud-database creds): where it is, and the key to it. A value in Lisp like a file's path."""
 
-    def __init__(self, url, key):
+    def __init__(self, url, key, name=None):
         self.url = url
         self.key = key
+        self.name = name            # None: the market history; "fed": the Federal Reserve's reports (lisp_fed_holding)
 
     def __repr__(self):
-        return "#<cloud-database %s>" % (urllib.parse.urlparse(self.url).netloc or self.url,)       # (never the key)
+        host = urllib.parse.urlparse(self.url).netloc or self.url                                  # (never the key)
+        return "#<cloud-database %s>" % (host if self.name is None else "%s %s" % (host, self.name))
 
     def __eq__(self, other):
-        return isinstance(other, LispCloudDatabase) and other.url == self.url
+        return isinstance(other, LispCloudDatabase) and (other.url, other.name) == (self.url, self.name)
 
     def __hash__(self):
-        return hash(self.url)
+        return hash((self.url, self.name))
 
 
 class LispCloudConnection:
@@ -179,7 +181,10 @@ def run(database, sql, values=()):
     for attempt in range(READ_TRIES):
         columns, rows, version, offset = [], [], None, 0
         while True:
-            answer = request(database, "POST", "/api/query", {"sql": str(sql), "params": parameters, "offset": offset})
+            body = {"sql": str(sql), "params": parameters, "offset": offset}
+            if database.name is not None:
+                body["database"] = database.name
+            answer = request(database, "POST", "/api/query", body)
             if version is None:
                 columns, version = answer["columns"], answer["version"]
             elif answer["version"] != version:

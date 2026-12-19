@@ -38,6 +38,7 @@ that use all this are described in
   - [SEC filings: what companies write](#sec-filings-what-companies-write)
   - [FDIC bank data](#fdic-bank-data)
   - [Small banks whose stock trades](#small-banks-whose-stock-trades)
+  - [Holding companies' reports to the Federal Reserve](#holding-companies-reports-to-the-federal-reserve)
   - [Baby bonds](#baby-bonds)
   - [Census data](#census-data)
   - [Maps](#maps)
@@ -804,7 +805,10 @@ like the ticker; give the certificate number then. A bank owned
 abroad (Mizuho's, the Royal Bank of Canada's) is never matched: its owner's stock isn't a small bank's. (3) Tangible book value:
 the holding company's from the SEC's financial data for the same quarter (stockholders' equity less goodwill, other intangible
 assets, and preferred stock), or the banks' own (equity less intangible assets) for a company that doesn't file with the SEC.
-A holding company that has borrowed has less than its banks; the column `book from` says which was used. (4) The price and
+A holding company that has borrowed has less than its banks; the column `book from` says which was used. For a company that
+doesn't file with the SEC but whose reports to the Federal Reserve are in the database on Cloudflare, the book value is from
+them (`book from` is `Fed holding company`: its equity, less preferred stock and the banks' intangible assets), and so are the
+earnings behind price/earnings and return on tangible equity (see "Holding companies' reports to the Federal Reserve"). (4) The price and
 shares: Schwab's quote, with the bid and ask and the average volume, if you are signed in (`schwab-login`); or else the last
 price and market value in the database (the one on Cloudflare, unless `:database` gives another), with a note that Schwab didn't answer.
 Without Schwab, the banks that don't file with the SEC have no names to be matched by, and are left out.
@@ -864,6 +868,30 @@ has a ticker here.)
 (display-table (mutual-banks creds :least-assets 5e8 :states '("MA" "NY" "NJ" "PA")))
 ```
 
+
+### Holding companies' reports to the Federal Reserve
+
+(In `lisp_fed_holding.py`.) The FDIC's figures are of banks alone; a holding company's own debt and costs are only in its
+reports to the Federal Reserve (FR Y-9C, and FR Y-9SP for small ones). They are in a database on Cloudflare, reached with the
+same address and key in the credentials file as the database of market history, so any computer with that file can use it.
+(How to load new quarters: `cloudflare/schwab-updater/README.md`.)
+
+For a bank that doesn't file with the SEC, `compare-companies` uses the holding company's equity and preferred stock at each
+period's end that the reports have, and its net income of the last four quarters for the valuation; the income statement and
+cash flows stay the banks'. Its Notes tab says which. `small-bank-screen` does the same for book value and earnings. A small
+holding company reports only as of June and December, so its figures can be a quarter behind the banks'; a report more than
+six months older than the banks' latest isn't used.
+
+#### `(fed-database creds)`
+The database, to look at any value in the reports. Its table `filings` has `rssd` (the Fed's number of the company), `date`,
+`name`, and `items`, every value of the report as JSON by the Fed's code for it; amounts are in thousands.
+
+<!-- not run by the tests -->
+```lisp
+(define fed (sqlite-open (fed-database creds)))
+(display-table (sqlite-query fed "SELECT date, json_extract(items, '$.BHCK4340') AS net_income FROM filings
+                                  WHERE name LIKE 'FIRST BANKERS TRUSTSHARES%' ORDER BY date"))
+```
 
 ### Baby bonds
 

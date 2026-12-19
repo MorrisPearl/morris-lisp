@@ -45,6 +45,7 @@ from lisp_core import NETWORK, LispError, LispString, keyword_options, list_to_p
 from lisp_data_common import text_list
 import lisp_company_screen
 import lisp_financial_compare_valuation as valuation
+import lisp_fed_holding
 import lisp_fmp
 import lisp_financial_model as model
 import lisp_financial_peers as peers_module
@@ -441,6 +442,36 @@ class CompanyColumn:
             self.days = (end.end - end.year_start).days + 1
         self.four_quarters = FourQuartersAmounts(facts, template)
         self.facts = facts
+        if data.fdic_certs and self.kind == "bank":
+            self.use_holding_company(lisp_fed_holding.holding_of_banks(credentials_path, data.fdic_certs, who), periods)
+
+    def use_holding_company(self, holding, periods):
+        """For a bank read from the FDIC, use its holding company's equity (at each period's end that its reports to the
+        Fed have) and net income of the last four quarters, in place of the banks'. The income statement and the cash
+        flows stay the banks'. holding is a lisp_fed_holding.HoldingCompany, or None."""
+        if holding is None:
+            return
+        history, equity_dates = self.history, []
+        for i, period in enumerate(periods):
+            found = holding.equity_at(period.end)
+            if found is None:
+                continue
+            equity, preferred = (amount / model.MILLION for amount in found)
+            history.other_liabilities[i] += history.equity[i] - equity          # (so that it still balances)
+            history.equity[i], history.preferred_and_minority[i] = equity, preferred
+            equity_dates.append(period.end.isoformat())
+        used = []
+        if equity_dates:
+            used.append("equity and preferred stock at %s" % " and ".join(equity_dates))
+        four_quarters = holding.four_quarters(self.four_quarters.end)
+        if four_quarters is not None:
+            income, end = four_quarters
+            self.four_quarters.history.net_income[1] = income / model.MILLION
+            self.four_quarters.history.preferred_dividends[1] = 0.0
+            used.append("net income of the four quarters to %s (which the earnings per share, price/earnings and "
+                        "return of the valuation use)" % end.isoformat())
+        if used:
+            self.note += " From the holding company's reports to the Federal Reserve: %s." % ", and ".join(used)
 
     def mistakes(self):
         """Lines for the Notes tab on the amounts in the company's filing that its own quarters contradict."""
