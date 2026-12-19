@@ -4035,11 +4035,14 @@ builder                                          ; the form
 ```
 
 #### `(filter-builder table [:name "my-filter"])`
-A form for making a function that chooses rows of any table. Pick a column from the menu (only columns of numbers are there), `>`, `<`
-or `=`, type a number, and press **Add clause**, as many times as you like. Under the menu are the column's smallest, middle and largest
-numbers, to help you choose. Under the clauses is how many rows pass them all, and each clause has a button that takes it away.
+A form for making a function that chooses rows of any table. Pick a column from the menu, `>`, `<` or `=`, type a number, and press
+**Add clause**, as many times as you like. Under the menu are the column's lowest number, 25th percentile, median, 75th percentile and highest, to help you choose. The menu also
+has the columns of text or dates that have fewer than 200 distinct values, such as the industry: for those, a menu of the column's values
+takes the place of the box for a number, and for text the switch is `=` or `/=` (not equal). Each clause has a button that takes it away,
+and to its right what its column has and how many rows pass that clause by itself. Under the clauses is how many rows pass them all.
 **Make the function** defines a function with the name in the name box, and shows its code, which you can copy into a cell to keep:
-`(good-and-cheap table)` gives the rows of a table that pass, so it works on tomorrow's screen too. A missing value passes no clause.
+`(good-and-cheap table)` gives the rows of a table that pass, so it works on tomorrow's screen too. A missing value passes no clause,
+except `/=`.
 
 #### `(filter-builder-function builder)`, `(filter-builder-code builder)`
 The function that the form's clauses come to now, and its code as text.

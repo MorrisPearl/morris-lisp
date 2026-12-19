@@ -1,5 +1,5 @@
 """lib/filter_builder.lsp: a form in a notebook for making a function that chooses rows of a table, one clause (column,
-test, number) at a time. The widgets are worked here as the user works them in the browser: by changing their values and
+test, value) at a time. The widgets are worked here as the user works them in the browser: by changing their values and
 clicking their buttons."""
 
 import unittest
@@ -15,7 +15,9 @@ STOCKS = """(define stocks
   (make-table "ticker" (vector "A" "B" "C" "D")
               "market cap ($M)" #(100 600 900 5000)
               "value rank" (vector 90 85 40 95)
-              "price" (vector 1.5 2.5 (/ 0.0 1) 4.0)))"""
+              "price" (vector 1.5 2.5 (/ 0.0 1) 4.0)
+              "industry" (vector "Banks" "Retail" "Banks" "Food")
+              "filed" (vector (date 2024 3 1) (date 2025 3 1) (date 2026 3 1) (date 2025 3 1))))"""
 
 
 @unittest.skipIf(ipywidgets is None, "ipywidgets is needed")
@@ -36,21 +38,68 @@ class FilterBuilderTestCase(LispTestCase):
         self.part("column-menu").value = column
         self.part("test-switch").value = test
         self.part("number-box").value = number
-        self.form.children[1].children[3].click()
+        self.form.children[1].children[4].click()
+
+    def add_value(self, column, test, value):
+        """Choose a clause on a column of text or dates, its value from the menu."""
+        self.part("column-menu").value = column
+        self.part("test-switch").value = test
+        self.part("value-menu").value = value
+        self.form.children[1].children[4].click()
 
     def make(self):
         self.form.children[5].children[1].click()
 
+    def said(self, clause):
+        """The two texts of a clause's line: the clause, and what is said to its right."""
+        row = self.part("clause-rows").children[clause]
+        return row.children[1].value, row.children[2].value
+
     def tickers(self, expression):
         return self.show('(vector->list (table-column %s "ticker"))' % expression)
 
-    def test_the_menu_has_only_the_columns_of_numbers(self):
-        self.assertEqual(list(self.part("column-menu").options), ["market cap ($M)", "value rank", "price"])
+    def test_the_menu_has_numbers_and_columns_of_few_values(self):
+        self.assertEqual(list(self.part("column-menu").options),
+                         ["ticker", "market cap ($M)", "value rank", "price", "industry", "filed"])
+
+    def test_a_column_of_very_many_values_is_left_out(self):
+        self.run_lisp("""(define many (make-table "name" (list->vector (map number->string (vector->list (vector-range 0 200))))
+                                                   "few" (list->vector (map (lambda (i) (number->string (mod i 199)))
+                                                                            (vector->list (vector-range 0 200))))))""")
+        self.run_lisp("(define builder (filter-builder many))")
+        self.assertEqual(list(self.part("column-menu").options), ["few"])
+
+    def test_text_has_a_menu_of_values(self):
+        self.part("column-menu").value = "industry"
+        self.assertEqual(list(self.part("value-menu").options), ["Banks", "Food", "Retail"])
+        self.assertEqual(list(self.part("test-switch").options), ["=", "/="])
+        self.assertEqual(self.part("value-menu").layout.display, None)
+        self.assertEqual(self.part("value-menu").value, "Banks")
+        self.assertEqual(self.part("number-box").layout.display, "none")
+        self.part("column-menu").value = "price"
+        self.assertEqual(list(self.part("test-switch").options), [">", "<", "="])
+        self.assertEqual(self.part("value-menu").layout.display, "none")
+
+    def test_clauses_on_text_and_dates(self):
+        self.add_value("industry", "/=", "Banks")
+        self.add_value("filed", ">", "2024-03-01")
+        self.make()
+        self.assertEqual(self.tickers("(good-and-cheap stocks)"), '("B" "D")')
+        self.run_lisp(str(self.run_lisp("(filter-builder-code builder)")))
+        self.assertEqual(self.tickers("(good-and-cheap stocks)"), '("B" "D")')
+
+    def test_each_clause_says_what_it_passes_alone(self):
+        self.add("value rank", ">", 80)
+        self.add_value("industry", "=", "Banks")
+        self.assertEqual(self.said(0), ("value rank > 80",
+                                        "lowest 40; 25th percentile 73.75; median 87.5; 75th percentile 91.25; highest 95. 3 rows pass this one alone."))
+        self.assertEqual(self.said(1), ("industry = Banks", "3 distinct values. 2 rows pass this one alone."))
+        self.assertEqual(self.part("count").value, "1 of 4 rows pass all the clauses")
 
     def test_clauses_make_a_function(self):
         self.add("market cap ($M)", ">", 500)
         self.add("value rank", ">", 80)
-        self.assertEqual(self.part("count").value, "2 of 4 rows pass")
+        self.assertEqual(self.part("count").value, "2 of 4 rows pass all the clauses")
         self.make()
         self.assertEqual(self.tickers("(good-and-cheap stocks)"), '("B" "D")')
         self.assertEqual(self.tickers("((filter-builder-function builder) stocks)"), '("B" "D")')
@@ -67,12 +116,12 @@ class FilterBuilderTestCase(LispTestCase):
         self.add("market cap ($M)", ">", 500)
         self.add("value rank", ">", 80)
         self.part("clause-rows").children[1].children[0].click()
-        self.assertEqual(self.part("count").value, "3 of 4 rows pass")
+        self.assertEqual(self.part("count").value, "3 of 4 rows pass all the clauses")
         self.assertEqual(len(self.part("clause-rows").children), 1)
 
     def test_the_hint_follows_the_menu(self):
         self.part("column-menu").value = "value rank"
-        self.assertEqual(self.part("hint").value, "value rank goes from 40 to 95; half are below 87.5")
+        self.assertEqual(self.part("hint").value, "value rank: lowest 40; 25th percentile 73.75; median 87.5; 75th percentile 91.25; highest 95")
 
     def test_a_bad_name_or_no_clause_makes_nothing(self):
         self.make()
@@ -81,8 +130,8 @@ class FilterBuilderTestCase(LispTestCase):
         self.make()
         self.assertRaises(Exception, self.run_lisp, "good-and-cheap")
 
-    def test_a_table_without_numbers_is_refused(self):
-        self.assertRaises(Exception, self.run_lisp, '(filter-builder (make-table "name" (vector "a")))')
+    def test_a_table_with_nothing_to_choose_from_is_refused(self):
+        self.assertRaises(Exception, self.run_lisp, '(filter-builder (make-table "yes" (vector #t #f)))')
 
 
 if __name__ == "__main__":
