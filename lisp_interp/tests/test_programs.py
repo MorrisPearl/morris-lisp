@@ -214,12 +214,30 @@ class TestConsole(unittest.TestCase):
 
     def test_control_c_stops_what_is_running_and_the_console_carries_on(self):
         env = dict(os.environ, LISP_INIT_FILE=os.path.join(tempfile.gettempdir(), "no-such-init.lsp"))
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        marker = os.path.join(folder.name, "spinning")        # the loop writes this file once it is under way
+        turns_before_marker = 1000
+        seconds_to_get_going = 120                            # it starts slowly on a busy machine
+        seconds_between_looks = 0.1
+
+        # Tests started in the background (with &) ignore Control-C, and the interpreter would inherit that.
+        # Give it what it has when started at a terminal.
         process = subprocess.Popen([sys.executable, INTERPRETER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, text=True, env=env)
-        process.stdin.write("(define (spin n) (spin (+ n 1)))\n(define (start) (list (spin 0)))\n(start)\n")
+                                   stderr=subprocess.PIPE, text=True, env=env,
+                                   preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        self.addCleanup(process.communicate)                  # cleanups run last first: kill, then collect
+        self.addCleanup(process.kill)                         # however the test ends, do not leave it looping
+        process.stdin.write('(define (spin n) (if (= n %d) (write-text-file "%s" "")) (spin (+ n 1)))\n'
+                            "(define (start) (list (spin 0)))\n(start)\n" % (turns_before_marker, marker))
         process.stdin.flush()
-        time.sleep(3)
+
+        deadline = time.monotonic() + seconds_to_get_going
+        while not os.path.exists(marker):
+            self.assertLess(time.monotonic(), deadline, "the loop never started")
+            time.sleep(seconds_between_looks)
         process.send_signal(signal.SIGINT)
+
         output, errors = process.communicate("(+ 1 2)\n(exit)\n", timeout=60)
         self.assertEqual(process.returncode, 0, errors)
         self.assertIn("Interrupted while running (most recent call last):\n  (start)\n  (spin ", output)
