@@ -107,6 +107,10 @@
   widget-actions widget-actions-heading widget-actions-set! widget-actions-answers widget-actions-select
   widget-actions-clear widget-actions-button-label! function-form)
 
+; A form in a notebook for making a function that chooses rows of a table, one clause at a time
+(lazy-load "filter_builder.lsp"
+  filter-builder filter-builder-function filter-builder-code)
+
 ; Income taxes of a New York City resident: federal, state and city (see "Income taxes in New York City" in lisp_library_reference.md)
 (lazy-load "income_tax.lsp"
   nyc-income-taxes nyc-income-tax-details)

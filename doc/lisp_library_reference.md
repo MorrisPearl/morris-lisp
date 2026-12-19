@@ -4023,6 +4023,27 @@ table of **every company whose stock trades** -- the stocks of the database's ta
 (compare-companies creds '("SFM" "WMT" "COST" "KR"))         ; then look closely at one, beside others in its business
 ```
 
+#### Making the filter with a form: `filter-builder`
+
+(In `lib/filter_builder.lsp`; it works without loading it.) Rather than typing the `vector-and`, you can build it in a notebook:
+
+<!-- not run by the tests -->
+```lisp
+(define builder (filter-builder stocks :name "good-and-cheap"))
+builder                                          ; the form
+(display-table (good-and-cheap stocks))          ; in a later cell, after pressing "Make the function"
+```
+
+#### `(filter-builder table [:name "my-filter"])`
+A form for making a function that chooses rows of any table. Pick a column from the menu (only columns of numbers are there), `>`, `<`
+or `=`, type a number, and press **Add clause**, as many times as you like. Under the menu are the column's smallest, middle and largest
+numbers, to help you choose. Under the clauses is how many rows pass them all, and each clause has a button that takes it away.
+**Make the function** defines a function with the name in the name box, and shows its code, which you can copy into a cell to keep:
+`(good-and-cheap table)` gives the rows of a table that pass, so it works on tomorrow's screen too. A missing value passes no clause.
+
+#### `(filter-builder-function builder)`, `(filter-builder-code builder)`
+The function that the form's clauses come to now, and its code as text.
+
 #### `(company-screen creds [:industries i :least-market-cap m :most-market-cap m :database path])`
 The table, the largest company first. `:industries` is the name of an industry, or a list of them, as `ticker_industry` has them (an
 error lists them if one isn't there); `:least-market-cap` and `:most-market-cap` are in dollars; `:database` is as for
