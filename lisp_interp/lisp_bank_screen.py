@@ -72,6 +72,9 @@ DEFAULT_MOST_ASSETS = 2e9               # small-bank-screen: a holding company w
 QUOTES_AT_ONCE = 100                    # how many symbols are asked of Schwab in one request
 NAME_MATCH_SIZE = 1.5                   # a holding company matched by name has assets within this factor of its banks'
 SIZE_MATCH_SIZE = 1.03                  # one matched by size alone (and state), within this factor
+SCHWAB_NAME_LENGTH = 20                 # Schwab cuts a company's name off after this many characters
+# Abbreviations in Schwab's names that the FDIC writes out (or the other way), besides lisp_fdic.SAME_WORDS
+SCHWAB_WORDS = {"CNTY": "COUNTY", "CMNTY": "COMMUNITY", "CMTY": "COMMUNITY"}
 
 # The FDIC's fields that are used, from each bank's latest Call Report (amounts in thousands of dollars).
 IDENTIFYING_FIELDS = ["CERT", "NAME", "CITY", "STALP", "NAMEHCR", "RSSDHCR", "STALPHCR", "REPDTE"]
@@ -346,6 +349,50 @@ def match_by_name(groups, filers):
             give_ticker(candidates[0], filer)
 
 
+def comparable_word(word):
+    """A word of a company's name, written one way."""
+    word = SCHWAB_WORDS.get(word, word)
+    return lisp_fdic.SAME_WORDS.get(word, word)
+
+
+def name_words(name):
+    """The words of a company's name that tell it apart, in order: each as (as written, written one way)."""
+    words = re.findall(r"[A-Z0-9]+", str(name).upper().replace("&", " AND "))
+    return [(w, comparable_word(w)) for w in words if comparable_word(w) not in lisp_fdic.EMPTY_WORDS]
+
+
+def schwab_name_is(schwab_name, name):
+    """Whether a name as Schwab gives it is this company's. Schwab cuts names off after SCHWAB_NAME_LENGTH characters, so
+    the last word of a name that long may be only the start of one ("FIRST BANKERS TRUSTS" for Trustshares, "MADISON CNTY
+    FINL IN" for ... Financial Inc), and the company's name may have more words after it."""
+    cut_off = len(schwab_name) >= SCHWAB_NAME_LENGTH
+    theirs = re.findall(r"[A-Z0-9]+", schwab_name.upper().replace("&", " AND "))
+    part = theirs.pop() if cut_off and theirs else None
+    full = [comparable_word(w) for w in theirs if comparable_word(w) not in lisp_fdic.EMPTY_WORDS]
+    words = name_words(name)
+    if len(full) < 1 or [one_way for _, one_way in words[:len(full)]] != full:
+        return False
+    rest = words[len(full):]
+    if part is None:
+        return not rest
+    if rest:
+        return rest[0][0].startswith(part) or rest[0][1].startswith(part)
+    return any(empty.startswith(part) for empty in lisp_fdic.EMPTY_WORDS)       # (the cut-off word was Inc or Corp)
+
+
+def groups_named_by_schwab(groups, schwab_name):
+    """The groups of banks whose holding company (or bank) Schwab's name is."""
+    return [group for group in groups if schwab_name_is(schwab_name, group.name)]
+
+
+def match_by_schwab_name(groups, filers):
+    """Give the groups without a ticker that of the filer whose name, as Schwab cuts it off, is only theirs."""
+    for filer in filers:
+        candidates = groups_named_by_schwab([g for g in groups if g.ticker is None], filer.name)
+        if len(candidates) == 1:
+            give_ticker(candidates[0], filer)
+
+
 def match_by_size(groups, filers):
     """Give a group without a ticker that of a bank's filer without one (filers are banks' stocks only) whose
     holding company has very nearly the group's assets (SIZE_MATCH_SIZE) and is in its state, when just one group is
@@ -487,6 +534,7 @@ def match_tickers(groups, filers, bank_tickers, others=()):
     match_by_name(domestic, filers)
     match_by_size(domestic, [f for f in filers if database_ticker(f.ticker) in bank_tickers])
     match_by_name([g for g in domestic if g.ticker is None], list(others))
+    match_by_schwab_name(domestic, others)
 
 
 def screen_rows(groups, quotes, all_groups=False):
@@ -519,7 +567,9 @@ def banks_with_tickers(credentials_path, database_given, use_schwab, who):
             print("%s: no quotes from Schwab, so the database's last prices are used. (%s)"
                   % (who, str(problem).split(" -- ")[-1]))
         others = [Filer(None, quotes[t].description, t) for t in unlisted if t in quotes and quotes[t].description]
-        match_by_name([g for g in groups if g.ticker is None and not g.foreign], others)
+        unmatched = [g for g in groups if g.ticker is None and not g.foreign]
+        match_by_name(unmatched, others)
+        match_by_schwab_name(unmatched, others)
     return groups, quotes
 
 

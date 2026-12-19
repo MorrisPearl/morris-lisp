@@ -210,6 +210,63 @@ class TestWhereFrom(FdicTestCase):
         self.assertLispError('(three-statement-model creds "ALPHA" :source "edgar")', ':source is "auto", "sec", or "fdic"')
 
 
+class TestWhichBank(unittest.TestCase):
+    """A ticker that small-bank-screen has no banks for."""
+
+    MORTON = {"CERT": 18429, "NAME": "Morton Town Bank", "NAMEHCR": "HOMETOWN CMTY BCORP", "ACTIVE": 1}
+
+    def setUp(self):
+        self.schwab_name = "MADISON CNTY FINL IN"
+        madison = mock.Mock(certs=[31999], ticker=None, foreign=False)
+        madison.name = "MADISON COUNTY FINANCIAL INC"
+
+        def fake_quotes(credentials_path, tickers, who):
+            return {t: mock.Mock(description=self.schwab_name) for t in tickers} if self.schwab_name else {}
+
+        for target, name, fake in ((ff, "bank_groups_with_tickers", lambda creds, who: [madison]),
+                                   (ff.lisp_bank_screen, "schwab_quotes", fake_quotes),
+                                   (ff.lisp_fdic, "find_banks", lambda creds, text, who: [self.MORTON])):
+            patcher = mock.patch.object(target, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_the_bank_with_schwabs_name_for_the_ticker(self):
+        self.assertEqual(ff.banks_of("creds.json", "MCBK", "test"), ([(31999, "")], "MADISON COUNTY FINANCIAL INC"))
+
+    def test_no_bank_of_that_name_is_an_error_not_a_look_alike(self):
+        self.schwab_name = "SOME OTHER COMPANY"
+        with self.assertRaises(LispError):
+            ff.banks_of("creds.json", "MCBK", "test")
+
+    def test_without_schwab_a_look_alike_is_not_taken(self):
+        self.schwab_name = None
+        with self.assertRaises(LispError):
+            ff.banks_of("creds.json", "MCBK", "test")
+
+    def test_without_schwab_a_word_of_a_banks_name_is_taken(self):
+        self.schwab_name = None
+        self.assertEqual(ff.banks_of("creds.json", "Town", "test"), ([(18429, "Town")], "Town"))
+
+
+class TestIncomeToCommon(unittest.TestCase):
+
+    def test_four_quarters_from_net_income_when_only_the_year_has_it(self):
+        # First Internet Bancorp: the year a loss of 35.168, the four quarters a profit of 14.984, no preferred stock
+        values = {"income-to-common": [-35.168, -35.168], "net-income": [-35.168, 14.984]}
+        fc.income_to_common_of_four_quarters(values, {"income-to-common"})
+        self.assertAlmostEqual(values["income-to-common"][1], 14.984)
+
+    def test_the_years_preferred_dividends_are_taken_off(self):
+        values = {"income-to-common": [8.0, 8.0], "net-income": [10.0, 20.0]}
+        fc.income_to_common_of_four_quarters(values, {"income-to-common"})
+        self.assertAlmostEqual(values["income-to-common"][1], 18.0)
+
+    def test_one_reported_for_the_four_quarters_is_left_alone(self):
+        values = {"income-to-common": [8.0, 9.0], "net-income": [10.0, 20.0]}
+        fc.income_to_common_of_four_quarters(values, set())
+        self.assertEqual(values["income-to-common"][1], 9.0)
+
+
 class TestModels(FdicTestCase):
 
     def test_a_banks_model_from_its_call_reports(self):

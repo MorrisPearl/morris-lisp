@@ -353,18 +353,38 @@ class FourQuartersAmounts:
         self.end = period.end
         self.from_the_year = []
         reported = model.Reported(facts, [year, period], template.items)
+        not_in_four_quarters = set()
         for key, label, statement, _, _ in template.items:
             in_the_year, in_four_quarters = reported.values[key]
+            if in_four_quarters is None:
+                not_in_four_quarters.add(key)
             if statement != "balance" and in_four_quarters is None and in_the_year:
                 reported.values[key][1] = in_the_year
-                if not key.startswith("eps"):               # (the model has no use for the per-share lines)
+                if not key.startswith("eps") and key != "income-to-common":   # (no use for per-share lines; see below)
                     self.from_the_year.append(label)
+        if "income-to-common" in reported.values:
+            income_to_common_of_four_quarters(reported.values, not_in_four_quarters)
         self.mistakes = reported.mistake_notes()
         self.history = template.history_class(reported)
 
     def value(self, getter):
         number = getter(self.history, 1)
         return None if number is None else float(number)
+
+
+def income_to_common_of_four_quarters(values, not_reported):
+    """Many banks tag their income for the common shareholders only in the annual report. The year's amount is no measure
+    of the four quarters (First Internet Bancorp's year was a loss, and its four quarters a profit), so the four quarters'
+    is their net income less what was not the common shareholders' in the year. values is Reported's, of [the year, the four
+    quarters], in which the year's amount has been copied to the four quarters for the lines in not_reported."""
+    if "income-to-common" not in not_reported:
+        return
+    in_the_year, _ = values["income-to-common"]
+    net_in_the_year, net_in_four_quarters = values["net-income"]
+    if in_the_year is None or net_in_the_year is None or net_in_four_quarters is None or "net-income" in not_reported:
+        values["income-to-common"][1] = None
+    else:
+        values["income-to-common"][1] = net_in_four_quarters - (net_in_the_year - in_the_year)
 
 
 class CompanyColumn:

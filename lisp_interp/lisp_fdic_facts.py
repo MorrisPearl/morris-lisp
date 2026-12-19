@@ -198,9 +198,11 @@ def banks_of(credentials_path, company, who):
         return banks, str(name)
     text = str(company).strip()
     if re.fullmatch(r"[A-Za-z]{1,5}([./][A-Za-z]{1,3})?", text):
-        for group in bank_groups_with_tickers(credentials_path, who):
+        groups = bank_groups_with_tickers(credentials_path, who)
+        for group in groups:
             if group.ticker and group.ticker.upper() == text.upper():
                 return [(cert, "") for cert in group.certs], group.name
+        return banks_of_a_ticker(credentials_path, text, groups, who)
     banks = lisp_fdic.banks_of_company(credentials_path, text, who)
     if banks:
         return banks, text
@@ -210,6 +212,32 @@ def banks_of(credentials_path, company, who):
         raise LispError("%s: the FDIC has no bank for %s -- give a ticker of a bank whose stock trades "
                         "(small-bank-screen lists them), a certificate number, or a name as the FDIC has it "
                         "(fdic-find-bank finds them)" % (who, text))
+
+
+def banks_of_a_ticker(credentials_path, text, groups, who):
+    """The banks of a short name that small-bank-screen gives no bank's group. If Schwab knows it as a stock's ticker, the
+    group is the one with the name Schwab gives it. If not, it may be a bank's name ("Chase"), and it is that bank only if
+    it is a whole word of the bank's or its holding company's name: the FDIC's search also finds names that only look
+    like it (MCBK found Morton Community Bank)."""
+    ticker = text.upper()
+    try:
+        quote = lisp_bank_screen.schwab_quotes(credentials_path, [ticker], who).get(ticker)
+    except LispError:
+        quote = None
+    if quote is not None and quote.description:
+        found = lisp_bank_screen.groups_named_by_schwab([g for g in groups if g.ticker is None and not g.foreign],
+                                                        quote.description)
+        if len(found) == 1:
+            return [(cert, "") for cert in found[0].certs], found[0].name
+        raise LispError('%s: the FDIC has no one bank or holding company for %s, which Schwab calls "%s" -- give its '
+                        'certificate number (fdic-find-bank finds it)' % (who, ticker, quote.description))
+    named = [bank for bank in lisp_fdic.find_banks(credentials_path, text, who)
+             if bank.get("ACTIVE") == 1 and any(ticker in lisp_fdic.name_key(bank.get(field) or "")
+                                                for field in ("NAME", "NAMEHCR"))]
+    if len(named) == 1:
+        return [(int(named[0]["CERT"]), text)], text
+    raise LispError("%s: the FDIC has no %s bank open now for %s -- give a certificate number (fdic-find-bank "
+                    "finds it)" % (who, "one" if named else "", text))
 
 
 def ticker_of_banks(credentials_path, certs, who):

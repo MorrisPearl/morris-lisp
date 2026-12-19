@@ -241,6 +241,22 @@ class TestMatching(BankScreenTestCase):
         self.assertEqual(groups[10].ticker, "ZETA")
 
 
+class TestSchwabNames(unittest.TestCase):
+
+    def test_a_name_schwab_cuts_off_after_20_characters(self):
+        self.assertTrue(screen.schwab_name_is("FIRST BANKERS TRUSTS", "FIRST BANKERS TRUSTSHARES INC"))
+        self.assertTrue(screen.schwab_name_is("MADISON CNTY FINL IN", "MADISON COUNTY FINANCIAL INC"))
+
+    def test_other_banks_are_not_it(self):
+        self.assertFalse(screen.schwab_name_is("MADISON CNTY FINL IN", "Morton Community Bank"))
+        self.assertFalse(screen.schwab_name_is("MADISON CNTY FINL IN", "MADISON COUNTY COMMUNITY BANCSHARES CORP"))
+        self.assertFalse(screen.schwab_name_is("FIRST BANKERS TRUSTS", "FBT BANCSHARES INC"))
+
+    def test_a_short_name_is_whole(self):
+        self.assertTrue(screen.schwab_name_is("ZETA BANCORP", "Zeta Bancorp Inc"))
+        self.assertFalse(screen.schwab_name_is("ZETA BANCORP", "Zeta Bancorp of Ohio"))
+
+
 class TestScreen(BankScreenTestCase):
 
     def test_the_screen_has_the_small_banks_with_tickers_cheapest_first(self):

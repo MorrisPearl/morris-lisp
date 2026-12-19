@@ -797,7 +797,10 @@ are side by side. `small-bank-screen` puts them side by side.
 again), and by state where two holding companies share a name; then, for the stocks of the database's bank industries
 (`"Bank"`, `"Bank (Regional)"`, `"Thrift"` in `ticker_industry`), by size and state alone (within 3%), for a company whose name
 isn't its holding company's at the FDIC -- a middle company held by a mutual holding company, or one that has changed its
-name; and, with Schwab, the banks of those industries that don't file with the SEC, by the name Schwab gives them. A bank owned
+name; and, with Schwab, the banks of those industries that don't file with the SEC, by the name Schwab gives them (which Schwab cuts
+off after 20 characters, so the last word may be only the start of one). `compare-companies` and `three-statement-model` find the
+FDIC's bank for such a ticker the same way, and say so if no one bank has Schwab's name, rather than taking a name that only looks
+like the ticker; give the certificate number then. A bank owned
 abroad (Mizuho's, the Royal Bank of Canada's) is never matched: its owner's stock isn't a small bank's. (3) Tangible book value:
 the holding company's from the SEC's financial data for the same quarter (stockholders' equity less goodwill, other intangible
 assets, and preferred stock), or the banks' own (equity less intangible assets) for a company that doesn't file with the SEC.
