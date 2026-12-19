@@ -63,7 +63,7 @@ MOST_COMPANIES = 40
 DEFAULT_PEERS = 5                      # :peers #t
 MOST_PEERS = 15
 TRIES_PER_PEER = 4                     # how many of the nearest in size to look at, for each peer wanted
-OLDEST_REPORT_DAYS = {"annual": 456, "quarterly": 200}      # a peer's latest period ended no longer ago than this
+OLDEST_REPORT_DAYS = {"annual": 456, "semiannual": 290, "quarterly": 200}      # a peer's latest period ended no longer ago than this
 FAR_IN_SIZE = 4                        # a peer more than this many times as big as the company, or less than a fourth of it, is far from it
 ESTIMATE_GAP_DAYS = 180                # an analysts' estimate is of a year after the latest reported if it is this much later
 
@@ -874,7 +874,7 @@ class Comparison:
             ("What a company earns, sells, and pays out is of the last four quarters it has reported, which are more recent than "
              "its fiscal year: the year, and the year to date since, less the year to date a year before. The shares are the "
              "latest quarter's. What it owns and owes (book value, debt, cash, deposits) is at the end of the period at the top "
-             "of the sheet: :period \"quarterly\" makes that the latest quarter.", "wrap"),
+             "of the sheet: :period \"semiannual\" makes that the latest half year, \"quarterly\" the latest quarter.", "wrap"),
             ("A multiple is only as comparable as the companies: a company that grows faster, earns more on its capital, or "
              "carries less risk deserves a higher one. The PEG and the return on invested capital are there to say so; the "
              "peers that were chosen for their size and industry are not twins.", "wrap"),
@@ -894,7 +894,7 @@ class Comparison:
         lines = [
             ("Companies side by side", "section"),
             ("Each column is one company's most recent %s period from the SEC (its 10-K%s), with the same rows for every company. "
-             "Fiscal years end at different times: the dates are at the top." % (self.period, "" if self.period == "annual" else " or 10-Q"), "wrap"),
+             "Fiscal years end at different times: the dates are at the top." % ({"semiannual": "half-year"}.get(self.period, self.period), "" if self.period == "annual" else " or 10-Q"), "wrap"),
             ("The rows are those of %s: the lines the companies report are put in them, and what a company reports that has no line "
              "of its own is in the 'other' lines, so that every subtotal is the company's." % self.kind_description(), "wrap"),
         ]
@@ -906,7 +906,7 @@ class Comparison:
                       (self.median_note("The Median column is the middle company's value in each row."), "wrap")]
         else:
             lines.append((self.median_note("The Median column, for the ratios, is the middle company's value."), "wrap"))
-        lines.append(("Ratios use the period's end balances, and a year's flows (a quarter's times 365 over its days, at the bottom).", "wrap"))
+        lines.append(("Ratios use the period's end balances, and a year's flows (a quarter's or half year's times 365 over its days, at the bottom).", "wrap"))
         if self.valued:
             lines += self.valuation_notes()
         lines.append(("", "wrap"))
@@ -1316,7 +1316,7 @@ def add_estimates(credentials_path, columns, who):
 def compare_companies(credentials_path, companies, *options):
     """(compare-companies creds '("ACN" "EFX" "CTSH") [:basis "revenue" :period "annual" :kind "auto" :prices p
     :estimates #t :peers n :industry i :database path :title t]) -- a new Google spreadsheet with the companies' most
-    recent annual (or quarterly) statements side by side, a column for each, the same rows for all: the income
+    recent annual (or half-year, or quarterly) statements side by side, a column for each, the same rows for all: the income
     statement, balance sheet, cash flow statement, and ratios, of an ordinary company, a bank, or a property and
     casualty insurer (:kind; "auto" chooses by the SEC's industry codes, and the companies must be all one kind).
     :basis "none" (the default) shows the amounts in millions; "revenue" shows each as a percentage of the company's
@@ -1366,8 +1366,7 @@ def compare_companies(credentials_path, companies, *options):
     if basis not in BASES:
         raise LispError('%s: :basis is "none", "revenue", or "assets", not %s' % (who, basis))
     period = str(options.get("period", "annual"))
-    if period not in ("annual", "quarterly"):
-        raise LispError('%s: :period is "annual" or "quarterly", not %s' % (who, period))
+    lisp_sec.check_period(period, who)
     kind = str(options.get("kind", "auto"))
     if kind != "auto" and kind not in ROWS:
         raise LispError('%s: :kind is "auto", "general", "bank", or "insurer", not %s' % (who, kind))

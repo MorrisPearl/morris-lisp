@@ -113,6 +113,8 @@ def made_up_facts(years=(2021, 2022, 2023), quarterly=False):
                 cf = ("10-Q", "%d-%02d-20" % (year, 4 + 3 * quarter), year, "Q%d" % (quarter + 1), "q%d%d" % (year, quarter + 1))
                 for concept in flow_concepts:
                     add(concept, flow(starts[quarter], ends[quarter], annual[concept] * shares_of_year[quarter], *cf))
+                    if quarter == 1:           # the second 10-Q also has the six months
+                        add(concept, flow("%d-01-01" % year, ends[1], annual[concept] * sum(shares_of_year[:2]), *cf))
                     if quarter == 2:           # the third 10-Q also has the nine months
                         add(concept, flow("%d-01-01" % year, ends[2], annual[concept] * sum(shares_of_year[:3]), *cf))
                 add("WeightedAverageNumberOfDilutedSharesOutstanding", flow(starts[quarter], ends[quarter],
@@ -133,7 +135,7 @@ def made_up_facts(years=(2021, 2022, 2023), quarterly=False):
 
 
 def build(period="annual", history=3, forecast=3, segments=None, quarterly_facts=False):
-    facts = made_up_facts(quarterly=quarterly_facts or period == "quarterly")
+    facts = made_up_facts(quarterly=quarterly_facts or period != "annual")
     finder = None if segments is None else (lambda periods, totals: (segments(totals), "test segments"))
     return fm.build_model(facts, "ABC", period, history, forecast, "test", finder)
 
@@ -367,6 +369,30 @@ class TestQuarterlyModel(LispTestCase):
         with self.assertRaises(lisp_core.LispError) as caught:
             build("quarterly", history=4)
         self.assertIn("growth needs at least 5", str(caught.exception))
+
+
+class TestHalfYearModel(LispTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.model = build("semiannual", history=4, forecast=3)
+        self.sheets = evaluated(self.model)
+
+    def test_labels_and_dates_run_on_from_the_last_half(self):
+        self.assertEqual(self.model.labels,
+                         ["H1 FY2022", "H2 FY2022", "H1 FY2023", "H2 FY2023", "H1 FY2024E", "H2 FY2024E", "H1 FY2025E"])
+        self.assertEqual(self.model.ends[3:6], [datetime.date(2023, 12, 31), datetime.date(2024, 6, 30),
+                                                datetime.date(2024, 12, 31)])
+        self.assertEqual(self.model.days_in_period, 182.5)
+
+    def test_a_half_is_six_months_and_grows_from_the_same_half_a_year_before(self):
+        revenue = lambda i: value(self.sheets, self.model, "Income Statement", "revenue", i)
+        growth = lambda i: value(self.sheets, self.model, "Assumptions", "growth", i)
+        self.assertAlmostEqual(revenue(2), 1210 * (0.22 + 0.24))        # the first six months of 2023
+        self.assertAlmostEqual(revenue(3), 1210 * (0.26 + 0.28))        # the year less them
+        self.assertAlmostEqual(revenue(4), revenue(2) * (1 + growth(4)))
+        for i in range(self.model.count):
+            self.assertAlmostEqual(value(self.sheets, self.model, "Balance Sheet", "check", i), 0, places=6)
 
 
 class TestModelByInSegment(LispTestCase):
@@ -938,7 +964,7 @@ class TestThreeStatementModelBuiltin(LispTestCase):
             self.assertEqual(calls, ["auto", "product"])
 
     def test_bad_options_are_errors(self):
-        self.assertLispError('(three-statement-model creds "ABC" :period "monthly")', ':period is "annual" or "quarterly"')
+        self.assertLispError('(three-statement-model creds "ABC" :period "monthly")', ':period is "annual", "semiannual" or "quarterly"')
         self.assertLispError('(three-statement-model creds "ABC" :history 0)', ":history is a whole number of periods")
         self.assertLispError('(three-statement-model creds "ABC" :forecast 2.5)', ":forecast is a whole number of periods")
         self.assertLispError('(three-statement-model creds "ABC" :years 5)', ":years isn't an option")

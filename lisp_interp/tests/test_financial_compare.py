@@ -345,7 +345,7 @@ class TestWhatCannotBeCompared(CompareTestCase):
         self.assertLispError("(compare-companies creds '(\"AAA\"))", "at least two companies")
         self.assertLispError("(compare-companies creds '(\"AAA\" \"aaa\"))", "given twice")
         self.assertLispError("(compare-companies creds '(\"AAA\" \"BBB\") :basis \"size\")", ':basis is "none", "revenue", or "assets"')
-        self.assertLispError("(compare-companies creds '(\"AAA\" \"BBB\") :period \"daily\")", ':period is "annual" or "quarterly"')
+        self.assertLispError("(compare-companies creds '(\"AAA\" \"BBB\") :period \"daily\")", ':period is "annual", "semiannual" or "quarterly"')
         self.assertLispError("(compare-companies creds '(\"AAA\" \"BBB\") :kind \"airline\")", ':kind is "auto"')
         self.assertLispError("(compare-companies creds '(\"AAA\" \"BBB\") :years 3)", ":years isn't an option")
         self.assertLispError("(compare-companies creds 5)", "must be a string or a list of strings")
@@ -368,4 +368,4 @@ class TestQuarterly(CompareTestCase):
         self.assertAlmostEqual(sheets.value("Comparison", self.row(cells, "Return on assets (a year's net income / assets)"), 1),
                                net_income * 365 / 92 / assets)
         self.assertEqual([row[0][0] for row in cells[-2:]], ["Days in the period", "Listed options"])        # (the last rows)
-        self.assertIn("(a quarter's times 365 over its days, at the bottom)", "\n".join(row[0][0] for row in tabs["Notes"] if row and row[0]))
+        self.assertIn("(a quarter's or half year's times 365 over its days, at the bottom)", "\n".join(row[0][0] for row in tabs["Notes"] if row and row[0]))

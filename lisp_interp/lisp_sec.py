@@ -33,7 +33,8 @@ covers. A quarter's income and cash flows come from its 10-Q -- or, when
 the 10-Q gives only the year to date (as cash flow statements do), or
 there's no 10-Q (the fourth quarter), from the difference of two
 year-to-date figures: the fourth quarter is the year less the first
-three quarters. When a number was reported more than once (as last year's
+three quarters. A half year (:period "semiannual") is the first six months of a
+fiscal year, or the rest of it (the year less the first six months). When a number was reported more than once (as last year's
 column of this year's report, say), the most recently filed one is used,
 so restatements are picked up.
 
@@ -363,13 +364,13 @@ def latest_filed(facts):
 
 
 # ---------------------------------------------------------------------------
-# Periods: fiscal years and quarters
+# Periods: fiscal years, half years, and quarters
 # ---------------------------------------------------------------------------
 
 class Period:
-    """A fiscal year or quarter: its end date, the start of the fiscal year
-    it's in, the end of the quarter before it in that year (None for a
-    year or a first quarter), and its fiscal labels."""
+    """A fiscal year, half year, or quarter: its end date, the start of the
+    fiscal year it's in, the end of the quarter or half before it in that year
+    (None for a year, a first quarter, or a first half), and its fiscal labels."""
 
     def __init__(self, end, year_start, previous_end, fiscal_year, fiscal_period):
         self.end = end
@@ -481,24 +482,46 @@ def fiscal_quarters(facts):
     return sorted(quarters, key=lambda q: q.end, reverse=True)
 
 
+# The first half of a fiscal year ends this many days after the year starts, more or less (26 weeks, or 28 for a company
+# whose first quarter is 16).
+HALF_YEAR_DAYS = (160, 210)
+HALF_YEARS = ("H1", "H2")               # (the fiscal_period of a half)
+
+
+def fiscal_halves(facts):
+    """The company's fiscal half years, newest first: the first ends with the second quarter, and the second when the
+    fiscal year does -- both worked out from amounts for the year to date."""
+    first_halves = {}                                   # the year's start -> its first half
+    for quarter in fiscal_quarters(facts):
+        if HALF_YEAR_DAYS[0] <= (quarter.end - quarter.year_start).days <= HALF_YEAR_DAYS[1]:
+            first_halves[quarter.year_start] = Period(quarter.end, quarter.year_start, None, quarter.fiscal_year, "H1")
+    second_halves = [Period(year.end, year.year_start, first_halves[year.year_start].end, year.fiscal_year, "H2")
+                     for year in fiscal_years(facts) if year.year_start in first_halves]
+    return sorted(list(first_halves.values()) + second_halves, key=lambda half: half.end, reverse=True)
+
+
 # ---------------------------------------------------------------------------
 # Values for a period
 # ---------------------------------------------------------------------------
 
 def flow_value(concept, period):
-    """A flow -- income, a cash flow -- for a fiscal year or quarter. A
+    """A flow -- income, a cash flow -- for a fiscal year, half, or quarter. A
     quarter's value is reported for the quarter alone, or else worked out as
     the year to date at its end less the year to date at the end of the
-    quarter before. But not for a per-share amount or a number of shares --
-    an average, not a sum, so a difference of two means nothing."""
+    quarter before; a half's, the same way, from the half before. But not for a
+    per-share amount or a number of shares -- an average, not a sum, so a
+    difference of two means nothing. (A second half's number of shares is its
+    last quarter's.)"""
     if period.fiscal_period == "FY":
         return concept.flow(period.year_start, period.end)
     if period.fiscal_period == FOUR_QUARTERS:
         return period.flow(concept)
-    alone = concept.flow_alone(period.end, QUARTER_DAYS)
-    if alone is not None:
-        return alone
-    if concept.unit == "shares" or "/" in (concept.unit or ""):
+    # A quarter reported alone ends when a half does, but is only half of it -- though its shares will do for a second half's.
+    if period.fiscal_period not in HALF_YEARS or (concept.unit == "shares" and period.previous_end is not None):
+        alone = concept.flow_alone(period.end, QUARTER_DAYS)
+        if alone is not None:
+            return alone
+    if period.previous_end is not None and (concept.unit == "shares" or "/" in (concept.unit or "")):
         return None
     to_date_now = concept.flow(period.year_start, period.end)
     if period.previous_end is None:
@@ -516,7 +539,7 @@ def flow_mistake(concept, period, line_concepts):
     line_concepts (the ConceptFacts a line may be under) that has them."""
     if period.fiscal_period == "FY":
         start, end = period.year_start, period.end
-    elif period.fiscal_period == "Q4" and concept.flow_alone(period.end, QUARTER_DAYS) is None:
+    elif period.fiscal_period == "H2" or period.fiscal_period == "Q4" and concept.flow_alone(period.end, QUARTER_DAYS) is None:
         start, end = period.year_start, period.end
     elif period.fiscal_period == FOUR_QUARTERS:
         start, end = period.year.year_start, period.year.end
@@ -598,15 +621,24 @@ def line_item_values(facts, periods, statement=None, items=None, mistakes=None):
 # The builtins
 # ---------------------------------------------------------------------------
 
+# What :period may be: the function that finds the periods, and how many are reported if :count doesn't say.
+PERIOD_KINDS = {"annual": (fiscal_years, 5), "semiannual": (fiscal_halves, 6), "quarterly": (fiscal_quarters, 8)}
+
+
+def check_period(period, who):
+    if period not in PERIOD_KINDS:
+        raise LispError('%s: :period is "annual", "semiannual" or "quarterly", not %s' % (who, period))
+
+
 def chosen_periods(facts, options, who):
     period = str(options.get("period", "annual"))
-    if period not in ("annual", "quarterly"):
-        raise LispError('%s: :period is "annual" or "quarterly", not %s' % (who, period))
-    periods = fiscal_years(facts) if period == "annual" else fiscal_quarters(facts)
-    count = options.get("count", 5 if period == "annual" else 8)
+    check_period(period, who)
+    find_periods, default_count = PERIOD_KINDS[period]
+    periods = find_periods(facts)
+    count = options.get("count", default_count)
     if isinstance(count, bool) or not isinstance(count, int) or count < 1:
         raise LispError("%s: :count is a whole number of periods, 1 or more" % who)
-    if not periods and period == "quarterly":
+    if not periods and period != "annual":
         raise LispError("%s: the SEC has no quarterly reports (10-Qs) for this company -- a company "
                         "outside the US files only annual reports" % who)
     if not periods:
@@ -643,8 +675,8 @@ def statement_table(credentials_path, company, statement, options):
 def sec_income_statement(credentials_path, company, *options):
     """(sec-income-statement creds ticker [:period "annual" :count 5
     :in-millions #t]) -- the income statement, a row per line item and a
-    column per period, newest first. :period "quarterly" for quarters;
-    :count how many periods (5 years or 8 quarters unless given); amounts
+    column per period, newest first. :period "semiannual" for half years, "quarterly" for quarters;
+    :count how many periods (5 years, 6 half years, or 8 quarters unless given); amounts
     in millions unless :in-millions is #f (per-share amounts never)."""
     return statement_table(credentials_path, company, "income", options)
 

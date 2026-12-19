@@ -421,9 +421,9 @@ filed one is used, so restatements are picked up.
 #### `(sec-income-statement creds company [:period p :count n :in-millions flag])`, `(sec-balance-sheet ...)`, `(sec-cash-flow-statement ...)`
 A statement laid out as the company would show it: a table with a row per
 line item (`item`), a column per period, named by the date it ends (newest
-first), then `unit` and `source`. `:period` is `"annual"` (the default) or
-`"quarterly"`; `:count` is how many periods (5 years or 8 quarters, unless
-given). Amounts are in millions unless `:in-millions` is `#f`; per-share
+first), then `unit` and `source`. `:period` is `"annual"` (the default),
+`"semiannual"` (half years) or `"quarterly"`; `:count` is how many periods (5
+years, 6 half years or 8 quarters, unless given). Amounts are in millions unless `:in-millions` is `#f`; per-share
 amounts never are.
 
 | Statement | Lines |
@@ -3522,11 +3522,11 @@ Drive, and shared with no one.
 #### `(three-statement-model creds ticker [:period p :history n :forecast n :kind k :aum a :flows f :price p :volatility v :segments s :sensitivity b :fdic f :source s :title t])`
 Makes the spreadsheet and returns its address, as a string.
 
-- `:period` is `"annual"` (the default) or `"quarterly"`.
-- `:history` is how many periods to show as reported, and `:forecast` how many to forecast: 5 and 5 for years, 8 and 8
-  for quarters, unless you say. A company with fewer periods on file than `:history` gets the ones it has. A model needs
-  at least two years -- or five quarters, since a quarter's growth is measured against the same quarter a year before --
-  of history.
+- `:period` is `"annual"` (the default), `"semiannual"` or `"quarterly"`. See "Half years" below.
+- `:history` is how many periods to show as reported, and `:forecast` how many to forecast: 5 and 5 for years, 6 and 6
+  for half years, 8 and 8 for quarters, unless you say. A company with fewer periods on file than `:history` gets the ones
+  it has. A model needs at least two years -- or three half years, or five quarters, since growth is measured against the
+  same period a year before -- of history.
 - `:kind` is what kind of company it is, which decides the lines of the statements and what drives the forecast:
   `"general"` (an ordinary company, described first below), `"bank"`, `"insurer"` (a property and casualty insurer),
   or `"asset-manager"`, the last three described under "Banks, insurers, and asset managers" below. `"auto"`, the default,
@@ -3627,8 +3627,8 @@ margin that slips a point).
 the debt and cash at the *end of the period before* (so cash is "invested at the end of the period"), and so
 there are no circular formulas to iterate.
 
-1. *Revenue* is the revenue of the period a year before (for years, the year before; for quarters, the same quarter, so
-   the seasons stay) times one plus the assumed growth. With segments, each segment grows at its own rate and revenue is
+1. *Revenue* is the revenue of the period a year before (for years, the year before; for half years and quarters, the
+   same one, so the seasons stay) times one plus the assumed growth. With segments, each segment grows at its own rate and revenue is
    their sum; the growth of the total is then a result, shown on the Assumptions tab.
 2. *Costs* are a percentage of revenue: cost of revenue as one less the gross margin, then research and development,
    selling, general and administrative, and other operating expenses.
@@ -3649,7 +3649,7 @@ That every number on the balance sheet follows from a statement or an assumption
 the test that the formulas fit together. If you add a line of your own, the check will tell you whether you did it right.
 
 **The assumptions' starting values** are guesses from the reported periods, so that the sheet works as it comes: the last
-period's value (for quarters, the average of the last four), kept within limits so that one extraordinary year is not
+period's value (for half years and quarters, the average of the last year's), kept within limits so that one extraordinary year is not
 assumed to go on for ever -- growth between -20% and +20% a period, the tax rate between 0 and 40%, and so on (they are named at
 the top of `lisp_financial_model.py`). A payout is lumpy -- a company buys back no stock for years and then a great deal in
 one -- so the dividend and buyback percentages, for years, are the average of the last three. They are guesses, not
@@ -3687,6 +3687,17 @@ is part insurer, part something else (Berkshire Hathaway: insurance, a railroad,
 is modeled as an ordinary company, by whatever segments its filings give (see below); a model that is half insurer
 and half railroad would need its insurance and the rest apart, which the SEC's summary of its numbers does not have.
 
+**Half years.** `:period "semiannual"` makes each column six months: the first six months of the fiscal year, and the rest
+of it (the year less the first six months). It suits the small banks whose holding companies report to the Federal Reserve
+only in June and December, since their reported equity is for those dates. The banks' own Call Reports, and most companies'
+SEC filings, are quarterly, and are added up into half years. A forecast starts from the average of the last two half
+years, so an unusual one (a large loss, say) carries into it: type over the assumption cells if it shouldn't.
+
+```
+(three-statement-model creds "FBTT" :period "semiannual")
+(compare-companies creds '("FBTT" "MCBK") :period "semiannual")
+```
+
 #### Service companies
 
 A company with little inventory and little plant -- Accenture, Equifax, Paychex, Cognizant -- is an ordinary company to the model, and
@@ -3721,7 +3732,7 @@ rule that nothing refers to itself are the same.
 | The Fed's rate | The **federal funds rate**, the average of each period reported (the effective rate, from the New York Fed), is on the Assumptions tab; in the forecast it is held at the last period's, for you to type the rates you expect the Fed to set. Each forecast interest rate is the period before's plus its **beta** times the change in the federal funds rate (never below 0). A beta is the share of a move of the Fed's rate that a rate follows: how much it moved over the biggest move of the Fed's rate in the history (for most banks' annual models, FY2022 to FY2024), over that move, between 0 and 1. Deposits' is the **deposit beta** that analysts watch: a bank whose depositors are paid more as soon as rates rise has a high one, and earns less from higher rates. If the history has no move of a point or more (eight quarters of 2024-2026 do not), the betas are typical figures: loans 0.5, securities and cash 0.6, deposits 0.35, borrowings 0.9. If the New York Fed can't be reached, the rates are as they were without it, and the Notes say so. |
 | The common shareholders | **Net income to common shareholders** is net income less the preferred dividends (held at the last period's), and earnings per share are of it. **Tangible common equity**, under the balance sheet, is equity less preferred stock and minority interests (held as they are) and goodwill and intangibles: what the common shareholders own that a bank in trouble could sell. |
 | Credit losses | Net charge-offs are a percentage of last period's loans. The **provision** is the charge-offs plus the growth of the allowance. |
-| Other lines | Noninterest income grows at an assumed rate (from the same quarter a year before, for quarters); noninterest expense is the **efficiency ratio** times net revenue (net interest income plus noninterest income). Equity is last period's plus net income, less dividends and repurchases. |
+| Other lines | Noninterest income grows at an assumed rate (from the same period a year before, for half years and quarters); noninterest expense is the **efficiency ratio** times net revenue (net interest income plus noninterest income). Equity is last period's plus net income, less dividends and repurchases. |
 | Cash flow | The balance sheet seen as flows: net income, less the growth of loans and securities, plus the growth of deposits and borrowings, less the payouts. It ends with the cash the balance sheet has: a second check line on the Balance Sheet, 0 in every forecast period, says so. |
 | Ratios | Net interest margin, efficiency ratio, return on equity, on assets, and on **tangible common equity** (ROTCE, what banks are priced by), and pre-provision net revenue -- profit before credit losses, the cushion that takes the losses of a scenario (below the income statement); tangible common equity to tangible assets, loans to deposits, borrowings to assets, equity to assets, allowance to loans (below the balance sheet). They are results, not assumptions: they say whether the forecast is one a bank could live with. |
 
@@ -3867,8 +3878,8 @@ tell you what the company will earn, and the DCF tells you what that is worth to
 3. *Each period's free cash flow* is divided by (1 + WACC) raised to the number of years until it arrives, counted from the end
    of the last reported period. Set the "middle of the period" cell to 1 and each flow is half a period nearer.
 4. *The terminal value* is the free cash flow of the year after the forecast, divided by the WACC less the terminal growth rate, and
-   discounted with the last period's factor. By default that free cash flow is the **last forecast year's, grown**; for quarters
-   the last four quarters stand for the year. If the last forecast year is still one of fast growth -- the capital
+   discounted with the last period's factor. By default that free cash flow is the **last forecast year's, grown**; for half years
+   and quarters the last year's periods together stand for the year. If the last forecast year is still one of fast growth -- the capital
    expenditures and working capital it needs are those of a company growing 20%, not 2.5% -- that understates what is to come:
    set the method cell to 1 and the free cash flow is the year's operating income after taxes, grown, less the terminal growth
    rate times the **invested capital** (plant, goodwill, intangibles, receivables and inventory, less payables), which is what it
@@ -4435,7 +4446,8 @@ Makes the spreadsheet and returns its address, as a string. It needs what `three
   as a **percentage of the company's top line** -- its revenue; a bank's *net revenue*, net interest income plus noninterest income;
   an insurer's total revenues -- and `"assets"` as a percentage of its **balance sheet total**. Shares and earnings per share are
   left as they are.
-- `:period` is `"annual"` (the default) or `"quarterly"`: each company's latest fiscal year, or quarter. Fiscal years end at
+- `:period` is `"annual"` (the default), `"semiannual"` or `"quarterly"`: each company's latest fiscal year, half year, or
+  quarter. Fiscal years end at
   different times, so the date each ends is at the top.
 - `:kind` is `"general"`, `"bank"`, or `"insurer"`, as for `three-statement-model`, and decides the rows. `"auto"` (the
   default) chooses for each company by the SEC's industry code, and **the companies must be all one kind**, because a bank's rows
@@ -4473,7 +4485,7 @@ A section above the valuation, "The last four quarters reported", has the amount
 quarter's diluted shares, and earnings per share; if the latest reports don't give a line (some companies report a few, such as
 amortization, only once a year), the fiscal year's is used, and the Notes tab says so. What a company owns and owes -- book value,
 debt, cash, deposits -- is at the end of the period at the top of the sheet, so `:period "quarterly"` gives the most recent
-valuation of all. A **multiple** is empty where its denominator is not above 0 (a company that lost money has no
+valuation of all, and `"semiannual"` the latest June or December (for a calendar year). A **multiple** is empty where its denominator is not above 0 (a company that lost money has no
 price over earnings: a negative one means nothing); a **yield** is the inverse, and is not empty.
 
 | For | The rows |

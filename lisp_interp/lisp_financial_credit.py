@@ -360,7 +360,7 @@ class CreditTab:
         scenario_row = self.add([("Scenario in the forecast (Base, Adverse, or Severe)", ("bold",)), ("Base", ("input",))])
         self.name_cell("credit_scenario", "B%d" % scenario_row)
         stress_row = self.add([("Periods of stress, from the first forecast period (%s)" %
-                                ("years" if m.period == "annual" else "quarters"), ()), (stress, ("input", "decimal"))])
+                                model.PERIOD_NOUNS[m.period] + "s", ()), (stress, ("input", "decimal"))])
         self.name_cell("stress_periods", "B%d" % stress_row)
         self.scenario_row = scenario_row
         self.add([None])

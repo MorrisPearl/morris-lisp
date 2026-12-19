@@ -296,7 +296,7 @@ class TestSecFinancials(LispTestCase):
         self.assertLispError('(sec-income-statement creds 999)', "the SEC has no XBRL financial data for CIK 999")
 
     def test_options_and_quarters_for_a_company_with_only_annual_reports(self):
-        self.assertLispError('(sec-income-statement creds "XYZ" :period "monthly")', ':period is "annual" or "quarterly"')
+        self.assertLispError('(sec-income-statement creds "XYZ" :period "monthly")', ':period is "annual", "semiannual" or "quarterly"')
         self.assertLispError('(sec-income-statement creds "XYZ" :periods 3)', ":periods isn't an option")
         facts = self.company_facts()
         for entry in facts["facts"]["us-gaap"].values():

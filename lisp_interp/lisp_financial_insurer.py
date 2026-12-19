@@ -4,7 +4,7 @@ An insurer collects premiums now and pays claims later, and invests the money in
 on two things: underwriting (the premiums less the claims and the costs of selling and running the business)
 and the return on its investments. So the model's drivers are:
 
-  Premiums earned grow at the rate you assume (from the same quarter a year before, for quarters).
+  Premiums earned grow at the rate you assume (from the same period a year before, for quarters and half years).
   Losses and loss adjustment expense are the loss ratio times premiums; the other underwriting, acquisition,
     and operating costs are the expense ratio times premiums. Together they are the combined ratio: under
     100% the insurer makes money underwriting.
@@ -202,7 +202,7 @@ class InsurerModel(model.Model):
         annual = lambda i: "(%s*365/%s)" % (inc("premiums-earned", i), a("days", i))        # a year's premiums
         annual_losses = lambda i: "(%s*365/%s)" % (inc("losses", i), a("days", i))
         rows = [
-            ("premium-growth", "Growth of premiums earned" + (" (over a year before)" if self.period == "quarterly" else ""),
+            ("premium-growth", "Growth of premiums earned" + (" (over a year before)" if self.lag > 1 else ""),
              "percent", [None if g is None else g - 1 for g in growth], model.GROWTH_LIMITS,
              lambda i: "=IFERROR(%s/%s-1,0)" % (inc("premiums-earned", i), inc("premiums-earned", i - lag)) if i >= lag else None),
             ("investment-yield", "Net investment income (a year's), % of last period's investments and cash", "percent",
@@ -488,7 +488,7 @@ class InsurerModel(model.Model):
 
     def forecast_notes(self):
         return [
-            "An insurer collects premiums now, pays claims later, and invests in between. Premiums earned grow at the rate on the Assumptions tab (from the same quarter a year before, for quarters).",
+            "An insurer collects premiums now, pays claims later, and invests in between. Premiums earned grow at the rate on the Assumptions tab (from the same period a year before, for quarters and half years).",
             "Losses and loss adjustment expense are the loss ratio times premiums earned. The other underwriting, acquisition, and operating costs are the expense ratio times premiums. Together they are the combined ratio.",
             "Net investment income is the yield times last period's investments and cash, so no formula refers to itself. Realized gains cannot be forecast: they are an amount you type, 0 to begin with.",
             "Loss reserves are an assumed number of years of losses; unearned premiums a percentage of a year's premiums; premiums receivable some days of premiums; reinsurance recoverables a percentage of the reserves; deferred acquisition costs a percentage of unearned premiums.",

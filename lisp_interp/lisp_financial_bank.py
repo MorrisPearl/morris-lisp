@@ -326,7 +326,7 @@ class BankModel(model.Model):
         for key, label, balance_key, values in (("loan-growth", "Growth of loans", "loans", h.loans),
                                                 ("deposit-growth", "Growth of deposits", "deposits", h.deposits)):
             series, formula = growth_over_period(balance_key, values)
-            rows.append((key, label + (" (over the quarter)" if self.period == "quarterly" else " (over the year)"),
+            rows.append((key, label + " (over the %s)" % model.PERIOD_NOUNS[self.period],
                          "percent", series, self.growth_limits(), formula))
         for key, label, balance_key, values in (("cash-to-deposits", "Cash and equivalents, % of deposits", "cash", h.cash),
                                                 ("securities-to-deposits", "Securities, % of deposits", "securities",
@@ -353,7 +353,7 @@ class BankModel(model.Model):
                      rate_formula(lambda i: inc("net-charge-offs", i), ["loans"])))
         growth = [safe_ratio(h.noninterest_income[i], h.noninterest_income[i - lag]) if i >= lag else None for i in range(n)]
         rows.append(("noninterest-growth", "Growth of noninterest income" +
-                     (" (over a year before)" if self.period == "quarterly" else ""), "percent",
+                     (" (over a year before)" if self.lag > 1 else ""), "percent",
                      [None if g is None else g - 1 for g in growth], model.GROWTH_LIMITS,
                      lambda i: "=IFERROR(%s/%s-1,0)" % (inc("noninterest-income", i), inc("noninterest-income", i - lag))
                      if i >= lag else None))
@@ -701,7 +701,7 @@ class BankModel(model.Model):
             "Borrowings are what funds the rest of the balance sheet: total assets less deposits, other liabilities, and equity. If loans grow faster than deposits they grow; if deposits grow faster they shrink, and nothing keeps them from going negative: change the growth rates.",
             "Interest is a rate times the balance at the end of the period before, so no formula refers to itself: on loans, on securities and cash, on deposits, on borrowings. Net interest income is the difference.",
             "The allowance for credit losses is a percentage of loans. Net charge-offs are a percentage of last period's loans. The provision is the charge-offs plus the growth of the allowance.",
-            "Noninterest income grows at the rate assumed (from the same quarter a year before, for quarters). Noninterest expense is the efficiency ratio times net revenue (net interest income plus noninterest income).",
+            "Noninterest income grows at the rate assumed (from the same period a year before, for quarters and half years). Noninterest expense is the efficiency ratio times net revenue (net interest income plus noninterest income).",
             "Equity is last period's plus net income, less dividends and repurchases. The Cash Flow tab is the balance sheet seen as flows (net income, less the growth of loans and securities, plus the growth of deposits and borrowings, less the payouts), and ends with the cash the balance sheet has: the second check line on the Balance Sheet says so.",
             "Other assets (trading assets, premises, goodwill, and the rest) and other liabilities stay as they were." +
             ("" if self.loan_book else " Regulatory capital ratios need risk-weighted assets, which the SEC's facts do not give (the FDIC's Call Reports do: see :fdic)."),

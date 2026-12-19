@@ -97,7 +97,7 @@ class AssetManagerModel(model.Model):
         year_fraction = days / 365
         limits = tuple(x * year_fraction for x in AUM_GROWTH_LIMITS)
         rows.append(("aum-growth", "Growth of assets under management, market and net flows (over the %s)" %
-                     ("quarter" if self.period == "quarterly" else "year"), "percent",
+                     model.PERIOD_NOUNS[self.period], "percent",
                      [None if i < 1 or not h.aum[i - 1] else h.aum[i] / h.aum[i - 1] - 1 for i in range(n)], limits,
                      lambda i: "=IFERROR(%s/%s-1,0)" % (a("aum", i), a("aum", i - 1)) if i >= 1 else None))
         if h.flows is not None:
@@ -105,7 +105,7 @@ class AssetManagerModel(model.Model):
             organic = [None if i < 1 or h.flows[i] is None or not h.aum[i - 1] else h.flows[i] / h.aum[i - 1]
                        for i in range(n)]
             rows.append(("organic-growth", "Net flows: the new money clients put in, less what they took out, %% of the "
-                         "AUM at the start (organic growth, over the %s)" % ("quarter" if self.period == "quarterly" else "year"),
+                         "AUM at the start (organic growth, over the %s)" % model.PERIOD_NOUNS[self.period],
                          "percent", organic, limits,
                          lambda i: "=IFERROR(%s/%s,0)" % (a("flows", i), a("aum", i - 1)) if i >= 1 and h.flows[i] is not None
                          else None))
@@ -178,7 +178,7 @@ class AssetManagerModel(model.Model):
     def forecast_notes(self):
         return [
             "Assets under management (AUM, in billions) at the end of a period are the last period's times one plus the growth assumed: the market's appreciation plus the net money clients put in. Type a formula such as =0.06+0.02 to see the two apart.",
-            "Revenue is the fee rate (basis points of average AUM, a year's) times the average of the AUM at the start and end of the period (and a quarter's worth, for quarters). The Assumptions tab shows the fee rate in the reported periods; it drifts down as money moves to index funds.",
+            "Revenue is the fee rate (basis points of average AUM, a year's) times the average of the AUM at the start and end of the period (and a quarter's or half year's worth, for quarters or half years). The Assumptions tab shows the fee rate in the reported periods; it drifts down as money moves to index funds.",
             "The AUM is not in the SEC's data: it was given to the program (:aum), and can be changed on the Assumptions tab.",
             *(["The net flows (:flows) split the growth of AUM in two: organic growth, the new money clients put in less what they took out over the AUM at the start, and the market and other, the rest. In the forecast both are assumptions, and the growth of AUM is their sum; the flows are organic growth times the AUM at the start. Organic growth is the measure of an asset manager's business that the market's ups and downs hide."]
               if self.h.flows is not None else []),

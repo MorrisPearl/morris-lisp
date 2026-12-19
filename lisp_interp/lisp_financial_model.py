@@ -34,8 +34,8 @@ HOW THE FORECAST WORKS, in the order the sheet works it out (the usual
 "integrated three-statement model", for example
 https://www.wallstreetprep.com/knowledge/build-integrated-3-statement-financial-model/):
 
-  Revenue grows at the assumed rate (from the same quarter a year before,
-  for quarters, so the seasons stay). Costs are a percentage of revenue.
+  Revenue grows at the assumed rate (from the same period a year before,
+  for quarters and half years, so the seasons stay). Costs are a percentage of revenue.
   Interest is worked out from the debt and cash at the END of the period
   before, so that nothing refers to itself: no circular formulas. Taxes are
   a percentage of income before taxes.
@@ -100,12 +100,12 @@ NAME_PREFIX = {ASSUMPTIONS: "assumption_", INCOME: "income_", BALANCE: "balance_
 NOTES_HEADINGS = ("How to read this sheet", "How the forecast works", "The Quality and Risk tab", "The DCF tab",
                   "The Valuation tab", "No DCF tab",
                   "Credit losses by type of loan (the Credit Losses and FDIC Call Reports tabs)")
-DEFAULT_COUNTS = {"annual": 5, "quarterly": 8}     # periods reported, and periods forecast
-PERIODS_PER_YEAR = {"annual": 1, "quarterly": 4}
-QUARTER_AVERAGE = 4             # a forecast ratio starts as the average of this many quarters (the last year's)
+DEFAULT_COUNTS = {"annual": 5, "semiannual": 6, "quarterly": 8}     # periods reported, and periods forecast
+PERIODS_PER_YEAR = {"annual": 1, "semiannual": 2, "quarterly": 4}
+PERIOD_NOUNS = {"annual": "year", "semiannual": "half year", "quarterly": "quarter"}
 
 # The guesses for the assumptions are the last period's ratios (the average of the last
-# four, for quarters), kept within these limits so that, say, a year of 150% growth isn't
+# year's, for quarters and half years), kept within these limits so that, say, a year of 150% growth isn't
 # assumed to go on forever. (low, high)
 GROWTH_LIMITS = (-0.20, 0.20)
 SHARE_GROWTH_LIMITS = (-0.05, 0.03)
@@ -416,7 +416,7 @@ class Model:
         self.history_count, self.forecast_count = history.count, forecast_count
         self.count = history.count + forecast_count
         self.lag = PERIODS_PER_YEAR[period]            # growth is measured against this many periods before
-        self.days_in_period = 365 if period == "annual" else 365 / 4
+        self.days_in_period = 365 / PERIODS_PER_YEAR[period]
         self.segments = history.segments
         self.make_period_labels()
         self.layouts = {}
@@ -448,18 +448,18 @@ class Model:
         last = periods[-1]
         year = last.fiscal_year or last.end.year
         fiscal_period = last.fiscal_period or ""
-        quarter = int(fiscal_period[1:]) if fiscal_period[:1] == "Q" and fiscal_period[1:].isdigit() else 1
+        number = int(fiscal_period[1:]) if fiscal_period[1:].isdigit() else 1       # the 2 of Q2 or H2
         for step in range(1, self.forecast_count + 1):
             if self.period == "annual":
                 year += 1
                 self.ends.append(add_months(self.ends[self.history_count - 1], 12 * step))
                 self.labels.append("FY%sE" % year)
             else:
-                quarter += 1
-                if quarter == 5:
-                    quarter, year = 1, year + 1
-                self.ends.append(add_months(self.ends[self.history_count - 1], 3 * step))
-                self.labels.append("Q%d FY%sE" % (quarter, year))
+                number += 1
+                if number > self.lag:
+                    number, year = 1, year + 1
+                self.ends.append(add_months(self.ends[self.history_count - 1], 12 // self.lag * step))
+                self.labels.append("%s%d FY%sE" % ("Q" if self.period == "quarterly" else "H", number, year))
 
     def is_forecast(self, i):
         return i >= self.history_count
@@ -542,7 +542,7 @@ class Model:
         rows = []
         growth = [safe_ratio(h.revenue[i], h.revenue[i - lag]) if i >= lag else None for i in range(n)]
         growth = [None if g is None else g - 1 for g in growth]
-        rows.append(("growth", "Revenue growth" + (" (over a year before)" if self.period == "quarterly" else ""),
+        rows.append(("growth", "Revenue growth" + (" (over a year before)" if self.lag > 1 else ""),
                      "percent", growth, GROWTH_LIMITS,
                      lambda i: "=IFERROR(%s/%s-1,0)" % (inc("revenue", i), inc("revenue", i - lag)) if i >= lag else None))
         rows.append(("gross-margin", "Gross margin", "percent", [safe_ratio(h.gross_profit[i], h.revenue[i]) for i in range(n)],
@@ -625,8 +625,8 @@ class Model:
         """Which periods the forecast's starting value for an assumption comes from: the last one with a value, or
         the last year's quarters (the last few years, if `smoothed`)."""
         known = [i for i, v in enumerate(series) if v is not None]
-        if self.period == "quarterly":
-            return known[-QUARTER_AVERAGE:]
+        if self.lag > 1:
+            return known[-self.lag:]
         return known[-SMOOTHED_YEARS:] if smoothed else known[-1:]
 
     def default_guess(self, series, limits, smoothed=False):
@@ -1017,7 +1017,7 @@ class Model:
     def forecast_notes(self):
         """The Notes tab's lines on how the forecast works, for this kind of company."""
         return [
-            "Revenue is the revenue of the year before (for quarters, the same quarter a year before) times one plus the growth assumption.",
+            "Revenue is the revenue of the year before (for quarters and half years, the same one a year before) times one plus the growth assumption.",
             "Costs are a percentage of revenue (cost of revenue as one less the gross margin). Interest uses last period's debt and cash, so no formula refers to itself.",
             "Receivables, inventory, and payables follow from days of revenue or cost of revenue. Plant and equipment is last period's plus capital expenditures less depreciation.",
             "Debt is last period's plus what is borrowed (repaid), an assumption. Equity is last period's plus net income and stock compensation, less dividends and repurchases.",
@@ -1427,7 +1427,7 @@ def three_statement_model(credentials_path, company, *options):
     Google spreadsheet with the company's income statement, balance sheet,
     and cash flow statement as reported to the SEC, for the last `:history` years (or quarters), and forecast
     for the next `:forecast`, by formulas that follow assumptions on an Assumptions tab. Returns the
-    spreadsheet's address. :period is "annual" or "quarterly" (5 years each way, or 8 quarters, unless
+    spreadsheet's address. :period is "annual", "semiannual" or "quarterly" (5 years each way, 6 half years, or 8 quarters, unless
     :history and :forecast say). :kind is "general" (an ordinary company: revenue, costs, working capital,
     plant), "bank" (loans, deposits, interest rates, credit losses), "insurer" (a property and casualty
     insurer: premiums, loss and expense ratios, investments, reserves), or "asset-manager" (revenue is a fee
@@ -1460,8 +1460,7 @@ def three_statement_model(credentials_path, company, *options):
                                         "segments", "sensitivity",
                                         "fdic", "source", "title"], who)
     period = str(options.get("period", "annual"))
-    if period not in DEFAULT_COUNTS:
-        raise LispError('%s: :period is "annual" or "quarterly", not %s' % (who, period))
+    lisp_sec.check_period(period, who)
     history_count = count_option(options, "history", DEFAULT_COUNTS[period], who)
     forecast_count = count_option(options, "forecast", DEFAULT_COUNTS[period], who)
     kind = str(options.get("kind", "auto"))

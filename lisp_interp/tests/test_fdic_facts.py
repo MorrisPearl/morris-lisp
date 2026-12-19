@@ -103,6 +103,19 @@ class TestFacts(unittest.TestCase):
         # the third quarter alone: the year to date at September less the year to date at June
         self.assertAlmostEqual(reported.values["net-income"][-1], 5.5 * (size_q3 * 3 / 4 - size_q2 * 2 / 4), places=6)
 
+    def test_the_bank_model_reads_half_years(self):
+        facts = made_facts()
+        bank = fm.templates()["bank"]
+        halves = list(reversed(lisp_sec.chosen_periods(facts, {"period": "semiannual", "count": 2}, "test")))
+        self.assertEqual([(h.end, h.fiscal_period) for h in halves],
+                         [(datetime.date(2025, 12, 31), "H2"), (datetime.date(2026, 6, 30), "H1")])
+        reported = fm.Reported(facts, halves, bank.items)
+        size = lambda month: GROWTH ** (2025 - 2019 + month / 12) * 1.5
+        # July to December 2025: the year less the first six months; then the six months to June 2026
+        self.assertAlmostEqual(reported.values["net-income"][0], 5.5 * (size(12) - size(6) / 2), places=6)
+        self.assertAlmostEqual(reported.values["net-income"][1], 5.5 * size(18) / 2, places=6)
+        self.assertEqual(reported.values["shares-diluted"], [SHARES / 1e6] * 2)
+
     def test_every_quarter_has_the_shares(self):
         facts = made_facts()
         quarters = list(reversed(lisp_sec.chosen_periods(facts, {"period": "quarterly", "count": 4}, "test")))
@@ -283,6 +296,10 @@ class TestModels(FdicTestCase):
         self.run_lisp('(three-statement-model creds "ALPHA" :period "quarterly" :fdic #f)')
         self.assertEqual(self.formula_errors(), [])
 
+    def test_by_half_years_too(self):
+        self.run_lisp('(three-statement-model creds "ALPHA" :period "semiannual" :fdic #f)')
+        self.assertEqual(self.formula_errors(), [])
+
     def test_a_bank_whose_sec_facts_lack_a_banks_lines_falls_back_to_the_fdic(self):
         self.sec["ALPHA"] = {"cik": 1, "entityName": "Alpha Bancorp", "facts": made_facts()["facts"]}
         del self.sec["ALPHA"]["facts"]["us-gaap"]["Deposits"]                  # (as small banks' SEC facts often are)
@@ -315,6 +332,12 @@ class TestComparison(FdicTestCase):
         values = {str(row[0][0]).split(" (")[0]: sheets.value(tabs[0]["name"], n, 1) for n, row in enumerate(cells) if row and row[0]}
         self.assertEqual(values["Diluted shares, millions"], SHARES / 1e6)
         self.assertGreater(values["Price / earnings per share of the last four quarters"], 0)
+        self.assertEqual(self.formula_errors(), [])
+
+    def test_a_half_year_comparison(self):
+        self.run_lisp('(compare-companies creds \'("ALPHA" 101) :source "fdic" :period "semiannual" :prices \'(20 20))')
+        self.assertIn("semiannual", self.written[-1][0])
+        self.assertIn("H1 FY2026", str(self.written[-1][1][0]["cells"]))
         self.assertEqual(self.formula_errors(), [])
 
     def test_with_source_fdic_every_bank_is_the_fdics(self):
