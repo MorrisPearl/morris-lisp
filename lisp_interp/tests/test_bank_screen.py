@@ -23,6 +23,7 @@ import lisp_bank_screen as screen
 import lisp_fdic
 import lisp_financial_peers
 import lisp_hmda
+import lisp_mortgage_delinquency
 import lisp_schwab
 import lisp_sec
 
@@ -145,6 +146,19 @@ def schwab_answer(credentials_path, path, who, params):
     return answer
 
 
+def no_delinquency(who):
+    raise LispError("%s: the CFPB's figures aren't read in these tests" % who)
+
+
+class FakeDelinquency:
+    """In place of lisp_mortgage_delinquency's Delinquency: Bergen (34003) and Sussex (34009 here) counties' latest figures."""
+    latest = "2026-03"
+    FIGURES = {"34003": (1.2, 0.8, 0.3), "34009": (2.0, 1.5, -0.2)}
+
+    def latest_figures(self, county):
+        return (*self.FIGURES.get(county, (None, None, None)), None)
+
+
 class BankScreenTestCase(LispTestCase):
 
     def setUp(self):
@@ -163,7 +177,8 @@ class BankScreenTestCase(LispTestCase):
         connection.close()
         for target, name, fake in ((lisp_fdic, "fdic_records", fake_fdic_records),
                                    (lisp_sec, "sec_download", fake_sec_download),
-                                   (lisp_schwab, "api_get", schwab_answer)):
+                                   (lisp_schwab, "api_get", schwab_answer),
+                                   (lisp_mortgage_delinquency, "delinquency", no_delinquency)):
             patcher = mock.patch.object(target, name, fake)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -274,6 +289,32 @@ class TestHousePricesInTheScreen(BankScreenTestCase):
         self.assertEqual(by_ticker["BETA"]["house prices 1yr %"], -5.0)
         self.assertIn("house prices", by_ticker["BETA"]["warning signs"])
         self.assertNotIn("house prices", by_ticker["ALPH"]["warning signs"])
+
+
+class TestMortgageDelinquencyInTheScreen(BankScreenTestCase):
+
+    def setUp(self):
+        super().setUp()
+        for target, name, fake in ((lisp_hmda, "lenders_by_rssd", lambda who: {}), (lisp_hmda, "latest_year", lambda who: 2025),
+                                   (lisp_mortgage_delinquency, "delinquency", lambda who: FakeDelinquency())):
+            patcher = mock.patch.object(target, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_each_bank_has_the_delinquency_where_its_branches_are(self):
+        rows = self.screen_rows('(small-bank-screen "creds.json" :database db :quotes #f)')
+        by_ticker = {row["ticker"]: row for row in rows}
+        self.assertEqual(by_ticker["ALPH"]["mortgages 30-89 days late %"], 1.2)
+        self.assertEqual(by_ticker["ALPH"]["mortgages 90+ days late %"], 0.8)
+        self.assertEqual(by_ticker["BETA"]["mortgages 90+ days late %"], 1.5)
+        self.assertEqual(by_ticker["BETA"]["mortgages 90+ change 1yr"], -0.2)
+
+    def test_without_the_cfpbs_figures_the_columns_are_empty_and_it_says_so(self):
+        with mock.patch.object(lisp_mortgage_delinquency, "delinquency", no_delinquency), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            rows = self.screen_rows('(small-bank-screen "creds.json" :database db :quotes #f)')
+        self.assertIn("no mortgage delinquency", out.getvalue())
+        self.assertTrue(all(row["mortgages 90+ days late %"] is None for row in rows))
 
 
 class TestSchwabNames(unittest.TestCase):

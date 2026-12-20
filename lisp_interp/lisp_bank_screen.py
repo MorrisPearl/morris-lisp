@@ -46,6 +46,9 @@ WARNING_SIGNS), and "warnings" counts those past the regulators' guide or a rule
        county's change, weighted by the dollars of its HMDA mortgages there, or else its branches' deposits).
        Falling prices weaken what stands behind its loans
 
+Beside the house prices are the CFPB's percents of all mortgages 30-89 and 90+ days late where it lends, weighted the same
+way (lisp_mortgage_delinquency.py). They are of every lender's mortgages there, not its own, and about six months old.
+
 Income (and net charge-offs) are of the last four quarters reported. A Call Report's income is for the year to date, so
 that is last year's, and this year's to date, less last year's to the same date.
 
@@ -64,6 +67,7 @@ import lisp_fdic
 import lisp_fed_holding
 import lisp_financial_peers
 import lisp_house_prices
+import lisp_mortgage_delinquency
 import lisp_schwab
 import lisp_sec
 from lisp_core import LispError, NIL, Pair, keyword_options, pairs_to_list
@@ -176,6 +180,7 @@ class BankGroup:
         self.rssd = int(rssd) if self.holder and rssd.isdigit() else None       # the Fed's number of the holding company
         self.fed = None                     # its lisp_fed_holding.HoldingCompany, if the Fed's reports have it
         self.house_prices = None            # its lisp_house_prices.BankPrices, if the house price database is there
+        self.delinquency = None             # its lisp_mortgage_delinquency.BankDelinquency, if the CFPB's figures are there
 
     def amount(self, field):
         return self.amounts[field]
@@ -486,7 +491,8 @@ SCREEN_COLUMNS = ["ticker", "name", "state", "assets ($M)", "market cap ($M)", "
                   "price/earnings", "return on assets %", "return on tangible equity %", "tangible equity/assets %",
                   "nonperforming %", "reserves/noncurrent %", "net charge-offs %", "CRE/capital %",
                   "construction/capital %", "uninsured deposits %", "brokered deposits %", "loans/deposits %",
-                  "efficiency %", "house prices 1yr %", "house prices 2yr %", "house prices 3yr %", "house price forecast %", "house prices weighted by", "warnings", "warning signs", "book from", "SEC", "dollar volume a day", "spread %",
+                  "efficiency %", "house prices 1yr %", "house prices 2yr %", "house prices 3yr %", "house price forecast %", "house prices weighted by",
+                  "mortgages 30-89 days late %", "mortgages 90+ days late %", "mortgages 90+ change 1yr", "warnings", "warning signs", "book from", "SEC", "dollar volume a day", "spread %",
                   "price from", "exchange", "report date", "certs"]
 
 
@@ -529,10 +535,19 @@ def screen_row(group, quote):
             lisp_house_prices.rounded(group.house_price_change(3)),
             None if group.house_prices is None else lisp_house_prices.rounded(group.house_prices.forecast),
             "" if group.house_prices is None else group.house_prices.source,
+            *mortgage_delinquency_cells(group.delinquency),
             len(signs), ", ".join(signs), book_from, 1 if filer is not None and filer.cik is not None else 0,
             dollar_volume, spread,
             "" if quote is None else quote.source, group.exchange or "", group.report_date.isoformat(),
             " ".join(str(c) for c in group.certs))
+
+
+def mortgage_delinquency_cells(delinquency):
+    """The screen's cells of mortgage delinquency where a group lends (a BankDelinquency, or None): 30-89 and 90+ days late, and the 90+ change."""
+    if delinquency is None:
+        return None, None, None
+    return (lisp_house_prices.rounded(delinquency.late_30), lisp_house_prices.rounded(delinquency.late_90),
+            lisp_house_prices.rounded(delinquency.change_90))
 
 
 def chosen_states(value):
@@ -600,20 +615,35 @@ def banks_with_tickers(credentials_path, database_given, use_schwab, who):
     return groups, quotes
 
 
-def give_house_prices(credentials_path, groups, database_given, who):
-    """Give each group the house prices where it lends or has its branches (BankPrices), from the house price database, HMDA, and the FDIC's Summary of
-    Deposits. Without the database (or if it can't be read) a note is printed and they have none."""
+def give_local_figures(credentials_path, groups, house_database, who):
+    """Give each group shown (those with tickers) the house prices (lisp_house_prices.BankPrices) and the mortgage delinquency
+    (lisp_mortgage_delinquency.BankDelinquency) where it lends or has its branches, from the house price database, the CFPB's
+    figures, HMDA, and the FDIC's Summary of Deposits. What can't be read is left out, and a note says so."""
     try:
-        database = lisp_house_prices.housing_database(credentials_path, who, database_given)
-        prices = lisp_house_prices.CountyPrices(database, who)
-        locations = lisp_house_prices.BankLocations(credentials_path, None, who)
+        prices = lisp_house_prices.CountyPrices(lisp_house_prices.housing_database(credentials_path, who, house_database), who)
     except LispError as problem:
         print("%s: no house prices. (%s)" % (who, problem))
+        prices = None
+    try:
+        late = lisp_mortgage_delinquency.delinquency(who)
+    except LispError as problem:
+        print("%s: no mortgage delinquency. (%s)" % (who, problem))
+        late = None
+    if prices is None and late is None:
         return
-    locations.download([group.certs for group in groups if group.ticker])
-    for group in groups:
-        if group.ticker:                    # (only those shown: each is a download)
-            group.house_prices = lisp_house_prices.BankPrices(locations.lending(group.certs), prices)
+    try:
+        locations = lisp_house_prices.BankLocations(credentials_path, None, who)
+    except LispError as problem:
+        print("%s: where the banks lend isn't known, so no house prices or mortgage delinquency. (%s)" % (who, problem))
+        return
+    shown = [group for group in groups if group.ticker]        # (only those shown: each is a download)
+    locations.download([group.certs for group in shown])
+    for group in shown:
+        lending = locations.lending(group.certs)
+        if prices is not None:
+            group.house_prices = lisp_house_prices.BankPrices(lending, prices)
+        if late is not None:
+            group.delinquency = lisp_mortgage_delinquency.BankDelinquency(lending, late)
 
 
 def small_bank_screen(credentials_path, *options):
@@ -624,7 +654,9 @@ def small_bank_screen(credentials_path, *options):
     tangible equity/assets, nonperforming loans, reserves/noncurrent loans, net charge-offs, commercial real estate
     and construction loans as a percent of capital, uninsured and brokered deposits, loans/deposits, the efficiency
     ratio (percents), what house prices where it lends (or has branches) have done over 1, 2 and 3 years and are forecast
-    to do in the next (percents, weighted by deposits; see bank-house-prices), the number of warning signs and their names, where the book value is from, SEC (1 if the company
+    to do in the next (percents, weighted by deposits; see bank-house-prices), the percent of all mortgages there 30-89 and 90+ days late in the
+    CFPB's latest month and the change in the 90+ percent over the year before (points, weighted the same way; see bank-mortgage-delinquency),
+    the number of warning signs and their names, where the book value is from, SEC (1 if the company
     files with the SEC, so that compare-companies and three-statement-model can read its statements; 0 for a bank
     that reports only to the FDIC, found by the name Schwab gives it), the dollars traded
     a day and the bid-ask spread (from Schwab), and the FDIC certificate numbers of the banks. :most-assets and
@@ -644,7 +676,7 @@ def small_bank_screen(credentials_path, *options):
     holding_companies = lisp_fed_holding.holding_companies(credentials_path, who)
     for group in chosen:
         group.fed = holding_companies.get(group.rssd)
-    give_house_prices(credentials_path, chosen, given.get("house-database"), who)
+    give_local_figures(credentials_path, chosen, given.get("house-database"), who)
     return table_from_tuples(screen_rows(chosen, quotes, given.get("all") not in (None, False, NIL)), SCREEN_COLUMNS)
 
 

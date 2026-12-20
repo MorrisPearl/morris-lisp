@@ -839,7 +839,9 @@ price to tangible book: a table of `ticker`, `name`, `state`, `assets ($M)`, `ma
 %`, `CRE/capital %`, `construction/capital %`, `uninsured deposits %`, `brokered deposits %`, `loans/deposits %`, `efficiency
 %` (noninterest expense over revenue), `house prices 1yr %`, `house prices 2yr %`,
 `house prices 3yr %`, `house price forecast %` and
-`house prices weighted by` (where the banks lend; see "House prices"), `warnings` (how many signs) and `warning signs` (which), `book from`, `SEC` (1 if the
+`house prices weighted by` (where the banks lend; see "House prices"), `mortgages 30-89 days late %`, `mortgages 90+ days late %` and
+`mortgages 90+ change 1yr` (points: the CFPB's percents of all mortgages late where the banks lend, weighted the same way, in its latest month,
+about six months back; see "Mortgage delinquency"), `warnings` (how many signs) and `warning signs` (which), `book from`, `SEC` (1 if the
 company files with the SEC, so that `compare-companies` and `three-statement-model` can read its statements; 0 for a bank that
 reports only to the FDIC, found by the name Schwab gives it -- look at those with `fdic-financials` and the certificate numbers),
 `dollar volume a

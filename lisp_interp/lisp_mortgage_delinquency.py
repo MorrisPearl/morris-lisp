@@ -147,6 +147,16 @@ class Delinquency:
             self.areas[key] = Area(key, level, name, state)
         return self.areas[key]
 
+    def latest_figures(self, county):
+        """(30-89 percent, 90+ percent, change in the 90+ percent over CHANGE_YEARS (points), the Area whose figures they are) of a county in the
+        latest month; the numbers are None where not known."""
+        area = self.area_for_county(county)
+        if area is None or self.latest not in area.months:
+            return None, None, None, area
+        late_30, late_90 = area.months[self.latest]
+        before = area.months.get(months_before(self.latest, CHANGE_YEARS * MONTHS_PER_YEAR), (None, None))[1]
+        return late_30, late_90, (late_90 - before if late_90 is not None and before is not None else None), area
+
     def area_for_county(self, county):
         """The Area whose figures a county (FIPS code) is given: its own, its metropolitan area's, the rural part of its state's, or its state's;
         None if the CFPB has none of them."""
@@ -283,26 +293,15 @@ def bank_mortgage_delinquency(credentials_path, bank, *options):
     lending = lisp_house_prices.BankLocations(credentials_path, certs, who).lending(certs)
     if not lending.counties:
         raise LispError("%s: found no loans or branches for %s" % (who, ", ".join(str(c) for c in sorted(certs))))
-    year_before = months_before(data.latest, CHANGE_YEARS * MONTHS_PER_YEAR)
-
-    def figures(county):
-        """(30-89 percent, 90+ percent, 90+ change, the Area) of a county in the latest month."""
-        area = data.area_for_county(county)
-        if area is None or data.latest not in area.months:
-            return None, None, None, area
-        late_30, late_90 = area.months[data.latest]
-        before = area.months.get(year_before, (None, None))[1]
-        return late_30, late_90, (late_90 - before if late_90 is not None and before is not None else None), area
-
     total = sum(amount for _, amount in lending.counties.values())
     names = county_names_by_code(data)
     rows = []
     for county, (number, amount) in sorted(lending.counties.items(), key=lambda item: -item[1][1]):
-        late_30, late_90, change, area = figures(county)
+        late_30, late_90, change, area = data.latest_figures(county)
         name = names.get(county, "county " + county)
         rows.append((name, STATE_OF_CODE.get(county[:2], ""), number, round(amount / MILLION, 1), rounded(100 * amount / total if total else None),
                      rounded(late_30), rounded(late_90), rounded(change), area.label() if area else None, lending.source))
-    overall = [weighted(lending.counties, lambda county, i=i: figures(county)[i]) for i in range(3)]
+    overall = [weighted(lending.counties, lambda county, i=i: data.latest_figures(county)[i]) for i in range(3)]
     rows.append(("all", "", sum(n for n, _ in lending.counties.values()), round(total / MILLION, 1), 100.0 if total else None,
                  *(rounded(value) for value in overall), "as of " + data.latest, lending.source))
     return table_from_tuples(rows, BANK_COLUMNS)
@@ -317,14 +316,15 @@ def county_names_by_code(data):
     return names
 
 
-def bank_delinquency(data, counties):
-    """The percents 30-89 and 90+ days late in the latest month, weighted by dollars over counties {FIPS: (number, dollars)}: for other modules (the
-    bank reports, the backtest)."""
-    def latest(county, position):
-        area = data.area_for_county(county)
-        pair = area.months.get(data.latest) if area else None
-        return pair[position] if pair else None
-    return weighted(counties, lambda county: latest(county, 0)), weighted(counties, lambda county: latest(county, 1))
+class BankDelinquency:
+    """The mortgage delinquency where a bank (or holding company) does business (a lisp_house_prices.Lending), weighted by dollars: late_30 and
+    late_90 (percents 30-89 and 90+ days late in the latest month), change_90 (the change in late_90 over CHANGE_YEARS, points), each None where not
+    known; month (the latest month) and source (LOANS or BRANCHES). For small-bank-screen."""
+
+    def __init__(self, lending, data):
+        counties = lending.counties
+        self.late_30, self.late_90, self.change_90 = (weighted(counties, lambda county, i=i: data.latest_figures(county)[i]) for i in range(3))
+        self.month, self.source = data.latest, lending.source
 
 
 BUILTINS = {
