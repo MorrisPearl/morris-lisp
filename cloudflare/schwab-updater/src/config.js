@@ -63,7 +63,19 @@ export const ROWS_PER_STATEMENT = 300;      // how many rows one INSERT of a bat
 export const ZILLOW_FILES_URL = "https://files.zillowstatic.com/research/public_csvs";
 export const ZILLOW_PLACES_PER_BATCH = 100;   // how many places (with all their months) one write to the database has
 export const MONTHS_PER_YEAR = 12;
-export const HOUSE_PRICES_CRON = "0 12 20 * *";   // (as in wrangler.toml) the 20th of each month: Zillow posts the month before around the middle
+export const MONTHLY_CRON = "0 12 20 * *";   // (as in wrangler.toml) the 20th of each month: Zillow posts the month before around the middle
+
+// Jobs and unemployment (local-economy.js).
+export const QCEW_API_URL = "https://data.bls.gov/cew/data/api";
+export const QCEW_QUARTERS_BACK = 8;          // the quarters read again each month (the newest few are not published yet; the BLS revises the others)
+export const BLS_API_URL = "https://api.bls.gov/publicAPI/v2/timeseries/data/";
+export const BLS_SERIES_PER_REQUEST = 50;     // the most the BLS gives in one request
+export const BLS_REQUESTS_PER_STEP = 10;
+export const LAUS_YEARS_BACK = 4;             // the years before this one that are read again (the BLS revises them each spring)
+export const LOCAL_ROWS_PER_STATEMENT = 1000;
+export const MONTHS_PER_QUARTER = 3;
+export const QUARTERS_PER_YEAR = 4;
+export const THOUSAND = 1000;
 
 export const DAYS_IN_WEEK = 7;
 export const MONDAY = 1;

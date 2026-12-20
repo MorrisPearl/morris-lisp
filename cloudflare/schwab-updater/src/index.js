@@ -11,7 +11,7 @@
 
 import { handleApi } from "./api.js";
 import { handleHandout } from "./handout.js";
-import { HOUSE_PRICES_CRON, LOGIN_PENDING_SECONDS, MILLISECONDS_PER_SECOND } from "./config.js";
+import { LOGIN_PENDING_SECONDS, MILLISECONDS_PER_SECOND, MONTHLY_CRON } from "./config.js";
 import { loginPage, messagePage, statusPage } from "./page.js";
 import { authorizeUrl, signInWithCode } from "./schwab.js";
 import { isLoggedIn, loginCookie, logoutCookie, passwordIsRight } from "./session.js";
@@ -121,8 +121,10 @@ export function makeWorker(clock = () => new Date()) {
     },
 
     async scheduled(event, env) {
-      if (event.cron === HOUSE_PRICES_CRON) await startWorkflow(env.HOUSE_PRICES, "house-prices-" + marketToday(clock()));
-      else await startUpdate(env, "daily-" + marketToday(clock()));
+      if (event.cron === MONTHLY_CRON) {
+        await startWorkflow(env.HOUSE_PRICES, "house-prices-" + marketToday(clock()));
+        await startWorkflow(env.LOCAL_ECONOMY, "local-economy-" + marketToday(clock()));
+      } else await startUpdate(env, "daily-" + marketToday(clock()));
     },
   };
 }

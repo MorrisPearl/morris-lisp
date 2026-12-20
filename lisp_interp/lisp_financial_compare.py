@@ -46,6 +46,7 @@ from lisp_data_common import text_list
 import lisp_company_screen
 import lisp_financial_compare_valuation as valuation
 import lisp_house_prices
+import lisp_local_economy
 import lisp_fed_holding
 import lisp_fmp
 import lisp_financial_model as model
@@ -397,6 +398,7 @@ class CompanyColumn:
         facts = data.facts
         self.fdic_certs = data.fdic_certs
         self.lending = None             # house prices where a bank lends (lisp_house_prices.LendingReport)
+        self.economy = None             # jobs and unemployment there (lisp_local_economy.EconomyReport)
         self.ticker = str(company).upper()
         self.cik = facts.get("cik")
         self.name = facts.get("entityName") or self.ticker
@@ -541,14 +543,33 @@ class CompanyColumn:
 # ---------------------------------------------------------------------------
 
 def lending_rows():
-    """The rows of house prices where banks lend: ("lending", key, label, what gives a company's value from its LendingReport, number format)."""
+    """The rows of house prices where banks lend: ("lending", key, label, what gives a bank's column its value (None if not known), number format)."""
+    def house(value_of):
+        return lambda column: value_of(column.lending) if column.lending else None
+
     rows = [("section", "House prices where the banks lend")]
     for years in lisp_house_prices.BANK_YEARS:
         rows.append(("lending", "house-prices-%dyr" % years, "Change in house prices over %d year%s" % (years, "s" if years > 1 else ""),
-                     lambda report, years=years: fraction(report.overall.changes.get(years)), "percent"))
+                     house(lambda report, years=years: fraction(report.overall.changes.get(years))), "percent"))
     rows.append(("lending", "house-price-forecast", "Zillow's forecast of the change over the next year",
-                 lambda report: fraction(report.overall.forecast), "percent"))
-    rows.append(("lending", "house-prices-weighted-by", "Weighted by", lambda report: report.source, "right"))
+                 house(lambda report: fraction(report.overall.forecast)), "percent"))
+    rows.append(("lending", "house-prices-weighted-by", "Weighted by", house(lambda report: report.source), "right"))
+    return rows
+
+
+def economy_rows():
+    """The rows of jobs and unemployment where banks lend, as lending_rows gives those of house prices."""
+    def of(value_of):
+        return lambda column: fraction(value_of(column.economy.overall.changes)) if column.economy else None
+
+    rows = [("section", "Jobs and unemployment where the banks lend")]
+    for years in lisp_local_economy.YEARS:
+        ending = "%d year%s" % (years, "s" if years > 1 else "")
+        rows.append(("lending", "job-growth-%dyr" % years, "Growth of jobs over " + ending, of(lambda c, years=years: c.jobs.get(years)), "percent"))
+        rows.append(("lending", "employment-growth-%dyr" % years, "Growth of employed residents over " + ending,
+                     of(lambda c, years=years: c.employment.get(years)), "percent"))
+    rows.append(("lending", "unemployment-rate", "Unemployment rate", of(lambda c: c.rate), "percent"))
+    rows.append(("lending", "unemployment-change", "Change in the unemployment rate over 1 year", of(lambda c: c.rate_change), "percent"))
     return rows
 
 
@@ -572,6 +593,8 @@ class Comparison:
                           for row in valuation.rows_for(kind, period, estimates, peers, at_the_ask)]
         if any(column.lending for column in columns):
             self.rows += lending_rows()
+        if any(column.economy for column in columns):
+            self.rows += economy_rows()
         self.count = len(columns)
         self.quoted = any(column.has_ask for column in columns)                  # (the quotes are at the top)
         self.quoted_at = lisp_schwab.new_york_now()
@@ -728,7 +751,7 @@ class Comparison:
             elif kind == "lending":
                 row[0] = (line[2], ())
                 for j, column in enumerate(self.columns):
-                    value = line[3](column.lending) if column.lending else None
+                    value = line[3](column)
                     if value is not None:
                         row[FIRST_COMPANY_COLUMN + j] = (value, ("data", line[4]))
                 if with_median and line[4] == "percent":
@@ -847,7 +870,7 @@ class Comparison:
             elif kind == "lending":
                 row[0] = (line[2], ())
                 for j, column in enumerate(self.columns):
-                    if column.lending and line[3](column.lending) is not None:
+                    if line[3](column) is not None:
                         row[FIRST_COMPANY_COLUMN + j] = ("=%s!%s%d" % (reported, self.column_letter(j), self.row_of[line[1]]), ("link", line[4]))
                 if line[4] == "percent":
                     self.add_median_cells(row, line[1])
@@ -1357,6 +1380,9 @@ def add_house_prices(credentials_path, columns, who):
         column.lending, problem = lisp_house_prices.report_for_company(credentials_path, column.name, column.ticker, column.fdic_certs, who)
         if problem:
             missing.append((problem, "wrap"))
+        column.economy, problem = lisp_local_economy.report_for_company(credentials_path, column.lending, column.ticker, who)
+        if problem:
+            missing.append((problem, "wrap"))
     if not banks:
         return []
     found = ["%s: %s" % (column.ticker, column.lending.years) for column in banks if column.lending]
@@ -1365,6 +1391,12 @@ def add_house_prices(credentials_path, columns, who):
         lines.append(("Zillow's Home Value Index in the counties where each bank lends, weighted by the dollars of its mortgages there (HMDA, "
                       "those it didn't sell), or, with few of those, of its branches' deposits. The forecast is Zillow's for each county's "
                       "metropolitan area. %s." % "; ".join(found), "wrap"))
+    with_economy = [column for column in banks if column.economy]
+    if with_economy:
+        lines += [("", "wrap"), ("Jobs and unemployment", "section"),
+                  ("The BLS's jobs (Quarterly Census of Employment and Wages, to %s) and employed and unemployed residents (Local Area Unemployment "
+                   "Statistics, to %s), in the same counties and with the same weights as the house prices."
+                   % (with_economy[0].economy.jobs_month, with_economy[0].economy.labor_month), "wrap")]
     return lines + missing
 
 

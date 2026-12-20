@@ -32,6 +32,7 @@ either side: the two numbers the value depends on most.
 
 import lisp_financial_dcf as dcf
 import lisp_house_prices
+import lisp_local_economy
 import lisp_financial_model as model
 
 INCOME, BALANCE, ASSUMPTIONS, DCF = model.INCOME, model.BALANCE, model.ASSUMPTIONS, model.DCF
@@ -259,6 +260,7 @@ class BankValuation(ExcessReturnValuation):
     def add_rows(self):
         super().add_rows()
         self.add_house_prices()
+        self.add_local_economy()
 
     def add_house_prices(self):
         """What house prices have done, and are forecast to do, where the bank lends: the whole of it, weighted by the dollars, and its largest
@@ -281,6 +283,28 @@ class BankValuation(ExcessReturnValuation):
             values += [self.fraction(county.changes.get(years)) for years in lisp_house_prices.BANK_YEARS]
             values += [self.fraction(county.forecast)]
             self.add("house-price-county-%d" % number, "%s, %s" % (county.county, county.state), self.across(values, "percent"))
+
+    def add_local_economy(self):
+        """What jobs and unemployment have done where the bank lends (the same counties and weights as the house prices), beside the whole country's.
+        Borrowers who lose work miss payments; the valuation above doesn't use them."""
+        report = getattr(self.model, "economy_report", None)
+        if report is None:
+            return
+        years = lisp_local_economy.YEARS
+        self.blank()
+        self.section("local-economy-header", "Jobs and unemployment where it lends: jobs to %s, unemployment to %s" % (report.jobs_month, report.labor_month))
+        self.add("local-economy-columns", "Where", self.across(["Share of the dollars"] + ["Jobs %d year%s" % (y, "s" if y > 1 else "") for y in years]
+                                                              + ["Employed %d year%s" % (y, "s" if y > 1 else "") for y in years]
+                                                              + ["Unemployment rate", "Change in rate, 1 year"]), ("bold",))
+        rows = [("local-economy-all", "All of them", report.overall), ("local-economy-us", "United States", report.national)]
+        rows += [("local-economy-county-%d" % number, "%s, %s" % (county.county, county.state), county)
+                 for number, county in enumerate(report.rows[:HOUSE_PRICE_COUNTIES])]
+        for key, label, row in rows:
+            changes = row.changes
+            values = [row.share / 100 if row.share is not None else ""]
+            values += [self.fraction(changes.jobs.get(y)) for y in years] + [self.fraction(changes.employment.get(y)) for y in years]
+            values += [self.fraction(changes.rate), self.fraction(changes.rate_change)]
+            self.add(key, label, self.across(values, "percent"))
 
     @staticmethod
     def fraction(percent):
@@ -334,4 +358,13 @@ def valuation_notes(the_model, kind):
                      "enter the value: falling prices are a reason to look harder at the loan losses assumed." % (weights, report.years))
     elif getattr(the_model, "lending_note", ""):
         notes.append(the_model.lending_note)
+    economy = getattr(the_model, "economy_report", None)
+    if economy is not None:
+        notes.append("The jobs are the BLS's Quarterly Census of Employment and Wages (at the employers' places of work); employment and unemployment "
+                     "are its Local Area Unemployment Statistics (where people live, the average of %d months against the same months before, not "
+                     "seasonally adjusted). Both are weighted like the house prices. They don't enter the value. In a backtest of 2001-2025 "
+                     "(bank-economy-backtest), banks where unemployment was higher, or house prices had risen less, later lost more on loans and earned "
+                     "less, though by much less since 2013; growth of jobs and of employment added little to what a bank's own losses already said." % lisp_local_economy.AVERAGE_MONTHS)
+    elif getattr(the_model, "economy_note", ""):
+        notes.append(the_model.economy_note)
     return notes

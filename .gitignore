@@ -49,3 +49,6 @@ data/Loughran-McDonald_MasterDictionary_*.csv
 
 # The database of market history that lib/financial_data.lsp fills (generated; financial-data-update makes it)
 data/financial_data.db
+
+# The copy of the local-economy database that load-local-economy.py makes
+data/local_economy.db

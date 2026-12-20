@@ -178,6 +178,7 @@ REAL_COMPANY_INDUSTRY = fm.company_industry          # (the tests of the choice 
 import types
 
 import lisp_house_prices
+import lisp_local_economy
 
 
 def build(facts, kind, period="annual", history=3, forecast=3):
@@ -704,3 +705,21 @@ class TestHousePricesOnTheValuationTab(ModelTestCase):
         self.assertAlmostEqual(self.sheets.value("Valuation", bergen, 3), 0.125)
         self.assertAlmostEqual(self.sheets.value("Valuation", bergen, 5), 0.02)
         self.assertTrue(any("HMDA" in str(line) for line in model.sources_for_notes()))
+
+    def test_jobs_and_unemployment_where_it_lends_are_under_them(self):
+        model = build(bank_facts(), "bank")
+        changes = lisp_local_economy.AreaChanges()
+        changes.jobs, changes.employment, changes.rate, changes.rate_change = {1: 1.5, 3: 4.0}, {1: -0.5}, 4.2, 0.3
+        row = lisp_local_economy.EconomyRow
+        model.economy_report = types.SimpleNamespace(source="branches", jobs_month="2026-06", labor_month="2026-11",
+                                                     rows=[row("Bergen County", "NJ", 90.0, changes)], overall=row("all", "", 100.0, changes),
+                                                     national=row("United States", "", None, lisp_local_economy.AreaChanges()))
+        self.use(model)
+        cells = {sheet["name"]: sheet["cells"] for sheet in model.sheets()}["Valuation"]
+        rows = {cells_of[0][0]: number for number, cells_of in enumerate(cells) if cells_of and cells_of[0] and cells_of[0][0]}
+        together = rows["All of them"]
+        self.assertAlmostEqual(self.sheets.value("Valuation", together, 2), 0.015)       # (jobs, 1 year)
+        self.assertAlmostEqual(self.sheets.value("Valuation", together, 6), 0.042)       # (the unemployment rate)
+        self.assertEqual(self.sheets.value("Valuation", together, 5), "")                # (no employment 3 years)
+        self.assertAlmostEqual(self.sheets.value("Valuation", rows["Bergen County, NJ"], 1), 0.9)
+        self.assertEqual(self.sheets.value("Valuation", rows["United States"], 2), "")

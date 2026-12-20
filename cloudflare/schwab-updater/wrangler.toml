@@ -5,13 +5,18 @@ compatibility_date = "2026-11-01"
 # Every morning (11:00 UTC, which is 6 or 7 in New York), start the day's update. The update is a Workflow, so it can take as long as it needs: Schwab can
 # be asked only about 120 times a minute, and a week's prices for 4,685 stocks are 4,685 requests, which is over 40 minutes.
 [triggers]
-# The second is for the house prices (house-prices.js): the 20th of each month.
+# The second is for the monthly loads, house prices (house-prices.js) and jobs and unemployment (local-economy.js): the 20th of each month.
 crons = ["0 11 * * *", "0 12 20 * *"]
 
 [[workflows]]
 name = "schwab-updater-house-prices"
 binding = "HOUSE_PRICES"
 class_name = "HousePricesWorkflow"
+
+[[workflows]]
+name = "schwab-updater-local-economy"
+binding = "LOCAL_ECONOMY"
+class_name = "LocalEconomyWorkflow"
 
 [[workflows]]
 name = "schwab-updater-update"
@@ -38,6 +43,12 @@ database_id = "7e95f716-2854-46f9-bf35-4d9d382e2c22"
 binding = "HOUSING_DB"
 database_name = "house-prices"
 database_id = "3f3fabd3-353c-40b5-ba56-3fb7ba4385cd"
+
+# The BLS's jobs and unemployment (local-schema.sql), loaded once a month by src/local-economy.js, served by the same API
+[[d1_databases]]
+binding = "ECONOMY_DB"
+database_name = "local-economy"
+database_id = "9f71e465-cd04-47c7-9568-c9d0151afef5"
 
 [vars]
 # How many requests to Schwab one batch (one step of the update) makes, and how many seconds are left between requests. 100 requests at 0.6 seconds is a minute.

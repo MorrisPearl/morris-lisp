@@ -55,6 +55,8 @@ HOW THE CODE IS ORGANIZED
     lisp_fdic.py          fdic-balance-sheet, fdic-financials, fdic-loan-losses, fdic-get, ... (bank data from the FDIC)
     lisp_hmda.py          where banks' mortgages are (the HMDA data), for lisp_house_prices.py
     lisp_house_prices.py  house-price-appreciation, expected-house-price-appreciation, bank-house-prices (Zillow, on Cloudflare)
+    lisp_local_economy.py  local-jobs, local-unemployment, bank-local-economy (the BLS's QCEW and LAUS, on Cloudflare)
+    lisp_bank_backtest.py  bank-economy-panel, bank-economy-backtest: do jobs, employment and house prices foretell bank results?
     lisp_bank_screen.py   small-bank-screen, mutual-banks (small banks whose stock trades, by price to tangible book; mutual banks)
     lisp_company_screen.py  company-screen, rank-in-groups (every company whose stock trades, with its price, ratios, and ranks in its industry)
     lisp_company_screen_fmp.py  what FMP says of each stock, as the database has it, for company-screen

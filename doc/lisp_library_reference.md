@@ -39,6 +39,8 @@ that use all this are described in
   - [FDIC bank data](#fdic-bank-data)
   - [Small banks whose stock trades](#small-banks-whose-stock-trades)
   - [House prices](#house-prices)
+  - [Jobs and unemployment](#jobs-and-unemployment)
+  - [Do they foretell how banks do?](#do-they-foretell-how-banks-do)
   - [Holding companies' reports to the Federal Reserve](#holding-companies-reports-to-the-federal-reserve)
   - [Baby bonds](#baby-bonds)
   - [Census data](#census-data)
@@ -934,6 +936,89 @@ planning regions, and Zillow the old counties). Zillow has no house prices for P
 
 #### `(housing-database creds)`
 The database itself, for `sqlite-open`: the tables `places`, `house_prices` and `house_price_forecasts`.
+
+### Jobs and unemployment
+
+(In `lisp_local_economy.py`.) The BLS's count of jobs, the [Quarterly Census of Employment and Wages](https://www.bls.gov/cew/)
+(the jobs of employers in a place, from their unemployment insurance filings), every quarter from 2001; and the
+[Local Area Unemployment Statistics](https://www.bls.gov/lau/) (the people of a place employed and unemployed), every month
+from 2000, not seasonally adjusted. For the United States, every state and every county. They are in the database
+`local-economy` on Cloudflare, reached like the house prices; the Worker reads the latest years again on the 20th of each month.
+The jobs come out about five months after their quarter, unemployment about six weeks after its month.
+
+<!-- not run by the tests: they need the database on Cloudflare -->
+```lisp
+(display-table (local-jobs creds "Bergen County, NJ"))
+(display-table (local-unemployment creds "NJ"))
+; where a bank lends, and what has happened to jobs and unemployment there
+(display-table (bank-local-economy creds 12266))
+```
+
+#### `(local-jobs creds place [:database d])`
+A table of `month` (each quarter's last), `jobs` (the average of its months), `weekly-wage` and `establishments`. A place is
+`"US"`, a state, or a county (`"Bergen County, NJ"` or its FIPS code).
+
+#### `(local-unemployment creds place [:database d])`
+A table of `month`, `employed`, `unemployed` and `unemployment-rate`.
+
+#### `(bank-local-economy creds bank [:database d :house-database h])`
+The counties where a bank lends (chosen and weighted as `bank-house-prices` does), with the growth of jobs and of employment
+over 1 and 3 years, the unemployment rate and its change over a year; then all of them together, and the United States. Growth
+of employment and the unemployment rate are of the latest three months' average, against the same months before. Connecticut's
+counties get the whole state's figures (the BLS changed from counties to planning regions partway through).
+
+These also show on a bank's Valuation tab (`three-statement-model`) and as rows of `compare-companies`, under the house prices.
+
+#### `(economy-database creds)`
+The database itself, for `sqlite-open`: the tables `places`, `jobs` and `labor`.
+
+### Do they foretell how banks do?
+
+(In `lisp_bank_backtest.py`.) For each year from 2001, what was known at its end about jobs, unemployment and house prices where
+a bank's branches are (weighted by their deposits), against what happened to the bank in the next one and two years.
+
+<!-- not run by the tests: it needs the database on Cloudflare and the FDIC -->
+```lisp
+(define results (bank-economy-backtest creds))
+(display-table (table-where results "result" "charge-offs next year"))
+(display-table (bank-economy-backtest creds :max-assets 1e9 :first-year 2013))
+(define panel (bank-economy-panel creds))        ; a row for each bank and year, for your own regressions
+```
+
+#### `(bank-economy-backtest creds [:first-year 2001 :last-year y :min-assets 1e8 :max-assets #f :database d :house-database h])`
+A row for each signal and result. Each year's banks are compared with each other, so the ups and downs of the whole country
+drop out, and the years are averaged; a `t` beyond about 2 is unlikely to be chance (though with 64 rows a few will be).
+
+| column | what |
+|---|---|
+| `rank correlation`, `t` | between the signal and the result, among the banks of a year |
+| `effect`, `effect t` | the change in the result (in percentage points) for one standard deviation more of the signal, holding fixed the bank's own charge-offs, noncurrent loans, return on assets and size: what the signal adds to what the bank's books say |
+| `top less bottom fifth` | the average result of the fifth of banks highest in the signal, less the lowest fifth's |
+| `correlation, all years` | of all bank-years together, which includes the good years and bad of the whole country |
+
+#### `(bank-economy-panel creds [the same options])`
+The data itself: a row for each bank and year, with each signal, the bank's own figures then, and each result.
+
+**What the backtest found** (run December 2026: 2001-2025, banks of $100 million or more, about 4,400 a year; the average
+charge-off rate was 0.37% and return on assets 0.99%):
+
+| one standard deviation more of | next year's charge-offs | next year's return on assets |
+|---|---|---|
+| house prices over 1 year | -0.048 points (t -3.5) | +0.055 points (t 2.3) |
+| unemployment rate | +0.020 (t 3.2) | -0.056 (t -5.5) |
+| job growth over 1 year | -0.016 (t -2.6) | +0.028 (t 2.8) |
+| employment growth over 1 year | -0.012 (t -1.8) | +0.018 (t 1.7) |
+
+* **House prices** went most closely with later losses: the fifth of banks where they had risen most lost 0.25 points less the
+  next year than the fifth where they had risen least. Nearly all of that is 2001-2012 (-0.086 points per standard deviation);
+  since 2013 it is -0.009, still distinguishable from nothing but small.
+* **A high unemployment rate** went with lower returns, in both halves of the period (since 2013, -0.045 points, t -4.7).
+* **Growth of jobs and of employed residents** added little once a bank's own figures were known, and over 3 years nothing.
+* **The largest banks** (over $10 billion, about 120) showed no steady relation: their lending is not where their branches'
+  deposits are booked.
+* **Read with care.** The figures are those of the latest revision, not those first published. A bank that failed or merged
+  has no later results (failures have a row of their own, where the signals added little). The weights are branches' deposits
+  (HMDA's loans reach back only to 2018). Twenty-four years, with one great housing bust among them, are few.
 
 ### Holding companies' reports to the Federal Reserve
 

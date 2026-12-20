@@ -58,6 +58,29 @@ npx wrangler workflows trigger schwab-updater-house-prices
 The database was made with `wrangler d1 create house-prices` and `wrangler d1 execute house-prices --remote --file=house-schema.sql`;
 its id is in `wrangler.toml`. ZIP codes are not loaded (they are about eight times as many rows as the counties).
 
+## Jobs and unemployment
+
+A fourth D1 database, `local-economy` (`local-schema.sql`), has the BLS's count of jobs, the Quarterly Census of Employment and
+Wages (<https://www.bls.gov/cew/>), of the United States, each state and each county, every quarter from 2001; and the Local Area
+Unemployment Statistics (<https://www.bls.gov/lau/>), the people employed and unemployed, every month from 2000. The Workflow
+`schwab-updater-local-economy` (`src/local-economy.js`) reads again the last 8 quarters and 5 years at 12:00 UTC on the 20th of each
+month, with the secret `BLS_API_KEY` (the BLS allows 500 requests a day; a month's load is about 140). The API serves it to a query
+whose body has `"database": "economy"`; `(economy-database creds)` in Lisp is that database.
+
+The history was loaded from a computer, and a copy kept in `data/local_economy.db`, with:
+
+```bash
+python3 load-local-economy.py ~/credentials.json
+```
+
+To run the month's load at once:
+
+```bash
+npx wrangler workflows trigger schwab-updater-local-economy
+```
+
+The database was made with `wrangler d1 create local-economy`; its id is in `wrangler.toml`.
+
 ## The Federal Reserve's reports on bank holding companies
 
 A second D1 database, `fed-holding-companies` (`fed-schema.sql`), has every value of the Fed's files on holding companies
@@ -203,9 +226,9 @@ sqlite3 ../../data/financial_data.db .dump | grep -v -E '^(BEGIN TRANSACTION;|CO
 wrangler d1 execute finance --remote --file=/tmp/financial_data.sql
 ```
 
-**4. Set the secrets.** Seven of them. `ADMIN_PASSWORD` is the password of the page (make one up, long; it is not in the credentials file). The other six
+**4. Set the secrets.** Eight of them. `ADMIN_PASSWORD` is the password of the page (make one up, long; it is not in the credentials file). The other seven
 are keys you already have in the credentials file of the Lisp interpreter (`credentials.json`). Do not upload that file: it has many more keys than this needs.
-`set-secrets.sh` takes the six from it, one at a time, straight into Cloudflare, without showing them:
+`set-secrets.sh` takes the seven from it, one at a time, straight into Cloudflare, without showing them:
 
 ```bash
 wrangler secret put ADMIN_PASSWORD
@@ -220,6 +243,7 @@ wrangler secret put ADMIN_PASSWORD
 | `FINRA_CLIENT_ID`, `FINRA_CLIENT_SECRET` | the TBA prices | `finra_client_id`, `finra_client_secret` |
 | `FRED_API_KEY` | Freddie Mac's mortgage rates | `fred_api_key` |
 | `FMP_API_KEY` | what Financial Modeling Prep (a paid plan) says of each stock, and the splits | `fmp_api_key` |
+| `BLS_API_KEY` | unemployment by state and county | `bureau_of_labor_statistics_api_key` |
 
 A source whose secrets are not set is skipped, and the log says which.
 
@@ -297,6 +321,7 @@ the Worker on a port of this computer, from a SQLite file, and the Lisp interpre
 | `src/schwab.js` | signing in, the encrypted tokens, asking Schwab |
 | `src/market.js`, `src/sources/` | FINRA, the Treasury, the New York Fed, FRED, and the current coupons |
 | `src/house-prices.js` | the monthly load of Zillow's house prices |
+| `src/local-economy.js`, `load-local-economy.py` | the monthly load of the BLS's jobs and unemployment, and the load of their history |
 | `src/coverage.js` | what the database has of each kind of data: earliest day, latest day, rows |
 | `src/returns.js` | each stock's return over a year, with its market cap and dividend |
 | `src/api.js`, `src/readonly.js` | the read-only API, and the check that a statement only reads |

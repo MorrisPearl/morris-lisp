@@ -405,7 +405,7 @@ class LendingReport:
         lending = locations.lending(certs)
         if not lending.counties:
             raise LispError("%s: found no loans or branches for %s" % (locations.who, ", ".join(str(c) for c in sorted(certs))))
-        self.source = lending.source
+        self.lending, self.source = lending, lending.source
         self.years = ("loans made %d-%d and kept" % (locations.loan_year - lisp_hmda.LOAN_YEARS + 1, locations.loan_year)
                       if self.source == LOANS else "deposits at June 30, %d" % locations.deposit_year)
         total = sum(amount for _, amount in lending.counties.values())
