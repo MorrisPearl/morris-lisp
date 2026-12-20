@@ -5,7 +5,8 @@
 //   GET  /api/tables   {"tables": [{"name", "columns": [{"name", "type"}]}]}   what there is to ask about
 //   POST /api/query    {"sql": "SELECT ...", "params": [...], "offset": 0}
 //                      -> {"columns": ["date", "value"], "rows": [[...], ...], "next": null or the offset to ask for next, "version": "17"}
-//                      "database": "fed" asks the other database, the Federal Reserve's reports on bank holding companies (fed-schema.sql)
+//                      "database": "fed" asks another database, the Federal Reserve's reports on bank holding companies (fed-schema.sql), and
+//                      "database": "housing" Zillow's house prices (house-schema.sql)
 //
 // A query answers a page at a time (a page is about API_PAGE_CELLS values), because a Worker cannot hold the whole of a table of a million rows. The program asks
 // for the next page with "offset" until "next" is null, and checks that "version" is the same in every page: every write to the data changes it, in the
@@ -52,6 +53,7 @@ async function columnNames(db, sql, params) {
 function databaseNamed(env, name) {
   if (name === undefined || name === null) return env.DB;
   if (name === "fed" && env.FED_DB) return env.FED_DB;
+  if (name === "housing" && env.HOUSING_DB) return env.HOUSING_DB;
   throw new ApiError(HTTP_BAD_REQUEST, `there is no database called ${name}`);
 }
 

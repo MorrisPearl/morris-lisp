@@ -110,6 +110,10 @@ def fake_sec_download(url, credentials_path, who):
 
 
 def fake_fdic_records(credentials_path, dataset, params, who):
+    if dataset == "sod":                    # (Alpha's branches are in one county, Beta's in another)
+        if params.get("limit") == 1:
+            return [{"YEAR": 2026}]
+        return [{"CERT": 1, "STCNTYBR": 34003, "DEPSUMBR": 100}, {"CERT": 4, "STCNTYBR": 34009, "DEPSUMBR": 100}]
     if dataset == "financials" and params.get("limit") == 1:
         return [{"REPDTE": REPORT_DATE}]
     if dataset == "financials":
@@ -239,6 +243,29 @@ class TestMatching(BankScreenTestCase):
     def test_banks_the_sec_doesnt_list_are_named_by_schwab(self):
         groups = {g.certs[0]: g for g in screen.banks_with_tickers("creds.json", self.database, True, "test")[0]}
         self.assertEqual(groups[10].ticker, "ZETA")
+
+
+class TestHousePricesInTheScreen(BankScreenTestCase):
+
+    def test_falling_house_prices_are_a_warning_sign(self):
+        houses = os.path.join(os.path.dirname(self.database), "houses.db")
+        connection = sqlite3.connect(houses)
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "cloudflare", "schwab-updater", "house-schema.sql")) as schema:
+            connection.executescript(schema.read())
+        connection.execute("INSERT INTO places VALUES (1, 'us', 'United States', NULL, NULL, NULL)")
+        connection.execute("INSERT INTO house_prices VALUES (1, '2026-11', 100)")
+        for place, fips, now in ((2, "34003", 104.0), (3, "34009", 95.0)):
+            connection.execute("INSERT INTO places VALUES (?, 'county', 'A', 'NJ', ?, NULL)", (place, fips))
+            connection.executemany("INSERT INTO house_prices VALUES (?, ?, ?)", [(place, "2025-11", 100), (place, "2026-11", now)])
+        connection.commit()
+        connection.close()
+        self.env_set("houses", houses)
+        rows = self.screen_rows('(small-bank-screen "creds.json" :database db :house-database houses)')
+        by_ticker = {row["ticker"]: row for row in rows}
+        self.assertEqual(by_ticker["ALPH"]["house prices 1yr %"], 4.0)
+        self.assertEqual(by_ticker["BETA"]["house prices 1yr %"], -5.0)
+        self.assertIn("house prices", by_ticker["BETA"]["warning signs"])
+        self.assertNotIn("house prices", by_ticker["ALPH"]["warning signs"])
 
 
 class TestSchwabNames(unittest.TestCase):

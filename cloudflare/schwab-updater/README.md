@@ -41,6 +41,23 @@ to ask for the next page with, or `null`. Each row is a JSON list that SQLite it
 every page says which version it is of: a client that sees the same version on every page knows that the pages are of one state of the data, and asks again
 if not (the client does).
 
+## House prices
+
+A third D1 database, `house-prices` (`house-schema.sql`), has Zillow's Home Value Index of the United States, each state,
+metropolitan area and county, every month from 2000, and Zillow's forecasts for the year ahead (`src/house-prices.js`). A
+second Workflow, `schwab-updater-house-prices`, loads it at 12:00 UTC on the 20th of each month from Zillow's public files
+(<https://files.zillowstatic.com/research/public_csvs/>, listed at <https://www.zillow.com/research/data/>); each load writes
+the whole history again, since Zillow revises it, and keeps each month's forecast. The API serves it to a query whose body has
+`"database": "housing"`; `(housing-database creds)` in Lisp is that database. A line in the log of updates says how each load
+went. To load it at once, on a computer where wrangler is signed in:
+
+```bash
+npx wrangler workflows trigger schwab-updater-house-prices
+```
+
+The database was made with `wrangler d1 create house-prices` and `wrangler d1 execute house-prices --remote --file=house-schema.sql`;
+its id is in `wrangler.toml`. ZIP codes are not loaded (they are about eight times as many rows as the counties).
+
 ## The Federal Reserve's reports on bank holding companies
 
 A second D1 database, `fed-holding-companies` (`fed-schema.sql`), has every value of the Fed's files on holding companies
@@ -279,6 +296,7 @@ the Worker on a port of this computer, from a SQLite file, and the Lisp interpre
 | `src/fmp.js` | what FMP says of each stock (analysts, price targets, earnings reports, debt, sector and industry), a share of the stocks each day |
 | `src/schwab.js` | signing in, the encrypted tokens, asking Schwab |
 | `src/market.js`, `src/sources/` | FINRA, the Treasury, the New York Fed, FRED, and the current coupons |
+| `src/house-prices.js` | the monthly load of Zillow's house prices |
 | `src/coverage.js` | what the database has of each kind of data: earliest day, latest day, rows |
 | `src/returns.js` | each stock's return over a year, with its market cap and dividend |
 | `src/api.js`, `src/readonly.js` | the read-only API, and the check that a statement only reads |

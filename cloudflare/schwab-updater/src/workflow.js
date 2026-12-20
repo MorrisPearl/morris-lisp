@@ -3,9 +3,16 @@
 import { WorkflowEntrypoint } from "cloudflare:workers";
 
 import { runDay } from "./daily.js";
+import { loadHousePrices } from "./house-prices.js";
 
 export class UpdateWorkflow extends WorkflowEntrypoint {
   async run(event, step) {
     return runDay(this.env, step);
+  }
+}
+
+export class HousePricesWorkflow extends WorkflowEntrypoint {
+  async run(event, step) {
+    return loadHousePrices(this.env, step);
   }
 }

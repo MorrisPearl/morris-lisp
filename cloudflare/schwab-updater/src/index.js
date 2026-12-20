@@ -11,7 +11,7 @@
 
 import { handleApi } from "./api.js";
 import { handleHandout } from "./handout.js";
-import { LOGIN_PENDING_SECONDS, MILLISECONDS_PER_SECOND } from "./config.js";
+import { HOUSE_PRICES_CRON, LOGIN_PENDING_SECONDS, MILLISECONDS_PER_SECOND } from "./config.js";
 import { loginPage, messagePage, statusPage } from "./page.js";
 import { authorizeUrl, signInWithCode } from "./schwab.js";
 import { isLoggedIn, loginCookie, logoutCookie, passwordIsRight } from "./session.js";
@@ -33,8 +33,12 @@ function redirect(location, headers = {}) {
 /** Starts an update (the Workflow of workflow.js, which runs on its own as long as it takes). A Workflow's id may be used once: the daily one is named for
  *  the day, so that a trigger that comes twice starts it once. Returns whether it was started. */
 async function startUpdate(env, id) {
+  return startWorkflow(env.UPDATER, id);
+}
+
+async function startWorkflow(workflow, id) {
   try {
-    await env.UPDATER.create({ id });
+    await workflow.create({ id });
     return true;
   } catch {
     return false;      // (there is one with that id already)
@@ -117,7 +121,8 @@ export function makeWorker(clock = () => new Date()) {
     },
 
     async scheduled(event, env) {
-      await startUpdate(env, "daily-" + marketToday(clock()));
+      if (event.cron === HOUSE_PRICES_CRON) await startWorkflow(env.HOUSE_PRICES, "house-prices-" + marketToday(clock()));
+      else await startUpdate(env, "daily-" + marketToday(clock()));
     },
   };
 }

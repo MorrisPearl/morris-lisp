@@ -59,6 +59,12 @@ export const FINRA_TOKEN_URL = "https://ews.fip.finra.org/fip/rest/ews/oauth2/ac
 export const FINRA_PAGE_SIZE = 5000;        // the most records FINRA sends in one answer
 export const ROWS_PER_STATEMENT = 300;      // how many rows one INSERT of a batch carries (a statement may be only 100 KB long)
 
+// House prices (house-prices.js).
+export const ZILLOW_FILES_URL = "https://files.zillowstatic.com/research/public_csvs";
+export const ZILLOW_PLACES_PER_BATCH = 100;   // how many places (with all their months) one write to the database has
+export const MONTHS_PER_YEAR = 12;
+export const HOUSE_PRICES_CRON = "0 12 20 * *";   // (as in wrangler.toml) the 20th of each month: Zillow posts the month before around the middle
+
 export const DAYS_IN_WEEK = 7;
 export const MONDAY = 1;
 export const MILLISECONDS_PER_SECOND = 1000;

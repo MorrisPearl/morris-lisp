@@ -42,6 +42,9 @@ WARNING_SIGNS), and "warnings" counts those past the regulators' guide or a rule
   loans/deposits: more loans than deposits
   thin capital: tangible equity less than 7% of tangible assets
   losing money: a loss over the last four quarters
+  house prices: house prices where its branches are have fallen over the last year (lisp_house_prices.py: each
+       county's change, weighted by the deposits of the bank's branches there). Falling prices weaken what stands
+       behind its loans
 
 Income (and net charge-offs) are of the last four quarters reported. A Call Report's income is for the year to date, so
 that is last year's, and this year's to date, less last year's to the same date.
@@ -60,6 +63,7 @@ import re
 import lisp_fdic
 import lisp_fed_holding
 import lisp_financial_peers
+import lisp_house_prices
 import lisp_schwab
 import lisp_sec
 from lisp_core import LispError, NIL, Pair, keyword_options, pairs_to_list
@@ -116,6 +120,7 @@ UNINSURED_GUIDE = 0.5                   # uninsured deposits / deposits
 BROKERED_GUIDE = 0.1                    # brokered deposits / deposits
 LOANS_TO_DEPOSITS_GUIDE = 1.0
 TANGIBLE_EQUITY_GUIDE = 0.07            # tangible equity / tangible assets
+HOUSE_PRICE_GUIDE = 0.0                 # the change (percent) over a year of house prices where its branches are
 
 
 def ratio(part, whole):
@@ -170,6 +175,7 @@ class BankGroup:
         rssd = str(largest.get("RSSDHCR") or "").strip()
         self.rssd = int(rssd) if self.holder and rssd.isdigit() else None       # the Fed's number of the holding company
         self.fed = None                     # its lisp_fed_holding.HoldingCompany, if the Fed's reports have it
+        self.house_prices = None            # its lisp_house_prices.BankPrices, if the house price database is there
 
     def amount(self, field):
         return self.amounts[field]
@@ -185,6 +191,10 @@ class BankGroup:
     @property
     def tangible_equity(self):
         return self.amount("EQ") - self.amount("INTAN")
+
+    def house_price_change(self, years):
+        """The change (percent) over this many years of house prices where its branches are, or None if not known."""
+        return None if self.house_prices is None else self.house_prices.changes[years]
 
     def measures(self):
         """The measures of soundness and earnings, as fractions (None where they can't be worked out)."""
@@ -222,7 +232,8 @@ class BankGroup:
                  ("loans/deposits", past("loans-to-deposits", LOANS_TO_DEPOSITS_GUIDE)),
                  ("thin capital", m["tangible-equity-ratio"] is not None
                   and m["tangible-equity-ratio"] < TANGIBLE_EQUITY_GUIDE),
-                 ("losing money", self.annual("NETINC") < 0)]
+                 ("losing money", self.annual("NETINC") < 0),
+                 ("house prices", self.house_price_change(1) is not None and self.house_price_change(1) < HOUSE_PRICE_GUIDE)]
         return [name for name, shown in signs if shown]
 
 
@@ -475,7 +486,7 @@ SCREEN_COLUMNS = ["ticker", "name", "state", "assets ($M)", "market cap ($M)", "
                   "price/earnings", "return on assets %", "return on tangible equity %", "tangible equity/assets %",
                   "nonperforming %", "reserves/noncurrent %", "net charge-offs %", "CRE/capital %",
                   "construction/capital %", "uninsured deposits %", "brokered deposits %", "loans/deposits %",
-                  "efficiency %", "warnings", "warning signs", "book from", "SEC", "dollar volume a day", "spread %",
+                  "efficiency %", "house prices 1yr %", "house prices 2yr %", "house prices 3yr %", "house price forecast %", "warnings", "warning signs", "book from", "SEC", "dollar volume a day", "spread %",
                   "price from", "exchange", "report date", "certs"]
 
 
@@ -514,6 +525,9 @@ def screen_row(group, quote):
             percent(m["tangible-equity-ratio"]), percent(m["nonperforming"]), percent(m["reserves-to-noncurrent"]),
             percent(m["net-charge-offs"]), percent(m["cre-to-capital"]), percent(m["construction-to-capital"]),
             percent(m["uninsured"]), percent(m["brokered"]), percent(m["loans-to-deposits"]), percent(m["efficiency"]),
+            lisp_house_prices.rounded(group.house_price_change(1)), lisp_house_prices.rounded(group.house_price_change(2)),
+            lisp_house_prices.rounded(group.house_price_change(3)),
+            None if group.house_prices is None else lisp_house_prices.rounded(group.house_prices.forecast),
             len(signs), ", ".join(signs), book_from, 1 if filer is not None and filer.cik is not None else 0,
             dollar_volume, spread,
             "" if quote is None else quote.source, group.exchange or "", group.report_date.isoformat(),
@@ -585,6 +599,25 @@ def banks_with_tickers(credentials_path, database_given, use_schwab, who):
     return groups, quotes
 
 
+def give_house_prices(credentials_path, groups, database_given, who):
+    """Give each group the house prices where its branches are (BankPrices), from the house price database and the FDIC's Summary of Deposits. Without
+    the database (or if it can't be read) a note is printed and they have none."""
+    try:
+        database = lisp_house_prices.housing_database(credentials_path, who, database_given)
+        prices = lisp_house_prices.CountyPrices(database, who)
+        _, found = lisp_house_prices.branches(credentials_path, None, who)
+    except LispError as problem:
+        print("%s: no house prices. (%s)" % (who, problem))
+        return
+    by_cert = {}
+    for branch in found:
+        by_cert.setdefault(branch[0], []).append(branch)
+    for group in groups:
+        theirs = [branch for cert in group.certs for branch in by_cert.get(cert, [])]
+        counties = lisp_house_prices.deposits_by_county(theirs, set(group.certs))
+        group.house_prices = lisp_house_prices.BankPrices(counties, prices)
+
+
 def small_bank_screen(credentials_path, *options):
     """(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states '("PA") :all #f :quotes #t :database path])
     -- the holding companies of small banks whose stock trades, beside the measures of their banks' soundness from
@@ -592,15 +625,18 @@ def small_bank_screen(credentials_path, *options):
     and market cap ($ millions), price, price/tangible book, price/earnings, return on assets and on tangible equity,
     tangible equity/assets, nonperforming loans, reserves/noncurrent loans, net charge-offs, commercial real estate
     and construction loans as a percent of capital, uninsured and brokered deposits, loans/deposits, the efficiency
-    ratio (percents), the number of warning signs and their names, where the book value is from, SEC (1 if the company
+    ratio (percents), what house prices where its branches are have done over 1, 2 and 3 years and are forecast
+    to do in the next (percents, weighted by deposits; see bank-house-prices), the number of warning signs and their names, where the book value is from, SEC (1 if the company
     files with the SEC, so that compare-companies and three-statement-model can read its statements; 0 for a bank
     that reports only to the FDIC, found by the name Schwab gives it), the dollars traded
     a day and the bid-ask spread (from Schwab), and the FDIC certificate numbers of the banks. :most-assets and
     :least-assets are the holding company's banks' assets in dollars; :states a state or list of them; :all #t keeps
     those with no ticker too. :quotes #f uses only the database's last prices (no Schwab). :database is the database
-    (the one on Cloudflare, unless you give another) whose ticker_industry and stock_returns are used."""
+    (the one on Cloudflare, unless you give another) whose ticker_industry and stock_returns are used.
+    :house-database is a house price database of your own, in place of the one on Cloudflare."""
     who = "small-bank-screen"
-    given = keyword_options(options, ("most-assets", "least-assets", "states", "all", "quotes", "database"), who)
+    given = keyword_options(options, ("most-assets", "least-assets", "states", "all", "quotes", "database",
+                                      "house-database"), who)
     most = float(given.get("most-assets", DEFAULT_MOST_ASSETS))
     least = float(given.get("least-assets", 0))
     states = chosen_states(given.get("states"))
@@ -610,6 +646,7 @@ def small_bank_screen(credentials_path, *options):
     holding_companies = lisp_fed_holding.holding_companies(credentials_path, who)
     for group in chosen:
         group.fed = holding_companies.get(group.rssd)
+    give_house_prices(credentials_path, chosen, given.get("house-database"), who)
     return table_from_tuples(screen_rows(chosen, quotes, given.get("all") not in (None, False, NIL)), SCREEN_COLUMNS)
 
 

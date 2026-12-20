@@ -38,6 +38,7 @@ that use all this are described in
   - [SEC filings: what companies write](#sec-filings-what-companies-write)
   - [FDIC bank data](#fdic-bank-data)
   - [Small banks whose stock trades](#small-banks-whose-stock-trades)
+  - [House prices](#house-prices)
   - [Holding companies' reports to the Federal Reserve](#holding-companies-reports-to-the-federal-reserve)
   - [Baby bonds](#baby-bonds)
   - [Census data](#census-data)
@@ -818,25 +819,28 @@ Without Schwab, the banks that don't file with the SEC have no names to be match
 more than 300% of total risk-based capital), `construction` (more than 100%), `reserves` (an allowance smaller than the
 noncurrent loans), `nonperforming` (noncurrent loans and foreclosed real estate more than 3% of loans and foreclosed real
 estate), `uninsured` (more than half of deposits), `brokered` (more than 10% of deposits), `loans/deposits` (more loans than
-deposits), `thin capital` (tangible equity less than 7% of tangible assets), and `losing money` (a loss over the last four quarters).
+deposits), `thin capital` (tangible equity less than 7% of tangible assets), `losing money` (a loss over the last four quarters),
+and `house prices` (house prices where its branches are have fallen over the last year; see "House prices").
 Income and net charge-offs are of **the last four quarters reported**: a Call Report's are for the year to date, so they are last
 year's, plus this year's to date, less last year's to the same date. (A bank that has opened since then has its income put at a
 year's rate.)
 
-#### `(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states s :all #f :quotes #t :database d])`
+#### `(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states s :all #f :quotes #t :database d :house-database h])`
 The holding companies with banks of from `:least-assets` to `:most-assets` dollars in all whose stock trades, cheapest first by
 price to tangible book: a table of `ticker`, `name`, `state`, `assets ($M)`, `market cap ($M)`, `price`,
 `price/tangible book`, `price/earnings` (on the banks' net income over the last four quarters), `return on assets
 %`, `return on tangible equity %`, `tangible equity/assets %`, `nonperforming %`, `reserves/noncurrent %`, `net charge-offs
 %`, `CRE/capital %`, `construction/capital %`, `uninsured deposits %`, `brokered deposits %`, `loans/deposits %`, `efficiency
-%` (noninterest expense over revenue), `warnings` (how many signs) and `warning signs` (which), `book from`, `SEC` (1 if the
+%` (noninterest expense over revenue), `house prices 1yr %`, `house prices 2yr %`,
+`house prices 3yr %` and `house price forecast %` (where the
+banks' branches are, weighted by their deposits; see "House prices"), `warnings` (how many signs) and `warning signs` (which), `book from`, `SEC` (1 if the
 company files with the SEC, so that `compare-companies` and `three-statement-model` can read its statements; 0 for a bank that
 reports only to the FDIC, found by the name Schwab gives it -- look at those with `fdic-financials` and the certificate numbers),
 `dollar volume a
 day` and `spread %` (the bid and ask, as a percent of their middle; both from Schwab, the spread only while the market is open -- outside its hours Schwab's bid and ask are placeholders), `price from` (`"Schwab"` or
 `"database"`), `exchange`, `report date`, and `certs` (the banks' FDIC certificate numbers, for `fdic-financials` and
 `fdic-loan-losses`). `:states` is a state or a list of them; `:all #t` keeps the holding companies with no ticker too;
-`:quotes #f` uses only the database's prices.
+`:quotes #f` uses only the database's prices. `:house-database` is a house price database of your own.
 
 ```lisp
 (define banks (small-bank-screen creds :most-assets 1e9))
@@ -868,6 +872,56 @@ has a ticker here.)
 (display-table (mutual-banks creds :least-assets 5e8 :states '("MA" "NY" "NJ" "PA")))
 ```
 
+
+### House prices
+
+(In `lisp_house_prices.py`.) Zillow's [Home Value Index](https://www.zillow.com/research/data/) -- the typical home's value,
+all homes, the middle third of the market, smoothed and seasonally adjusted -- for the United States, every state, about 900
+metropolitan areas and about 3,100 counties, every month from 2000, and Zillow's forecast of the year ahead. It is in the
+database `house-prices` on Cloudflare, reached with the same address and key in the credentials file as the database of market
+history. The Worker loads it again on the 20th of each month (Zillow posts the month before around the middle). Zillow revises
+its past values, so the whole history is as of the last load. Every month's forecast is kept.
+
+A **place** is `"United States"`, a state (`"NJ"` or `"New Jersey"`), a county (`"Bergen County, NJ"` or its 5 digit FIPS
+code), or a metropolitan area named as Zillow names it (`"New York, NY"`). A **month** is a date or text like `"2021-11"`.
+
+```lisp
+; the change in percent between two months, and a year, compounded
+(house-price-appreciation creds "Bergen County, NJ" "2021-11" "2026-11")
+(house-price-appreciation creds "Bergen County, NJ" "2021-11" "2026-11" :annual #t)
+; Zillow's forecast for the next 12 months, percent (:months 1 or 3 for nearer)
+(expected-house-price-appreciation creds "Bergen County, NJ")
+; where a bank has its branches, and what house prices have done there
+(display-table (bank-house-prices creds 12266))
+```
+
+#### `(house-price-appreciation creds place from to [:annual #f :database d])`
+The change, in percent, of the typical home's value between two months; `:annual #t` gives the change a year, compounded.
+
+#### `(expected-house-price-appreciation creds place [:months 12 :database d])`
+Zillow's forecast, in percent, from the latest month it has to 1, 3 or 12 months later. Zillow forecasts only the United States
+and metropolitan areas: a county's forecast is its metropolitan area's (a county outside any has none), and a state has none.
+
+#### `(house-prices creds place [:database d])`
+Every month's value: a table of `month` and `value` (dollars), for a chart or a model.
+
+#### `(house-price-places creds "part of a name" [:database d])`
+The places whose names have that in them: a table of `name`, `level`, `state` and `fips`.
+
+#### `(bank-house-prices creds bank [:database d])`
+The counties where a bank has its branches, from the FDIC's latest Summary of Deposits (June 30 of each year). `bank` is a
+certificate number, a name, a list of numbers, or the text in `small-bank-screen`'s column `certs`. A table of `county`,
+`state`, `branches`, `deposits ($M)`, `share %`, `house prices 1yr %`, `house prices 2yr %`, `house prices 3yr %` and `forecast 1yr %`, largest
+deposits first; the last row, `all`, weights the counties by deposits. These are the figures `small-bank-screen` shows.
+
+**What it does and doesn't say.** Falling house prices weaken the collateral behind a bank's loans, so they are a warning sign.
+Rising fast is not the same as safe: Nevada's and Arizona's banks were in the fastest rising markets before 2008. Branch
+deposits show where a bank gathers money, which for a small bank is usually near where it lends, but some banks book deposits
+at the head office or lend far away, so look at the loans too. Connecticut's figures are approximate (the FDIC uses its new
+planning regions, and Zillow the old counties). Zillow has no house prices for Puerto Rico.
+
+#### `(housing-database creds)`
+The database itself, for `sqlite-open`: the tables `places`, `house_prices` and `house_price_forecasts`.
 
 ### Holding companies' reports to the Federal Reserve
 
