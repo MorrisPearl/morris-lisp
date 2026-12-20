@@ -52,3 +52,6 @@ data/financial_data.db
 
 # The copy of the local-economy database that load-local-economy.py makes
 data/local_economy.db
+
+# Where stores are, by state, read from 10-Ks (lisp_sec_locations.py)
+data/store_locations.db

@@ -264,16 +264,16 @@ def mean_and_t(series, lags):
 class Finding:
     """How one signal goes with one result."""
 
-    def __init__(self, panel, signal, result, ahead):
+    def __init__(self, panel, signal, result, ahead, controls=CONTROLS, minimum=MINIMUM_BANKS):
         x_all, y_all = panel.values[signal], panel.values[result]
-        controls_all = [panel.values[name] for name in CONTROLS]
+        controls_all = [panel.values[name] for name in controls]
         usable = ~numpy.isnan(x_all) & ~numpy.isnan(y_all)
         for control in controls_all:
             usable &= ~numpy.isnan(control)
         rank, effect, spread, banks, pooled_x, pooled_y = [], [], [], [], [], []
         for year in numpy.unique(panel.years):
             rows = numpy.where(usable & (panel.years == year))[0]
-            if len(rows) < MINIMUM_BANKS:
+            if len(rows) < minimum:
                 continue
             x, y = x_all[rows], winsorized(y_all[rows])
             if x.std() == 0:

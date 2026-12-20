@@ -41,6 +41,8 @@ that use all this are described in
   - [House prices](#house-prices)
   - [Jobs and unemployment](#jobs-and-unemployment)
   - [Do they foretell how banks do?](#do-they-foretell-how-banks-do)
+  - [Where a company's stores are](#where-a-companys-stores-are)
+  - [Do they foretell how chains of stores do?](#do-they-foretell-how-chains-of-stores-do)
   - [Holding companies' reports to the Federal Reserve](#holding-companies-reports-to-the-federal-reserve)
   - [Baby bonds](#baby-bonds)
   - [Census data](#census-data)
@@ -1019,6 +1021,62 @@ charge-off rate was 0.37% and return on assets 0.99%):
 * **Read with care.** The figures are those of the latest revision, not those first published. A bank that failed or merged
   has no later results (failures have a row of their own, where the signals added little). The weights are branches' deposits
   (HMDA's loans reach back only to 2018). Twenty-four years, with one great housing bust among them, are few.
+
+### Where a company's stores are
+
+(In `lisp_sec_locations.py`.) Many retailers, restaurant chains, hospital and storage companies list in their 10-K how many
+places they have in each state. These read that list, and the revenue a company tags by state or region.
+
+<!-- not run by the tests: it needs the SEC -->
+```lisp
+(display-table (company-locations creds "TSCO"))             ; stores by state, latest 10-K
+(company-locations creds "TXRH" :years 5)                    ; the last five 10-Ks
+(display-table (geographic-segments creds "LEN"))            ; revenue by state or region
+```
+
+#### `(company-locations creds company [:years 1])`
+A row for each state of each 10-K: `filed`, `state`, `count`, `counts` (what is counted, a word found near the table),
+`check` (`adds up` if the states come to the table's own total, `no total` if it has none, `does not add up` otherwise) and
+`from` (`table` or `list`). The tables are laid out in many ways, so look at `check` and at the filing before relying on one
+company's figures. Some companies only name the states, or have no such table; they have no rows.
+
+#### `(geographic-segments creds company)`
+The latest year's revenue the 10-K tags by state or region: `filed`, `axis` (`geography`, or `business` for business segments
+that are places), `place`, `kind` and `revenue`. Few companies tag any.
+
+### Do they foretell how chains of stores do?
+
+(In `lisp_store_backtest.py`.) `bank-economy-backtest` for companies with stores: for each year from 2008, what was known at
+its end about jobs, unemployment and house prices in the states where a company's stores are (weighted by the number of
+stores, from its latest 10-K by then), against its next year's sales, profits and share price. Each company is compared with
+the others of its industry in the same year.
+
+<!-- not run by the tests: it needs the SEC (over an hour the first time), FMP and the databases on Cloudflare -->
+```lisp
+(store-locations-update creds)                   ; read the 10-Ks of consumer companies since 2005
+(display-table (store-backtest creds))
+```
+
+#### `(store-locations-update creds [:path p])`
+Reads the location tables of the 10-Ks of consumer-facing industries (retail, restaurants, hospitals, storage and other
+REITs, casinos, homebuilders, utilities and more) into `data/store_locations.db`, including companies since delisted. It asks
+the SEC for no more than 2 filings a second, so the first run takes more than an hour; filings already read are not read again.
+
+#### `(store-backtest creds [:path p :database d :house-database h])`
+A row for each signal and result, with the columns of `bank-economy-backtest` (above); here `effect` holds fixed the
+company's sales growth, operating margin and share price change in the year just ended.
+
+**What the backtest found** (run December 2026: 2008-2025, 214 companies with usable tables, about 80 a year with all the
+figures): **nothing**. Of the 32 pairs of signal and result, none had an `effect` or rank correlation with a `t` beyond 2.
+Looking only at the 110 companies with at least half their stores in three states, one did (about what chance gives).
+
+* Most chains big enough to be studied are spread over many states, so the average of where their stores are differs little
+  from the country's, and what differs is small beside what else happens to a company.
+* About 80 companies a year for 14 years can show a rank correlation of roughly 0.07 or more; a smaller one could be missed.
+* The share prices are without dividends, companies delisted before 2019 are missing, and the economic figures are the
+  latest revisions.
+* Of 517 companies' latest 10-Ks, only 19 tagged revenue for two or more regions of the country (mostly homebuilders and
+  casino companies), too few to test.
 
 ### Holding companies' reports to the Federal Reserve
 

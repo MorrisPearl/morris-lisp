@@ -56,6 +56,8 @@ HOW THE CODE IS ORGANIZED
     lisp_hmda.py          where banks' mortgages are (the HMDA data), for lisp_house_prices.py
     lisp_house_prices.py  house-price-appreciation, expected-house-price-appreciation, bank-house-prices (Zillow, on Cloudflare)
     lisp_local_economy.py  local-jobs, local-unemployment, bank-local-economy (the BLS's QCEW and LAUS, on Cloudflare)
+    lisp_sec_locations.py  company-locations, geographic-segments: where a company is, from its 10-K
+    lisp_store_backtest.py  store-locations-update, store-backtest
     lisp_bank_backtest.py  bank-economy-panel, bank-economy-backtest: do jobs, employment and house prices foretell bank results?
     lisp_bank_screen.py   small-bank-screen, mutual-banks (small banks whose stock trades, by price to tangible book; mutual banks)
     lisp_company_screen.py  company-screen, rank-in-groups (every company whose stock trades, with its price, ratios, and ranks in its industry)
