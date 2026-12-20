@@ -41,6 +41,7 @@ import types
 
 import lisp_house_prices
 import lisp_local_economy
+import lisp_mortgage_delinquency
 
 
 class CompareTestCase(LispTestCase):
@@ -301,8 +302,14 @@ class TestBanksAndInsurers(CompareTestCase):
             changes.jobs, changes.rate = {1: {"B1": 2.0, "B2": 1.0}[ticker]}, 4.0
             return types.SimpleNamespace(overall=types.SimpleNamespace(changes=changes), jobs_month="2026-06", labor_month="2026-11"), ""
 
+        def late(lending_report, ticker, who):
+            overall = types.SimpleNamespace(late_30={"B1": 1.2, "B2": 2.0}[ticker], late_90=0.8, change_90=None)
+            national = types.SimpleNamespace(late_30=1.5, late_90=1.1)
+            return types.SimpleNamespace(overall=overall, national=national, month="2026-03"), ""
+
         with mock.patch.object(lisp_house_prices, "report_for_company", report), \
-                mock.patch.object(lisp_local_economy, "report_for_company", economy):
+                mock.patch.object(lisp_local_economy, "report_for_company", economy), \
+                mock.patch.object(lisp_mortgage_delinquency, "report_for_company", late):
             for basis in ("none", "assets"):
                 self.compare(["B1", "B2"], ':basis "%s"' % basis)
                 _, tabs, sheets = self.worked()
@@ -316,6 +323,10 @@ class TestBanksAndInsurers(CompareTestCase):
                 self.assertEqual(sheets.value("Comparison", self.row(cells, "Weighted by"), 1), "HMDA loans")
                 self.assertAlmostEqual(sheets.value("Comparison", self.row(cells, "Growth of jobs over 1 year"), 3), 0.015)
                 self.assertAlmostEqual(sheets.value("Comparison", self.row(cells, "Unemployment rate"), 2), 0.04)
+                self.assertAlmostEqual(sheets.value("Comparison", self.row(cells, "Mortgages 30-89 days late"), 2), 0.02)
+                self.assertAlmostEqual(sheets.value("Comparison", self.row(cells, "Mortgages 30-89 days late"), 3), 0.016)   # (the median)
+                self.assertAlmostEqual(sheets.value("Comparison", self.row(cells, "Mortgages 90+ days late"), 1), 0.008)
+                self.assertIn("in 2026-03", " ".join(str(row[0][0]) for row in tabs["Notes"] if row and row[0]))
                 self.assertIn("weighted by the dollars of its mortgages", " ".join(str(row[0][0]) for row in tabs["Notes"] if row and row[0]))
 
     def test_insurers_have_an_insurers_rows(self):

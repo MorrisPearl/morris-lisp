@@ -1019,6 +1019,10 @@ loans are in its Call Report (`fdic-ratios`). They say how the borrowers around 
 90 days late figure for the whole country rose from 1.6% in January 2008 to 4.9% in January 2010 (it was 1.1% in March 2026).
 They are only home mortgages, not commercial real estate or business loans. And they come six months late.
 
+These also show on a bank's Valuation tab (`three-statement-model`: all its counties together, the United States, and its ten
+largest counties, with whose figures each has) and as rows of `compare-companies` (all its counties together), under the jobs
+and unemployment.
+
 ### Do they foretell how banks do?
 
 (In `lisp_bank_backtest.py`.) For each year from 2001, what was known at its end about jobs, unemployment and house prices where
@@ -4249,7 +4253,9 @@ raw material, not its financing, so free cash flow to the firm means nothing for
 A forecast of less than a year (three quarters) is too short to value a company by, and has none.
 
 #### Valuation of a bank or an insurer: the Valuation tab
-A bank's Valuation tab ends with what house prices have done, and Zillow forecasts, where it lends ("House prices").
+A bank's Valuation tab ends with what house prices have done, and Zillow forecasts, where it lends ("House prices"), then jobs and
+unemployment there ("Jobs and unemployment") and the share of all mortgages there that are late ("Mortgage delinquency"), each
+beside the whole country's. None of them enters the value.
 
 (In `lisp_financial_equity_valuation.py`.) What a bank's shareholders own is its **tangible common equity**, and an insurer's its
 **tangible book value** (equity less goodwill and intangibles); what they are paid for is earning more on it than it costs them.

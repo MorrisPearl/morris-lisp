@@ -33,6 +33,7 @@ either side: the two numbers the value depends on most.
 import lisp_financial_dcf as dcf
 import lisp_house_prices
 import lisp_local_economy
+import lisp_mortgage_delinquency
 import lisp_financial_model as model
 
 INCOME, BALANCE, ASSUMPTIONS, DCF = model.INCOME, model.BALANCE, model.ASSUMPTIONS, model.DCF
@@ -261,6 +262,7 @@ class BankValuation(ExcessReturnValuation):
         super().add_rows()
         self.add_house_prices()
         self.add_local_economy()
+        self.add_mortgage_delinquency()
 
     def add_house_prices(self):
         """What house prices have done, and are forecast to do, where the bank lends: the whole of it, weighted by the dollars, and its largest
@@ -304,6 +306,25 @@ class BankValuation(ExcessReturnValuation):
             values = [row.share / 100 if row.share is not None else ""]
             values += [self.fraction(changes.jobs.get(y)) for y in years] + [self.fraction(changes.employment.get(y)) for y in years]
             values += [self.fraction(changes.rate), self.fraction(changes.rate_change)]
+            self.add(key, label, self.across(values, "percent"))
+
+    def add_mortgage_delinquency(self):
+        """The percent of all mortgages 30-89 and 90+ days late where the bank lends (the same counties and weights as the house prices), beside the
+        whole country's. The valuation above doesn't use them."""
+        report = getattr(self.model, "delinquency_report", None)
+        if report is None:
+            return
+        self.blank()
+        self.section("mortgage-delinquency-header", "Mortgages late where it lends (all lenders' mortgages, the CFPB), in %s" % report.month)
+        self.add("mortgage-delinquency-columns", "Where", self.across(["Share of the dollars", "30-89 days late", "90+ days late",
+                                                                     "Change in 90+, 1 year", "Figures of"]), ("bold",))
+        rows = [("mortgage-delinquency-all", "All of them", report.overall), ("mortgage-delinquency-us", "United States", report.national)]
+        rows += [("mortgage-delinquency-county-%d" % number, "%s, %s" % (county.county, county.state), county)
+                 for number, county in enumerate(report.rows[:HOUSE_PRICE_COUNTIES])]
+        for key, label, row in rows:
+            values = [row.share / 100 if row.share is not None else ""]
+            values += [self.fraction(row.late_30), self.fraction(row.late_90), self.fraction(row.change_90)]
+            values.append("" if row.figures_of in (None, label) else row.figures_of)    # (text: the percent format leaves it as it is)
             self.add(key, label, self.across(values, "percent"))
 
     @staticmethod
@@ -367,4 +388,12 @@ def valuation_notes(the_model, kind):
                      "less, though by much less since 2013; growth of jobs and of employment added little to what a bank's own losses already said." % lisp_local_economy.AVERAGE_MONTHS)
     elif getattr(the_model, "economy_note", ""):
         notes.append(the_model.economy_note)
+    delinquency = getattr(the_model, "delinquency_report", None)
+    if delinquency is not None:
+        notes.append("The mortgages late are the CFPB's Mortgage Performance Trends: the percent of all mortgages (every lender's, not the bank's "
+                     "own) 30-89 days and 90 or more days late, from a 5%% sample (the National Mortgage Database), about six months behind. A county "
+                     "without figures of its own is given those of its metropolitan area, or of its state's rural part, or its state ('Figures of' "
+                     "says whose). They are weighted like the house prices, and don't enter the value.")
+    elif getattr(the_model, "delinquency_note", ""):
+        notes.append(the_model.delinquency_note)
     return notes

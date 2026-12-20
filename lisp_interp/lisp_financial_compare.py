@@ -47,6 +47,7 @@ import lisp_company_screen
 import lisp_financial_compare_valuation as valuation
 import lisp_house_prices
 import lisp_local_economy
+import lisp_mortgage_delinquency
 import lisp_fed_holding
 import lisp_fmp
 import lisp_financial_model as model
@@ -399,6 +400,7 @@ class CompanyColumn:
         self.fdic_certs = data.fdic_certs
         self.lending = None             # house prices where a bank lends (lisp_house_prices.LendingReport)
         self.economy = None             # jobs and unemployment there (lisp_local_economy.EconomyReport)
+        self.delinquency = None         # mortgages late there (lisp_mortgage_delinquency.DelinquencyReport)
         self.ticker = str(company).upper()
         self.cik = facts.get("cik")
         self.name = facts.get("entityName") or self.ticker
@@ -573,6 +575,17 @@ def economy_rows():
     return rows
 
 
+def delinquency_rows():
+    """The rows of mortgages late where banks lend, as lending_rows gives those of house prices."""
+    def of(value_of):
+        return lambda column: fraction(value_of(column.delinquency.overall)) if column.delinquency else None
+
+    return [("section", "Mortgages late where the banks lend (all lenders' mortgages)"),
+            ("lending", "mortgages-30-days-late", "Mortgages 30-89 days late", of(lambda row: row.late_30), "percent"),
+            ("lending", "mortgages-90-days-late", "Mortgages 90+ days late", of(lambda row: row.late_90), "percent"),
+            ("lending", "mortgages-90-days-change", "Change in 90+ days late over 1 year", of(lambda row: row.change_90), "percent")]
+
+
 def fraction(percent):
     return None if percent is None else percent / 100
 
@@ -595,6 +608,8 @@ class Comparison:
             self.rows += lending_rows()
         if any(column.economy for column in columns):
             self.rows += economy_rows()
+        if any(column.delinquency for column in columns):
+            self.rows += delinquency_rows()
         self.count = len(columns)
         self.quoted = any(column.has_ask for column in columns)                  # (the quotes are at the top)
         self.quoted_at = lisp_schwab.new_york_now()
@@ -1383,6 +1398,9 @@ def add_house_prices(credentials_path, columns, who):
         column.economy, problem = lisp_local_economy.report_for_company(credentials_path, column.lending, column.ticker, who)
         if problem:
             missing.append((problem, "wrap"))
+        column.delinquency, problem = lisp_mortgage_delinquency.report_for_company(column.lending, column.ticker, who)
+        if problem:
+            missing.append((problem, "wrap"))
     if not banks:
         return []
     found = ["%s: %s" % (column.ticker, column.lending.years) for column in banks if column.lending]
@@ -1397,6 +1415,14 @@ def add_house_prices(credentials_path, columns, who):
                   ("The BLS's jobs (Quarterly Census of Employment and Wages, to %s) and employed and unemployed residents (Local Area Unemployment "
                    "Statistics, to %s), in the same counties and with the same weights as the house prices."
                    % (with_economy[0].economy.jobs_month, with_economy[0].economy.labor_month), "wrap")]
+    with_delinquency = [column for column in banks if column.delinquency]
+    if with_delinquency:
+        lines += [("", "wrap"), ("Mortgages late", "section"),
+                  ("The CFPB's percent of all mortgages (every lender's, not the bank's own) 30-89 days and 90 or more days late in %s, in the "
+                   "same counties and with the same weights as the house prices; a county without figures of its own is given its metropolitan "
+                   "area's, or its state's rural part's, or its state's. The United States: %s%% and %s%% late."
+                   % (with_delinquency[0].delinquency.month, with_delinquency[0].delinquency.national.late_30,
+                      with_delinquency[0].delinquency.national.late_90), "wrap")]
     return lines + missing
 
 

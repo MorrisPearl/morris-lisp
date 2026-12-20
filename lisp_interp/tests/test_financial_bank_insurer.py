@@ -179,6 +179,7 @@ import types
 
 import lisp_house_prices
 import lisp_local_economy
+import lisp_mortgage_delinquency
 
 
 def build(facts, kind, period="annual", history=3, forecast=3):
@@ -723,3 +724,21 @@ class TestHousePricesOnTheValuationTab(ModelTestCase):
         self.assertEqual(self.sheets.value("Valuation", together, 5), "")                # (no employment 3 years)
         self.assertAlmostEqual(self.sheets.value("Valuation", rows["Bergen County, NJ"], 1), 0.9)
         self.assertEqual(self.sheets.value("Valuation", rows["United States"], 2), "")
+
+    def test_mortgages_late_where_it_lends_are_under_them(self):
+        model = build(bank_facts(), "bank")
+        row = lisp_mortgage_delinquency.DelinquencyRow
+        model.delinquency_report = types.SimpleNamespace(
+            source="HMDA loans", month="2026-03", overall=row("all", "", 100.0, 1.4, 0.9, 0.2, None),
+            national=row("United States", "", None, 1.5, 1.1, None, "United States"),
+            rows=[row("Bergen County", "NJ", 75.0, 1.2, 0.8, 0.3, "Bergen County, NJ"),
+                  row("Sussex County", "NJ", 25.0, 2.0, 1.5, -0.1, "New York-Newark-Jersey City, NY-NJ")])
+        self.use(model)
+        cells = {sheet["name"]: sheet["cells"] for sheet in model.sheets()}["Valuation"]
+        rows = {cells_of[0][0]: number for number, cells_of in enumerate(cells) if cells_of and cells_of[0] and cells_of[0][0]}
+        self.assertAlmostEqual(self.sheets.value("Valuation", rows["All of them"], 2), 0.014)      # (30-89 days)
+        self.assertAlmostEqual(self.sheets.value("Valuation", rows["All of them"], 3), 0.009)      # (90+ days)
+        self.assertEqual(self.sheets.value("Valuation", rows["United States"], 4), "")             # (no change known)
+        self.assertEqual(self.sheets.value("Valuation", rows["Bergen County, NJ"], 5), "")         # (its own figures)
+        self.assertEqual(self.sheets.value("Valuation", rows["Sussex County, NJ"], 5), "New York-Newark-Jersey City, NY-NJ")
+        self.assertTrue(any("CFPB" in str(line) for line in model.sources_for_notes()))

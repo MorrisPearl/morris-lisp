@@ -43,6 +43,7 @@ import lisp_sec
 import lisp_financial_equity_valuation as equity_valuation
 import lisp_house_prices
 import lisp_local_economy
+import lisp_mortgage_delinquency
 import lisp_financial_credit as credit
 import lisp_financial_model as model
 
@@ -290,6 +291,8 @@ class BankModel(model.Model):
     lending_report = None               # house prices where the bank lends (lisp_house_prices.LendingReport), for the Valuation tab
     economy_report = None               # jobs and unemployment there (lisp_local_economy.EconomyReport), for the same
     economy_note = ""                   # why there are none
+    delinquency_report = None           # mortgages late there (lisp_mortgage_delinquency.DelinquencyReport), for the same
+    delinquency_note = ""               # why there are none
     lending_note = ""                   # or why there are none
 
 
@@ -717,6 +720,7 @@ class BankModel(model.Model):
         self.lending_report, self.lending_note = lisp_house_prices.report_for_company(
             credentials_path, self.company_name, self.ticker, fdic_certs, who)
         self.economy_report, self.economy_note = lisp_local_economy.report_for_company(credentials_path, self.lending_report, self.ticker, who)
+        self.delinquency_report, self.delinquency_note = lisp_mortgage_delinquency.report_for_company(self.lending_report, self.ticker, who)
 
     def valuation_sheet(self):
         return equity_valuation.BankValuation(self).sheet()

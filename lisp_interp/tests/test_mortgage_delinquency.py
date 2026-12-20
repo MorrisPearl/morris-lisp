@@ -3,6 +3,8 @@
 from support import *  # noqa: F401,F403 -- the interpreter's modules, mock, and LispTestCase
 from lisp_core import LispError
 
+import types
+
 import lisp_house_prices
 import lisp_http
 import lisp_mortgage_delinquency
@@ -111,6 +113,18 @@ class TestMortgageDelinquency(LispTestCase):
         columns = columns_of(self.run_lisp('(mortgage-delinquency-places "sussex")'))
         self.assertEqual([str(x) for x in columns["place"]], ["Sussex County, NJ"])
         self.assertEqual([str(x) for x in columns["figures of"]], ["New York-Newark-Jersey City, NY-NJ"])
+
+    def test_the_report_for_three_statement_model_and_compare_companies(self):
+        lending = FakeLocations(None, None, "test").lending({10})
+        lending_report = types.SimpleNamespace(lending=lending)
+        report, note = lisp_mortgage_delinquency.report_for_company(lending_report, "TEST", "test")
+        self.assertEqual(note, "")
+        self.assertEqual([(row.county, row.state, row.share) for row in report.rows], [("Bergen County", "NJ", 75.0), ("Sussex County", "NJ", 25.0)])
+        self.assertEqual(report.rows[1].figures_of, "New York-Newark-Jersey City, NY-NJ")
+        self.assertAlmostEqual(report.overall.late_90, 0.75 * 0.8 + 0.25 * 1.5)
+        self.assertEqual(report.national.figures_of, "United States")
+        self.assertEqual(report.month, "2026-03")
+        self.assertEqual(lisp_mortgage_delinquency.report_for_company(types.SimpleNamespace(), "TEST", "test"), (None, ""))
 
     def test_a_banks_counties_are_weighted_by_dollars(self):
         columns = columns_of(self.run_lisp('(bank-mortgage-delinquency "c" 10)'))

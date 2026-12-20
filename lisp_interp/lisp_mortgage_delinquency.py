@@ -150,12 +150,15 @@ class Delinquency:
     def latest_figures(self, county):
         """(30-89 percent, 90+ percent, change in the 90+ percent over CHANGE_YEARS (points), the Area whose figures they are) of a county in the
         latest month; the numbers are None where not known."""
-        area = self.area_for_county(county)
+        return self.area_figures(self.area_for_county(county))
+
+    def area_figures(self, area):
+        """(30-89 percent, 90+ percent, change in the 90+ percent over CHANGE_YEARS (points), area) of an Area (or None) in the latest month."""
         if area is None or self.latest not in area.months:
             return None, None, None, area
         late_30, late_90 = area.months[self.latest]
         before = area.months.get(months_before(self.latest, CHANGE_YEARS * MONTHS_PER_YEAR), (None, None))[1]
-        return late_30, late_90, (late_90 - before if late_90 is not None and before is not None else None), area
+        return late_30, late_90, (rounded(late_90 - before) if late_90 is not None and before is not None else None), area
 
     def area_for_county(self, county):
         """The Area whose figures a county (FIPS code) is given: its own, its metropolitan area's, the rural part of its state's, or its state's;
@@ -325,6 +328,46 @@ class BankDelinquency:
         counties = lending.counties
         self.late_30, self.late_90, self.change_90 = (weighted(counties, lambda county, i=i: data.latest_figures(county)[i]) for i in range(3))
         self.month, self.source = data.latest, lending.source
+
+
+class DelinquencyRow:
+    """One county of a bank's (or all of them together, or the whole country) in a report: its share of the bank's dollars (percent), the percents
+    30-89 and 90+ days late, the change in the 90+ percent over CHANGE_YEARS (points), and whose figures they are (figures_of)."""
+
+    def __init__(self, county, state, share, late_30, late_90, change_90, figures_of):
+        self.county, self.state, self.share = county, state, share
+        self.late_30, self.late_90, self.change_90, self.figures_of = late_30, late_90, change_90, figures_of
+
+
+class DelinquencyReport:
+    """A company's mortgage delinquency for a report (three-statement-model, compare-companies): rows (its counties, largest first), overall (all
+    of them, weighted by dollars), national (the whole country's), month (the latest), and source (what the weights are)."""
+
+    def __init__(self, lending, data):
+        self.source, self.month = lending.source, data.latest
+        total = sum(amount for _, amount in lending.counties.values())
+        names = county_names_by_code(data)
+        self.rows = []
+        for county, (_, amount) in sorted(lending.counties.items(), key=lambda item: -item[1][1]):
+            late_30, late_90, change_90, area = data.latest_figures(county)
+            self.rows.append(DelinquencyRow(names.get(county, "county " + county), STATE_OF_CODE.get(county[:2], ""),
+                                            100 * amount / total if total else None, late_30, late_90, change_90, area.label() if area else None))
+        overall = BankDelinquency(lending, data)
+        self.overall = DelinquencyRow("all", "", 100.0 if total else None, overall.late_30, overall.late_90, overall.change_90, None)
+        late_30, late_90, change_90, area = data.area_figures(data.areas.get(US))
+        self.national = DelinquencyRow("United States", "", None, late_30, late_90, change_90, area.label() if area else None)
+
+
+def report_for_company(lending_report, ticker, who):
+    """(DelinquencyReport, "") for a bank in a report whose house prices are lending_report (lisp_house_prices.LendingReport: its counties and
+    weights), or (None, why not): a report is made without it rather than not at all."""
+    lending = getattr(lending_report, "lending", None)
+    if lending is None:
+        return None, ""
+    try:
+        return DelinquencyReport(lending, delinquency(who)), ""
+    except LispError as problem:
+        return None, "No mortgage delinquency for %s: %s" % (ticker, str(problem).split(": ", 1)[-1])
 
 
 BUILTINS = {
