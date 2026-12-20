@@ -42,9 +42,9 @@ WARNING_SIGNS), and "warnings" counts those past the regulators' guide or a rule
   loans/deposits: more loans than deposits
   thin capital: tangible equity less than 7% of tangible assets
   losing money: a loss over the last four quarters
-  house prices: house prices where its branches are have fallen over the last year (lisp_house_prices.py: each
-       county's change, weighted by the deposits of the bank's branches there). Falling prices weaken what stands
-       behind its loans
+  house prices: house prices where it lends have fallen over the last year (lisp_house_prices.py: each
+       county's change, weighted by the dollars of its HMDA mortgages there, or else its branches' deposits).
+       Falling prices weaken what stands behind its loans
 
 Income (and net charge-offs) are of the last four quarters reported. A Call Report's income is for the year to date, so
 that is last year's, and this year's to date, less last year's to the same date.
@@ -486,7 +486,7 @@ SCREEN_COLUMNS = ["ticker", "name", "state", "assets ($M)", "market cap ($M)", "
                   "price/earnings", "return on assets %", "return on tangible equity %", "tangible equity/assets %",
                   "nonperforming %", "reserves/noncurrent %", "net charge-offs %", "CRE/capital %",
                   "construction/capital %", "uninsured deposits %", "brokered deposits %", "loans/deposits %",
-                  "efficiency %", "house prices 1yr %", "house prices 2yr %", "house prices 3yr %", "house price forecast %", "warnings", "warning signs", "book from", "SEC", "dollar volume a day", "spread %",
+                  "efficiency %", "house prices 1yr %", "house prices 2yr %", "house prices 3yr %", "house price forecast %", "house prices weighted by", "warnings", "warning signs", "book from", "SEC", "dollar volume a day", "spread %",
                   "price from", "exchange", "report date", "certs"]
 
 
@@ -528,6 +528,7 @@ def screen_row(group, quote):
             lisp_house_prices.rounded(group.house_price_change(1)), lisp_house_prices.rounded(group.house_price_change(2)),
             lisp_house_prices.rounded(group.house_price_change(3)),
             None if group.house_prices is None else lisp_house_prices.rounded(group.house_prices.forecast),
+            "" if group.house_prices is None else group.house_prices.source,
             len(signs), ", ".join(signs), book_from, 1 if filer is not None and filer.cik is not None else 0,
             dollar_volume, spread,
             "" if quote is None else quote.source, group.exchange or "", group.report_date.isoformat(),
@@ -600,22 +601,19 @@ def banks_with_tickers(credentials_path, database_given, use_schwab, who):
 
 
 def give_house_prices(credentials_path, groups, database_given, who):
-    """Give each group the house prices where its branches are (BankPrices), from the house price database and the FDIC's Summary of Deposits. Without
-    the database (or if it can't be read) a note is printed and they have none."""
+    """Give each group the house prices where it lends or has its branches (BankPrices), from the house price database, HMDA, and the FDIC's Summary of
+    Deposits. Without the database (or if it can't be read) a note is printed and they have none."""
     try:
         database = lisp_house_prices.housing_database(credentials_path, who, database_given)
         prices = lisp_house_prices.CountyPrices(database, who)
-        _, found = lisp_house_prices.branches(credentials_path, None, who)
+        locations = lisp_house_prices.BankLocations(credentials_path, None, who)
     except LispError as problem:
         print("%s: no house prices. (%s)" % (who, problem))
         return
-    by_cert = {}
-    for branch in found:
-        by_cert.setdefault(branch[0], []).append(branch)
+    locations.download([group.certs for group in groups if group.ticker])
     for group in groups:
-        theirs = [branch for cert in group.certs for branch in by_cert.get(cert, [])]
-        counties = lisp_house_prices.deposits_by_county(theirs, set(group.certs))
-        group.house_prices = lisp_house_prices.BankPrices(counties, prices)
+        if group.ticker:                    # (only those shown: each is a download)
+            group.house_prices = lisp_house_prices.BankPrices(locations.lending(group.certs), prices)
 
 
 def small_bank_screen(credentials_path, *options):
@@ -625,7 +623,7 @@ def small_bank_screen(credentials_path, *options):
     and market cap ($ millions), price, price/tangible book, price/earnings, return on assets and on tangible equity,
     tangible equity/assets, nonperforming loans, reserves/noncurrent loans, net charge-offs, commercial real estate
     and construction loans as a percent of capital, uninsured and brokered deposits, loans/deposits, the efficiency
-    ratio (percents), what house prices where its branches are have done over 1, 2 and 3 years and are forecast
+    ratio (percents), what house prices where it lends (or has branches) have done over 1, 2 and 3 years and are forecast
     to do in the next (percents, weighted by deposits; see bank-house-prices), the number of warning signs and their names, where the book value is from, SEC (1 if the company
     files with the SEC, so that compare-companies and three-statement-model can read its statements; 0 for a bank
     that reports only to the FDIC, found by the name Schwab gives it), the dollars traded

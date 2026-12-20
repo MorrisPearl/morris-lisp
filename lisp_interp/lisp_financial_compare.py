@@ -45,6 +45,7 @@ from lisp_core import NETWORK, LispError, LispString, keyword_options, list_to_p
 from lisp_data_common import text_list
 import lisp_company_screen
 import lisp_financial_compare_valuation as valuation
+import lisp_house_prices
 import lisp_fed_holding
 import lisp_fmp
 import lisp_financial_model as model
@@ -394,6 +395,8 @@ class CompanyColumn:
     def __init__(self, credentials_path, company, kind_wanted, period, who, source="auto"):
         data = model.company_data(credentials_path, company, source, who)
         facts = data.facts
+        self.fdic_certs = data.fdic_certs
+        self.lending = None             # house prices where a bank lends (lisp_house_prices.LendingReport)
         self.ticker = str(company).upper()
         self.cik = facts.get("cik")
         self.name = facts.get("entityName") or self.ticker
@@ -537,6 +540,22 @@ class CompanyColumn:
 # The sheets
 # ---------------------------------------------------------------------------
 
+def lending_rows():
+    """The rows of house prices where banks lend: ("lending", key, label, what gives a company's value from its LendingReport, number format)."""
+    rows = [("section", "House prices where the banks lend")]
+    for years in lisp_house_prices.BANK_YEARS:
+        rows.append(("lending", "house-prices-%dyr" % years, "Change in house prices over %d year%s" % (years, "s" if years > 1 else ""),
+                     lambda report, years=years: fraction(report.overall.changes.get(years)), "percent"))
+    rows.append(("lending", "house-price-forecast", "Zillow's forecast of the change over the next year",
+                 lambda report: fraction(report.overall.forecast), "percent"))
+    rows.append(("lending", "house-prices-weighted-by", "Weighted by", lambda report: report.source, "right"))
+    return rows
+
+
+def fraction(percent):
+    return None if percent is None else percent / 100
+
+
 class Comparison:
     """The comparison: the companies, the kind, the basis, and the tabs they make."""
 
@@ -551,6 +570,8 @@ class Comparison:
             at_the_ask = any(column.at_the_ask for column in columns)
             self.rows += [self.four_quarters_row(row) if row[0] == "four-quarters" else row
                           for row in valuation.rows_for(kind, period, estimates, peers, at_the_ask)]
+        if any(column.lending for column in columns):
+            self.rows += lending_rows()
         self.count = len(columns)
         self.quoted = any(column.has_ask for column in columns)                  # (the quotes are at the top)
         self.quoted_at = lisp_schwab.new_york_now()
@@ -704,6 +725,14 @@ class Comparison:
                 for j in range(self.count):
                     letter = self.column_letter(j)
                     row[FIRST_COMPANY_COLUMN + j] = (line[3](self.cell_function(letter), None), (line[4],))
+            elif kind == "lending":
+                row[0] = (line[2], ())
+                for j, column in enumerate(self.columns):
+                    value = line[3](column.lending) if column.lending else None
+                    if value is not None:
+                        row[FIRST_COMPANY_COLUMN + j] = (value, ("data", line[4]))
+                if with_median and line[4] == "percent":
+                    self.add_median_cells(row, line[1])
             elif kind in ("money", "absolute", "four-quarters"):
                 row[0] = (line[2], line[4] if kind == "money" else ())
                 number_format = "money" if kind == "money" else line[4]
@@ -815,6 +844,13 @@ class Comparison:
                     if column.has_options is not None:
                         row[FIRST_COMPANY_COLUMN + j] = ("=%s!%s%d" % (reported, self.column_letter(j), self.row_of["options"]),
                                                          ("link", "right"))
+            elif kind == "lending":
+                row[0] = (line[2], ())
+                for j, column in enumerate(self.columns):
+                    if column.lending and line[3](column.lending) is not None:
+                        row[FIRST_COMPANY_COLUMN + j] = ("=%s!%s%d" % (reported, self.column_letter(j), self.row_of[line[1]]), ("link", line[4]))
+                if line[4] == "percent":
+                    self.add_median_cells(row, line[1])
             elif kind in IMPLIED_KINDS:
                 row[0] = (line[2], self.implied_label_styles(kind))
                 row[FIRST_COMPANY_COLUMN] = ("=%s!%s%d" % (reported, self.column_letter(0), self.row_of[line[1]]),
@@ -1313,6 +1349,25 @@ def add_estimates(credentials_path, columns, who):
     return lines
 
 
+def add_house_prices(credentials_path, columns, who):
+    """Give each bank's column the house prices where it lends (column.lending), and give the lines for the Notes tab."""
+    banks = [column for column in columns if column.kind == "bank"]
+    missing = []
+    for column in banks:
+        column.lending, problem = lisp_house_prices.report_for_company(credentials_path, column.name, column.ticker, column.fdic_certs, who)
+        if problem:
+            missing.append((problem, "wrap"))
+    if not banks:
+        return []
+    found = ["%s: %s" % (column.ticker, column.lending.years) for column in banks if column.lending]
+    lines = [("", "wrap"), ("House prices", "section")]
+    if found:
+        lines.append(("Zillow's Home Value Index in the counties where each bank lends, weighted by the dollars of its mortgages there (HMDA, "
+                      "those it didn't sell), or, with few of those, of its branches' deposits. The forecast is Zillow's for each county's "
+                      "metropolitan area. %s." % "; ".join(found), "wrap"))
+    return lines + missing
+
+
 def compare_companies(credentials_path, companies, *options):
     """(compare-companies creds '("ACN" "EFX" "CTSH") [:basis "revenue" :period "annual" :kind "auto" :prices p
     :estimates #t :peers n :industry i :database path :title t]) -- a new Google spreadsheet with the companies' most
@@ -1395,6 +1450,7 @@ def compare_companies(credentials_path, companies, *options):
         if len(from_fdic) < len(columns):
             notes.append(("The others' numbers are their holding companies' statements to the SEC: to compare all the "
                           "banks on the same footing, their Call Reports, give :source \"fdic\".", "wrap"))
+    notes += add_house_prices(credentials_path, columns, who)
     market_notes = add_quotes_and_options(credentials_path, columns, who)
     checks = check_against_schwab(credentials_path, columns, who)
     if checks:

@@ -22,6 +22,7 @@ import sqlite3
 import lisp_bank_screen as screen
 import lisp_fdic
 import lisp_financial_peers
+import lisp_hmda
 import lisp_schwab
 import lisp_sec
 
@@ -246,6 +247,13 @@ class TestMatching(BankScreenTestCase):
 
 
 class TestHousePricesInTheScreen(BankScreenTestCase):
+
+    def setUp(self):
+        super().setUp()
+        for name, fake in (("lenders_by_rssd", lambda who: {}), ("latest_year", lambda who: 2025)):
+            patcher = mock.patch.object(lisp_hmda, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_falling_house_prices_are_a_warning_sign(self):
         houses = os.path.join(os.path.dirname(self.database), "houses.db")

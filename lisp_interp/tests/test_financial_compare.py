@@ -37,6 +37,11 @@ def scaled(facts, factor, name, overrides=None, unit=None):
     return facts
 
 
+import types
+
+import lisp_house_prices
+
+
 class CompareTestCase(LispTestCase):
     """compare-companies with these companies' facts and industries; the sheets it made are in self.written."""
 
@@ -280,6 +285,29 @@ class TestBanksAndInsurers(CompareTestCase):
         deposits = sheets.value("Comparison", self.row(cells, "Deposits"), 1)
         self.assertAlmostEqual(deposits, 1740 / sheets.value("As reported", self.row(tabs["As reported"], "Total assets"), 1))
         self.assertAlmostEqual(sheets.value("Comparison", self.row(cells, "Loans / deposits"), 2), 1200 / 1740)
+
+    def test_banks_have_the_house_prices_where_they_lend_and_their_median(self):
+        self.add("B1", scaled(bank_facts(), 1.0, "First Bank"), (6021, "National Commercial Banks"))
+        self.add("B2", scaled(bank_facts(), 4.0, "Second Bank"), (6022, "State Commercial Banks"))
+
+        def report(credentials_path, name, ticker, certs, who):
+            change = {"B1": 4.0, "B2": -2.0}[ticker]
+            overall = types.SimpleNamespace(changes={1: change, 2: 2 * change, 3: None}, forecast=change / 2)
+            return types.SimpleNamespace(overall=overall, source="HMDA loans", years="loans made 2023-2025 and kept"), ""
+
+        with mock.patch.object(lisp_house_prices, "report_for_company", report):
+            for basis in ("none", "assets"):
+                self.compare(["B1", "B2"], ':basis "%s"' % basis)
+                _, tabs, sheets = self.worked()
+                cells = tabs["Comparison"]
+                one = self.row(cells, "Change in house prices over 1 year")
+                self.assertAlmostEqual(sheets.value("Comparison", one, 1), 0.04)
+                self.assertAlmostEqual(sheets.value("Comparison", one, 2), -0.02)
+                self.assertAlmostEqual(sheets.value("Comparison", one, 3), 0.01)       # (the median)
+                forecast = self.row(cells, "Zillow's forecast of the change over the next year")
+                self.assertAlmostEqual(sheets.value("Comparison", forecast, 2), -0.01)
+                self.assertEqual(sheets.value("Comparison", self.row(cells, "Weighted by"), 1), "HMDA loans")
+                self.assertIn("weighted by the dollars of its mortgages", " ".join(str(row[0][0]) for row in tabs["Notes"] if row and row[0]))
 
     def test_insurers_have_an_insurers_rows(self):
         self.add("I1", scaled(insurer_facts(), 1.0, "First Mutual"), (6331, "Fire, Marine & Casualty Insurance"))

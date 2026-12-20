@@ -820,7 +820,7 @@ more than 300% of total risk-based capital), `construction` (more than 100%), `r
 noncurrent loans), `nonperforming` (noncurrent loans and foreclosed real estate more than 3% of loans and foreclosed real
 estate), `uninsured` (more than half of deposits), `brokered` (more than 10% of deposits), `loans/deposits` (more loans than
 deposits), `thin capital` (tangible equity less than 7% of tangible assets), `losing money` (a loss over the last four quarters),
-and `house prices` (house prices where its branches are have fallen over the last year; see "House prices").
+and `house prices` (house prices where it lends have fallen over the last year; see "House prices").
 Income and net charge-offs are of **the last four quarters reported**: a Call Report's are for the year to date, so they are last
 year's, plus this year's to date, less last year's to the same date. (A bank that has opened since then has its income put at a
 year's rate.)
@@ -832,8 +832,8 @@ price to tangible book: a table of `ticker`, `name`, `state`, `assets ($M)`, `ma
 %`, `return on tangible equity %`, `tangible equity/assets %`, `nonperforming %`, `reserves/noncurrent %`, `net charge-offs
 %`, `CRE/capital %`, `construction/capital %`, `uninsured deposits %`, `brokered deposits %`, `loans/deposits %`, `efficiency
 %` (noninterest expense over revenue), `house prices 1yr %`, `house prices 2yr %`,
-`house prices 3yr %` and `house price forecast %` (where the
-banks' branches are, weighted by their deposits; see "House prices"), `warnings` (how many signs) and `warning signs` (which), `book from`, `SEC` (1 if the
+`house prices 3yr %`, `house price forecast %` and
+`house prices weighted by` (where the banks lend; see "House prices"), `warnings` (how many signs) and `warning signs` (which), `book from`, `SEC` (1 if the
 company files with the SEC, so that `compare-companies` and `three-statement-model` can read its statements; 0 for a bank that
 reports only to the FDIC, found by the name Schwab gives it -- look at those with `fdic-financials` and the certificate numbers),
 `dollar volume a
@@ -891,7 +891,7 @@ code), or a metropolitan area named as Zillow names it (`"New York, NY"`). A **m
 (house-price-appreciation creds "Bergen County, NJ" "2021-11" "2026-11" :annual #t)
 ; Zillow's forecast for the next 12 months, percent (:months 1 or 3 for nearer)
 (expected-house-price-appreciation creds "Bergen County, NJ")
-; where a bank has its branches, and what house prices have done there
+; where a bank lends, and what house prices have done there
 (display-table (bank-house-prices creds 12266))
 ```
 
@@ -909,15 +909,27 @@ Every month's value: a table of `month` and `value` (dollars), for a chart or a 
 The places whose names have that in them: a table of `name`, `level`, `state` and `fips`.
 
 #### `(bank-house-prices creds bank [:database d])`
-The counties where a bank has its branches, from the FDIC's latest Summary of Deposits (June 30 of each year). `bank` is a
-certificate number, a name, a list of numbers, or the text in `small-bank-screen`'s column `certs`. A table of `county`,
-`state`, `branches`, `deposits ($M)`, `share %`, `house prices 1yr %`, `house prices 2yr %`, `house prices 3yr %` and `forecast 1yr %`, largest
-deposits first; the last row, `all`, weights the counties by deposits. These are the figures `small-bank-screen` shows.
+The counties where a bank lends, and what house prices there have done. `bank` is a certificate number, a name, a list of
+numbers, or the text in `small-bank-screen`'s column `certs`. A table of `county`, `state`, `number`, `amount ($M)`,
+`share %`, `house prices 1yr %`, `house prices 2yr %`, `house prices 3yr %`, `forecast 1yr %` and `weighted by`, largest
+first; the last row, `all`, weights the counties by dollars.
+
+**Where a bank lends** comes from the Home Mortgage Disclosure Act data ([HMDA](https://ffiec.cfpb.gov/data-browser/), in
+`lisp_hmda.py`): the mortgages the bank made in the last three years published and didn't sell, by the property's county,
+weighted by their dollars (`weighted by` is `HMDA loans`, `number` and `amount` are of loans). These are home purchase,
+refinance, home equity and multifamily loans -- not other commercial real estate, construction lending to builders, or
+business loans. A bank with fewer than 25 such loans, or that doesn't file (the smallest, and those with no office in a
+metropolitan area), is weighted by the deposits of its branches instead, from the FDIC's latest Summary of Deposits
+(`weighted by` is `branches`). A bank is found in HMDA by its Federal Reserve number, in the newest list of filers the
+FFIEC publishes (2023), so one that began filing since is weighted by branches.
+
+**Where else these show:** `small-bank-screen` has them for every bank it lists; `compare-companies` has rows for them, with
+a median, when the companies are banks; and a bank's `three-statement-model` lists them at the foot of its Valuation tab, with
+its ten largest counties. They don't enter any value.
 
 **What it does and doesn't say.** Falling house prices weaken the collateral behind a bank's loans, so they are a warning sign.
-Rising fast is not the same as safe: Nevada's and Arizona's banks were in the fastest rising markets before 2008. Branch
-deposits show where a bank gathers money, which for a small bank is usually near where it lends, but some banks book deposits
-at the head office or lend far away, so look at the loans too. Connecticut's figures are approximate (the FDIC uses its new
+Rising fast is not the same as safe: Nevada's and Arizona's banks were in the fastest rising markets before 2008. A bank
+whose loans are mostly commercial has few mortgages, so HMDA may say little about where its money is. Connecticut's figures are approximate (the FDIC uses its new
 planning regions, and Zillow the old counties). Zillow has no house prices for Puerto Rico.
 
 #### `(housing-database creds)`
@@ -3969,6 +3981,7 @@ raw material, not its financing, so free cash flow to the firm means nothing for
 A forecast of less than a year (three quarters) is too short to value a company by, and has none.
 
 #### Valuation of a bank or an insurer: the Valuation tab
+A bank's Valuation tab ends with what house prices have done, and Zillow forecasts, where it lends ("House prices").
 
 (In `lisp_financial_equity_valuation.py`.) What a bank's shareholders own is its **tangible common equity**, and an insurer's its
 **tangible book value** (equity less goodwill and intangibles); what they are paid for is earning more on it than it costs them.
@@ -4531,6 +4544,9 @@ several percent above its last price, and the size says how few shares that ask 
 empty cells, and is valued at its last price; the Notes tab says which. If you gave `:prices`, the valuation is at those, with
 the quotes above for comparison. You need to be signed in to Schwab (`schwab-login`): if you aren't, a line printed says
 there are no quotes, and the sheet is made without them. The sheet doesn't update itself: run it again for new quotes.
+
+**For banks,** rows near the bottom have what house prices have done over 1, 2 and 3 years, and Zillow's forecast, where each
+bank lends ("House prices"), with their median.
 
 **The valuation rows,** at the bottom of the sheet, are formulas of the rows above them, so a price or a share count can be
 changed and everything follows. What a company earns, sells, and pays out is of **the last four quarters it has reported**,

@@ -31,6 +31,7 @@ either side: the two numbers the value depends on most.
 """
 
 import lisp_financial_dcf as dcf
+import lisp_house_prices
 import lisp_financial_model as model
 
 INCOME, BALANCE, ASSUMPTIONS, DCF = model.INCOME, model.BALANCE, model.ASSUMPTIONS, model.DCF
@@ -255,6 +256,44 @@ class BankValuation(ExcessReturnValuation):
     RAW_MATERIAL = "A bank's debt and deposits are its raw material, not its financing"
 
 
+    def add_rows(self):
+        super().add_rows()
+        self.add_house_prices()
+
+    def add_house_prices(self):
+        """What house prices have done, and are forecast to do, where the bank lends: the whole of it, weighted by the dollars, and its largest
+        counties. Falling prices weaken what stands behind its mortgages; the valuation above doesn't use them."""
+        report = self.model.lending_report
+        if report is None:
+            return
+        self.blank()
+        self.section("house-prices-header", "House prices where it lends (%s), to %s" % (report.years, report.latest))
+        for years in lisp_house_prices.BANK_YEARS:
+            self.add("house-prices-%dyr" % years, "Change in house prices over %d year%s, weighted by dollars" % (years, "s" if years > 1 else ""),
+                     self.one(self.fraction(report.overall.changes.get(years)), "percent"))
+        self.add("house-price-forecast", "Zillow's forecast of the change over the next year",
+                 self.one(self.fraction(report.overall.forecast), "percent"))
+        self.add("house-price-counties", "County",
+                 self.across(["Share of the dollars"] + ["%d year%s" % (y, "s" if y > 1 else "") for y in lisp_house_prices.BANK_YEARS]
+                             + ["Next year (forecast)"]), ("bold",))
+        for number, county in enumerate(report.rows[:HOUSE_PRICE_COUNTIES]):
+            values = [county.share / 100 if county.share is not None else ""]
+            values += [self.fraction(county.changes.get(years)) for years in lisp_house_prices.BANK_YEARS]
+            values += [self.fraction(county.forecast)]
+            self.add("house-price-county-%d" % number, "%s, %s" % (county.county, county.state), self.across(values, "percent"))
+
+    @staticmethod
+    def fraction(percent):
+        """A percent as a fraction, for a cell in percent format; "" where not known."""
+        return "" if percent is None else percent / 100
+
+    def across(self, values, number_format=None):
+        """Cells in the columns from B on."""
+        def cells():
+            return {i + 1: self.styled(value, number_format) for i, value in enumerate(values)}
+        return cells
+
+
 class InsurerValuation(ExcessReturnValuation):
     """An insurer's: on its tangible book value, and its net income."""
 
@@ -265,6 +304,9 @@ class InsurerValuation(ExcessReturnValuation):
     WHAT_IT_OWNS = ("its tangible book value (equity less goodwill and intangibles, under the Balance Sheet) and its "
                     "net income")
     RAW_MATERIAL = "An insurer's reserves and float are its raw material, not its financing"
+
+
+HOUSE_PRICE_COUNTIES = 10               # the counties listed on a bank's Valuation tab
 
 
 def valuation_notes(the_model, kind):
@@ -283,4 +325,13 @@ def valuation_notes(the_model, kind):
         notes.append("The share price was not given (:price), so the value is not compared with it.")
     if the_model.sensitivity:
         notes.append("The Sensitivity tab runs this valuation many times with random values for the inputs you choose (beta, the risk premium, terminal growth, the return after the forecast, and the main assumptions to start with): each Low, Average, High and distribution (explained on the Distributions tab) is yours to change, inputs can be correlated, and the outputs recorded are the Valuation tab's results. It needs the macro on the Sensitivity Macro tab, installed once through Extensions > Apps Script.")
+    report = getattr(the_model, "lending_report", None)                    # (a bank's: see BankValuation.add_house_prices)
+    if report is not None:
+        weights = ("its mortgages there that it made and didn't sell (HMDA)" if report.source == lisp_house_prices.LOANS
+                   else "its branches' deposits there (it has too few HMDA mortgages to go by)")
+        notes.append("The house prices at the foot of the tab are Zillow's Home Value Index in the counties where the bank lends, weighted by the "
+                     "dollars of %s: %s. The forecast is Zillow's for each county's metropolitan area (none for a county outside one). They don't "
+                     "enter the value: falling prices are a reason to look harder at the loan losses assumed." % (weights, report.years))
+    elif getattr(the_model, "lending_note", ""):
+        notes.append(the_model.lending_note)
     return notes

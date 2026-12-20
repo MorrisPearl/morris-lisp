@@ -41,6 +41,7 @@ borrowings are repurchase agreements, short-term borrowings and long-term debt.
 
 import lisp_sec
 import lisp_financial_equity_valuation as equity_valuation
+import lisp_house_prices
 import lisp_financial_credit as credit
 import lisp_financial_model as model
 
@@ -285,6 +286,8 @@ class BankModel(model.Model):
     """The model of a bank: the same tabs as an ordinary company's, with a bank's lines."""
 
     valuation_tab_name = equity_valuation.TAB_NAME    # (not a DCF: see lisp_financial_equity_valuation.py)
+    lending_report = None               # house prices where the bank lends (lisp_house_prices.LendingReport), for the Valuation tab
+    lending_note = ""                   # or why there are none
 
 
     def quality_layout(self):
@@ -706,6 +709,10 @@ class BankModel(model.Model):
             "Other assets (trading assets, premises, goodwill, and the rest) and other liabilities stay as they were." +
             ("" if self.loan_book else " Regulatory capital ratios need risk-weighted assets, which the SEC's facts do not give (the FDIC's Call Reports do: see :fdic)."),
         ]
+
+    def find_house_prices(self, credentials_path, fdic_certs, who):
+        self.lending_report, self.lending_note = lisp_house_prices.report_for_company(
+            credentials_path, self.company_name, self.ticker, fdic_certs, who)
 
     def valuation_sheet(self):
         return equity_valuation.BankValuation(self).sheet()

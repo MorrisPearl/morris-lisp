@@ -53,6 +53,7 @@ HOW THE CODE IS ORGANIZED
     lisp_sec_filings.py   sec-filings, sec-filing-text, text-tone (what companies write in their filings, and its tone)
     lisp_sec_insiders.py  sec-insider-trades (what officers, directors, and large owners bought and sold: Form 4)
     lisp_fdic.py          fdic-balance-sheet, fdic-financials, fdic-loan-losses, fdic-get, ... (bank data from the FDIC)
+    lisp_hmda.py          where banks' mortgages are (the HMDA data), for lisp_house_prices.py
     lisp_house_prices.py  house-price-appreciation, expected-house-price-appreciation, bank-house-prices (Zillow, on Cloudflare)
     lisp_bank_screen.py   small-bank-screen, mutual-banks (small banks whose stock trades, by price to tangible book; mutual banks)
     lisp_company_screen.py  company-screen, rank-in-groups (every company whose stock trades, with its price, ratios, and ranks in its industry)

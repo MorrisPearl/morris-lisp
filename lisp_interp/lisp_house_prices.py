@@ -15,16 +15,19 @@ The value is the typical home's (all homes, the middle third of the market, smoo
 so the whole history is as of the last load. Its forecasts are only of the United States and of metropolitan areas: a county's is its metropolitan
 area's, and a state has none.
 
-A bank's branches and their deposits are the FDIC's Summary of Deposits (as of June 30 of each year). A bank's house prices are those of the counties its
-branches are in, each county weighted by the deposits of the bank's branches there. That is where the bank gathers deposits, which for a small bank is
-near where it lends, but not for every bank (deposits booked at the head office, loans made far away).
+A bank's house prices are those of the counties it lends in, from the mortgages in the Home Mortgage Disclosure Act data (lisp_hmda.py), each county
+weighted by the dollars of the loans the bank made there in the last three years and kept. For a bank with fewer than MINIMUM_LOANS such loans (or one
+that doesn't file), they are those of the counties its branches are in, weighted by the deposits of the branches (the FDIC's Summary of Deposits, June 30
+of each year): where it gathers money, which for a small bank is near where it lends, but not for every bank.
 """
 
+import concurrent.futures
 import datetime
 import sqlite3
 
 import lisp_cloud_database
 import lisp_fdic
+import lisp_hmda
 from lisp_core import LispDate, LispError, NIL, Pair, keyword_options, pairs_to_list
 from lisp_tables import table_from_tuples
 
@@ -37,7 +40,10 @@ STATE_DIGITS = 2
 THOUSAND = 1000                         # the FDIC gives deposits in thousands of dollars
 MILLION = 1e6
 BANKS_PER_REQUEST = 50                  # how many certificate numbers one request to the FDIC names
-BRANCH_FIELDS = "CERT,STCNTYBR,DEPSUMBR,YEAR"
+BRANCH_FIELDS = "CERT,RSSDID,STCNTYBR,DEPSUMBR,YEAR"
+MINIMUM_LOANS = 25                      # fewer HMDA loans than this, and a bank's branches are used
+DOWNLOADS_AT_ONCE = 6                   # of HMDA loans
+LOANS, BRANCHES = "HMDA loans", "branches"
 NATIONAL_NAMES = ("us", "usa", "united states")
 
 # Connecticut replaced its counties with planning regions, which the FDIC uses; Zillow still has the counties. Each region is given the county that
@@ -263,7 +269,7 @@ def latest_deposit_year(credentials_path, who):
 
 def branches(credentials_path, certs, who):
     """The branches of the banks with these certificate numbers (None: every bank's), from the latest Summary of Deposits: (year, [(cert, county FIPS
-    code, deposits in dollars)])."""
+    code, deposits in dollars)], {cert: RSSD number})."""
     year = latest_deposit_year(credentials_path, who)
     if certs is None:
         filters = ["YEAR:%d" % year]
@@ -271,13 +277,15 @@ def branches(credentials_path, certs, who):
         certs = sorted(certs)
         filters = ["CERT:(%s) AND YEAR:%d" % (" OR ".join(str(c) for c in certs[start:start + BANKS_PER_REQUEST]), year)
                    for start in range(0, len(certs), BANKS_PER_REQUEST)]
-    found = []
+    found, numbers = [], {}
     for wanted in filters:
         for record in lisp_fdic.fdic_records(credentials_path, "sod", {"filters": wanted, "fields": BRANCH_FIELDS}, who):
+            if record.get("RSSDID") not in (None, ""):
+                numbers[int(record["CERT"])] = int(record["RSSDID"])
             if record.get("STCNTYBR") not in (None, ""):
                 county = "%05d" % int(record["STCNTYBR"])
                 found.append((int(record["CERT"]), CONNECTICUT_REGIONS.get(county, county), THOUSAND * (record.get("DEPSUMBR") or 0)))
-    return year, found
+    return year, found, numbers
 
 
 def deposits_by_county(found, certs):
@@ -290,18 +298,75 @@ def deposits_by_county(found, certs):
     return counties
 
 
+class Lending:
+    """Where a bank does business: counties {FIPS: (number, dollars)}, and source, what they are of (LOANS or BRANCHES)."""
+
+    def __init__(self, counties, source):
+        self.counties, self.source = counties, source
+
+
+class BankLocations:
+    """Where banks lend (HMDA) or else have branches, for the banks with certificate numbers certs (None: every bank). lending(certs) is that of the
+    banks of one company."""
+
+    def __init__(self, credentials_path, certs, who):
+        self.who = who
+        self.deposit_year, self.branches, self.rssd = branches(credentials_path, certs, who)
+        self.by_cert = {}
+        for branch in self.branches:
+            self.by_cert.setdefault(branch[0], []).append(branch)
+        try:
+            self.lenders = lisp_hmda.lenders_by_rssd(who)
+            self.loan_year = lisp_hmda.latest_year(who)
+        except LispError as problem:
+            print("%s: no HMDA data, so house prices are weighted by branches. (%s)" % (who, problem))
+            self.lenders, self.loan_year = {}, None
+        self.loans = {}                 # {lei: {county: (loans, dollars)}}, as downloaded
+
+    def leis(self, certs):
+        return sorted({lei for cert in certs for lei in self.lenders.get(self.rssd.get(cert), ())})
+
+    def download(self, companies):
+        """Get the loans of every lender of these companies (each a set of certificate numbers), several at a time."""
+        wanted = sorted({lei for certs in companies for lei in self.leis(certs)} - set(self.loans))
+        with concurrent.futures.ThreadPoolExecutor(DOWNLOADS_AT_ONCE) as pool:
+            jobs = {lei: pool.submit(lisp_hmda.loans_by_county, lei, self.loan_year, self.who) for lei in wanted}
+        for lei, job in jobs.items():
+            try:
+                self.loans[lei] = job.result()
+            except LispError as problem:
+                print("%s: no HMDA loans for %s. (%s)" % (self.who, lei, problem))
+                self.loans[lei] = {}
+
+    def lending(self, certs):
+        """The Lending of the banks of one company: its HMDA loans if there are MINIMUM_LOANS of them, or else its branches."""
+        self.download([certs])
+        counties = {}
+        for lei in self.leis(certs):
+            for county, (count, amount) in self.loans[lei].items():
+                county = CONNECTICUT_REGIONS.get(county, county)
+                before = counties.get(county, (0, 0.0))
+                counties[county] = (before[0] + count, before[1] + amount)
+        if sum(count for count, _ in counties.values()) >= MINIMUM_LOANS:
+            return Lending(counties, LOANS)
+        theirs = [branch for cert in certs for branch in self.by_cert.get(cert, [])]
+        return Lending(deposits_by_county(theirs, set(certs)), BRANCHES)
+
+
 def weighted(counties, value_of):
-    """The average of value_of(county) over the counties, weighted by deposits, over those that have one; None if none has."""
+    """The average of value_of(county) over the counties, weighted by their dollars, over those that have one; None if none has."""
     known = [(deposits, value_of(county)) for county, (_, deposits) in counties.items() if value_of(county) is not None and deposits > 0]
     total = sum(deposits for deposits, _ in known)
     return sum(deposits * value for deposits, value in known) / total if total else None
 
 
 class BankPrices:
-    """The house prices where a bank (or holding company) has its branches: changes {years: percent} and forecast (percent), weighted by deposits
-    (None where not known)."""
+    """The house prices where a bank (or holding company) does business (a Lending): changes {years: percent} and forecast (percent), weighted by
+    dollars (None where not known), and source (LOANS or BRANCHES)."""
 
-    def __init__(self, counties, prices):
+    def __init__(self, lending, prices):
+        counties = lending.counties
+        self.lending, self.source = lending, lending.source
         self.changes = {years: weighted(counties, lambda county: prices.changes.get(county, {}).get(years)) for years in BANK_YEARS}
         self.forecast = weighted(counties, prices.forecast.get)
 
@@ -319,32 +384,85 @@ def rounded(value):
     return None if value is None else round(value, 2)
 
 
-BANK_COLUMNS = ["county", "state", "branches", "deposits ($M)", "share %", "house prices 1yr %", "house prices 2yr %", "house prices 3yr %", "forecast 1yr %"]
+BANK_COLUMNS = (["county", "state", "number", "amount ($M)", "share %"] + ["house prices %dyr %%" % years for years in BANK_YEARS]
+                + ["forecast 1yr %", "weighted by"])
+
+
+class CountyRow:
+    """One county of a bank's (or, the last, all of them together): its number of loans or branches, their dollars, share of the whole (percent),
+    changes {years: percent} and forecast (percent)."""
+
+    def __init__(self, county, state, number, amount, share, changes, forecast):
+        self.county, self.state, self.number, self.amount, self.share = county, state, number, amount, share
+        self.changes, self.forecast = changes, forecast
+
+
+class LendingReport:
+    """A company's house prices for a report: source, the county rows (largest first), the row of all of them (overall), and years, what the
+    loans or deposits are of."""
+
+    def __init__(self, locations, certs, prices):
+        lending = locations.lending(certs)
+        if not lending.counties:
+            raise LispError("%s: found no loans or branches for %s" % (locations.who, ", ".join(str(c) for c in sorted(certs))))
+        self.source = lending.source
+        self.years = ("loans made %d-%d and kept" % (locations.loan_year - lisp_hmda.LOAN_YEARS + 1, locations.loan_year)
+                      if self.source == LOANS else "deposits at June 30, %d" % locations.deposit_year)
+        total = sum(amount for _, amount in lending.counties.values())
+        self.rows = []
+        for county, (number, amount) in sorted(lending.counties.items(), key=lambda item: -item[1][1]):
+            name, state = prices.names.get(county, ("county " + county, ""))
+            self.rows.append(CountyRow(name, state, number, amount, 100 * amount / total if total else None,
+                                       prices.changes.get(county, {}), prices.forecast.get(county)))
+        overall = BankPrices(lending, prices)
+        self.overall = CountyRow("all", "", sum(n for n, _ in lending.counties.values()), total, 100.0 if total else None,
+                                 overall.changes, overall.forecast)
+        self.latest = prices.latest
+
+
+def lending_report(credentials_path, certs, who, given=None):
+    """The LendingReport of the banks with these certificate numbers."""
+    database = housing_database(credentials_path, who, given)
+    prices = CountyPrices(database, who)
+    return LendingReport(BankLocations(credentials_path, certs, who), certs, prices)
+
+
+def company_certs(credentials_path, name, ticker, certs, who):
+    """The certificate numbers of a company's banks: those given (of a bank read from the FDIC), or else those of the FDIC's holding company of
+    this name, or else those small-bank-screen finds for the ticker."""
+    if certs:
+        return set(certs)
+    found = lisp_fdic.banks_of_company(credentials_path, name, who)
+    if not found:
+        import lisp_fdic_facts
+        found, _ = lisp_fdic_facts.banks_of(credentials_path, ticker, who)
+    return {cert for cert, _ in found}
+
+
+def report_for_company(credentials_path, name, ticker, certs, who):
+    """(LendingReport, "") for a bank in a report (three-statement-model, compare-companies), or (None, why not): a report is made without
+    house prices rather than not at all."""
+    try:
+        database = housing_database(credentials_path, who)
+        prices = CountyPrices(database, who)
+        certs = company_certs(credentials_path, name, ticker, certs, who)
+        return LendingReport(BankLocations(credentials_path, certs, who), certs, prices), ""
+    except LispError as problem:
+        return None, "No house prices for %s: %s" % (ticker, str(problem).split(": ", 1)[-1])
 
 
 def bank_house_prices(credentials_path, bank, *options):
-    """(bank-house-prices creds bank [:database d]) -- the counties where a bank has its branches (a certificate number, a name, or several numbers as
-    in small-bank-screen's column certs), with its deposits there and their share, and what house prices there have done over 1, 2 and 3 years and are
-    forecast (the county's metropolitan area) to do in the next, largest deposits first. The last row is all of them, weighted by deposits."""
+    """(bank-house-prices creds bank [:database d]) -- the counties where a bank (a certificate number, a name, or several numbers as in
+    small-bank-screen's column certs) lends -- or, without HMDA loans, has branches -- with the number and dollars of its loans (or branches and
+    deposits) there, their share, and what house prices there have done over 1, 2 and 3 years and are forecast (the county's metropolitan area) to do
+    in the next, largest first. The last row is all of them, weighted by dollars."""
     who = "bank-house-prices"
     given = keyword_options(options, ("database",), who)
-    database = housing_database(credentials_path, who, given.get("database"))
     certs = bank_certs(credentials_path, bank, who)
-    year, found = branches(credentials_path, certs, who)
-    counties = deposits_by_county(found, certs)
-    if not counties:
-        raise LispError("%s: the FDIC's %d Summary of Deposits has no branches for %s" % (who, year, ", ".join(str(c) for c in sorted(certs))))
-    prices = CountyPrices(database, who)
-    total = sum(deposits for _, deposits in counties.values())
-    rows = []
-    for county, (count, deposits) in sorted(counties.items(), key=lambda item: -item[1][1]):
-        name, state = prices.names.get(county, ("county " + county, ""))
-        changes = prices.changes.get(county, {})
-        rows.append((name, state, count, round(deposits / MILLION, 1), rounded(100 * deposits / total) if total else None,
-                     rounded(changes.get(1)), rounded(changes.get(2)), rounded(changes.get(3)), rounded(prices.forecast.get(county))))
-    overall = BankPrices(counties, prices)
-    rows.append(("all", "", sum(c for c, _ in counties.values()), round(total / MILLION, 1), 100.0 if total else None,
-                 rounded(overall.changes[1]), rounded(overall.changes[2]), rounded(overall.changes[3]), rounded(overall.forecast)))
+    report = lending_report(credentials_path, certs, who, given.get("database"))
+    rows = [(row.county, row.state, row.number, round(row.amount / MILLION, 1), rounded(row.share),
+             *(rounded(row.changes.get(years)) for years in BANK_YEARS), rounded(row.forecast), report.source)
+            for row in report.rows + [report.overall]]
     return table_from_tuples(rows, BANK_COLUMNS)
 
 

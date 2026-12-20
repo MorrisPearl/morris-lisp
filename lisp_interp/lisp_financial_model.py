@@ -1033,6 +1033,9 @@ class Model:
         import lisp_financial_quality
         return lisp_financial_quality.notes(self) + [""]
 
+    def find_house_prices(self, credentials_path, fdic_certs, who):
+        """For the Valuation tab of a company that lends on houses: a bank's (lisp_financial_bank.py) gets them."""
+
     def valuation_notes(self):
         """The Notes tab's section on the DCF tab, or why there is none."""
         if self.has_valuation_tab():
@@ -1512,6 +1515,7 @@ def three_statement_model(credentials_path, company, *options):
         """The spreadsheet of the model: its notes, its options, its address."""
         model.kind_note = (data.note + " " + model.kind_note + " " + kind_note).strip()
         model.statements_source = "fdic" if data.fdic_certs else "sec"
+        model.find_house_prices(credentials_path, data.fdic_certs, who)
         model.sensitivity = options.get("sensitivity", True) is not False
         model.share_volatility = volatility
         title = options.get("title") or "%s %s model" % (model.company_name, period)

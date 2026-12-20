@@ -175,6 +175,11 @@ def insurer_facts(**options):
 REAL_COMPANY_INDUSTRY = fm.company_industry          # (the tests of the choice of kind replace it)
 
 
+import types
+
+import lisp_house_prices
+
+
 def build(facts, kind, period="annual", history=3, forecast=3):
     return fm.build_model(facts, "ABC", period, history, forecast, "test", None, kind)
 
@@ -677,3 +682,25 @@ class TestNamedAssumptionsInEveryKind(LispTestCase):
     def test_an_asset_manager(self):
         import test_financial_asset_manager
         self.check(test_financial_asset_manager.build())
+
+
+class TestHousePricesOnTheValuationTab(ModelTestCase):
+
+    def test_the_banks_house_prices_and_its_counties_are_at_the_foot(self):
+        model = build(bank_facts(), "bank")
+        county = lisp_house_prices.CountyRow("Bergen County", "NJ", 30, 9e6, 90.0, {1: 5.0, 2: 12.5}, 2.0)
+        overall = lisp_house_prices.CountyRow("all", "", 40, 1e7, 100.0, {1: 3.5, 2: 9.5, 3: -1.0}, None)
+        model.lending_report = types.SimpleNamespace(source="HMDA loans", years="loans made 2023-2025 and kept", latest="2026-11",
+                                                     rows=[county], overall=overall)
+        self.use(model)
+        cells = {sheet["name"]: sheet["cells"] for sheet in model.sheets()}["Valuation"]
+        rows = {row[0][0]: number for number, row in enumerate(cells) if row and row[0] and row[0][0]}
+        one = rows["Change in house prices over 1 year, weighted by dollars"]
+        self.assertAlmostEqual(self.sheets.value("Valuation", one, 1), 0.035)
+        self.assertAlmostEqual(self.sheets.value("Valuation", rows["Change in house prices over 3 years, weighted by dollars"], 1), -0.01)
+        self.assertEqual(self.sheets.value("Valuation", rows["Zillow's forecast of the change over the next year"], 1), "")
+        bergen = rows["Bergen County, NJ"]
+        self.assertAlmostEqual(self.sheets.value("Valuation", bergen, 1), 0.9)
+        self.assertAlmostEqual(self.sheets.value("Valuation", bergen, 3), 0.125)
+        self.assertAlmostEqual(self.sheets.value("Valuation", bergen, 5), 0.02)
+        self.assertTrue(any("HMDA" in str(line) for line in model.sources_for_notes()))
