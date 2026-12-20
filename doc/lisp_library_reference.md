@@ -40,7 +40,9 @@ that use all this are described in
   - [Small banks whose stock trades](#small-banks-whose-stock-trades)
   - [House prices](#house-prices)
   - [Jobs and unemployment](#jobs-and-unemployment)
+  - [Mortgage delinquency](#mortgage-delinquency)
   - [Do they foretell how banks do?](#do-they-foretell-how-banks-do)
+  - [Which banks get bought?](#which-banks-get-bought)
   - [Where a company's stores are](#where-a-companys-stores-are)
   - [Do they foretell how chains of stores do?](#do-they-foretell-how-chains-of-stores-do)
   - [Holding companies' reports to the Federal Reserve](#holding-companies-reports-to-the-federal-reserve)
@@ -974,6 +976,47 @@ These also show on a bank's Valuation tab (`three-statement-model`) and as rows 
 #### `(economy-database creds)`
 The database itself, for `sqlite-open`: the tables `places`, `jobs` and `labor`.
 
+### Mortgage delinquency
+
+(In `lisp_mortgage_delinquency.py`.) The CFPB's [Mortgage Performance Trends](https://www.consumerfinance.gov/data-research/mortgage-performance-trends/):
+the percent of mortgages 30 to 89 days late, and 90 or more days late, every month from January 2008, for the United States,
+every state, about 310 metropolitan areas, the rural part of each state, and about 510 of the larger counties. They are drawn
+from the National Mortgage Database, a 5% sample of all mortgages, so a small county's figure moves about from month to month.
+The CFPB updates its files every three months or so, about six months after their last month; they are downloaded straight from
+the CFPB (no key needed) and kept for a week.
+
+A **place** is `"US"`, a state (`"NJ"` or `"New Jersey"`), a county (`"Bergen County, NJ"` or its 5 digit FIPS code), or a
+metropolitan area as the Census Bureau names it (`"New York-Newark-Jersey City, NY-NJ"`) or its 5 digit CBSA code. **A county
+the CFPB has no figures for** is given its metropolitan area's; one outside any metropolitan area the CFPB has, the rural part
+of its state; or else its state's. A line (or the column `figures of`) says whose figures they are. Which counties are in which
+metropolitan area is the Census Bureau's list of July 2023; a county outside every metropolitan and micropolitan area is found
+by its FIPS code, not its name.
+
+<!-- not run by the tests: they download the CFPB's files -->
+```lisp
+(display-table (mortgage-delinquency "Bergen County, NJ" :from "2024-01"))
+(display-table (mortgage-delinquency-places "sussex"))
+; where a bank lends, and how many mortgages there are late
+(display-table (bank-mortgage-delinquency creds 12266))
+```
+
+#### `(mortgage-delinquency place [:from "2020-01"])`
+A table of `month`, `30-89 days late %` and `90+ days late %`, from January 2008 or the month `:from` gives.
+
+#### `(mortgage-delinquency-places "part of a name")`
+The places whose names have that in them: a table of `place`, `level` (`US`, `state`, `metro`, `nonmetro`, `county`), `code`,
+and `figures of` (whose figures a county without its own is given).
+
+#### `(bank-mortgage-delinquency creds bank)`
+The counties where a bank lends, chosen and weighted as `bank-house-prices` does (its HMDA mortgages, or else its branches'
+deposits), with `30-89 days late %` and `90+ days late %` in the latest month, `90+ change 1yr` (points, against the same
+month a year before), `figures of` and `weighted by`, largest first; the last row, `all`, weights the counties by dollars.
+
+**What it does and doesn't say.** These are all mortgages where the bank lends, not the bank's own: the bank's own noncurrent
+loans are in its Call Report (`fdic-ratios`). They say how the borrowers around it are doing, and so how its own may do -- the
+90 days late figure for the whole country rose from 1.6% in January 2008 to 4.9% in January 2010 (it was 1.1% in March 2026).
+They are only home mortgages, not commercial real estate or business loans. And they come six months late.
+
 ### Do they foretell how banks do?
 
 (In `lisp_bank_backtest.py`.) For each year from 2001, what was known at its end about jobs, unemployment and house prices where
@@ -1021,6 +1064,86 @@ charge-off rate was 0.37% and return on assets 0.99%):
 * **Read with care.** The figures are those of the latest revision, not those first published. A bank that failed or merged
   has no later results (failures have a row of their own, where the signals added little). The weights are branches' deposits
   (HMDA's loans reach back only to 2018). Twenty-four years, with one great housing bust among them, are few.
+
+### Which banks get bought?
+
+(In `lisp_bank_takeover.py`.) A model of which banking companies are bought, learned from the FDIC's record of every bank merger
+(its `history` dataset) and every bank's year-end Call Report since 2000; a backtest of it; and a screen of the small banks whose
+stock trades, by their chance of being bought. A company bought is usually paid a premium over its share price, so a bank more
+likely than others to be bought may be worth more than its price -- if the price doesn't already say so.
+
+<!-- not run by the tests: they need the FDIC -->
+```lisp
+(display-table (bank-takeover-model creds))        ; what goes with being bought
+(display-table (bank-takeover-backtest creds))     ; how well it would have picked them, year by year
+(display-table (bank-takeover-screen creds))       ; today's small banks whose stock trades, most likely first
+(display-table (bank-takeover-screen creds :states '("PA" "NJ") :most-assets 1e9))
+```
+
+The first run downloads 27 years of Call Reports, about two minutes; after that the FDIC's answers are kept for 12 hours and the
+model's data for the session.
+
+**A banking company** is a holding company's banks together (a bank without one is a company of its own), as in
+`small-bank-screen`; its main bank is its largest. **It is bought** if its main bank is merged into a bank outside the company
+(the FDIC's event 223, "merger without assistance", dated when it takes effect), or if its main bank's top holding company
+changes to one that already owned another bank (a company bought and its bank kept as it was; dated June 30 of the year the
+change first shows at a year end). Mergers inside a company, failures, and banks that just close are not takeovers.
+
+**Timing.** December's Call Reports are out by about March, and a bank merger takes effect about six months after it is
+announced. So the model, from the Call Report of December of year t, looks for takeovers that take effect from October 1 of
+t+1 to September 30 of t+3: about two years of announcements after the data was out. A company bought between January and
+September of t+1 was probably announced already, so it is left out of year t. A year's outcome is known three year ends later.
+
+**The measures**, each of December of year t (the FDIC's ratios averaged over a company's banks, weighted by their assets; each
+continuous one pulled in to its year's 1st and 99th percentiles): log assets and its square, equity/assets, return on assets,
+the efficiency ratio, loans/deposits, noncurrent loans, asset growth over the year, uninsured deposits, log of the number of
+offices, the main bank's age, whether it is a mutual, a Subchapter S company, has a holding company, or a holding company with
+several banks; whether its main bank turned from a mutual into a stock bank less than three years before (the regulators
+usually don't let one be bought for three years) or three or more years before (seen since 2000); and the percent of its state's
+companies bought in the two years to December t (a wave of mergers in a state).
+
+#### `(bank-takeover-model creds [:first-year 2000 :last-year y :least-assets 5e7 :most-assets 1e10])`
+The model -- a logistic regression -- fit to every year whose outcome is known. A row for each measure: its `coefficient`, `z`
+(allowing for one company's years being alike), and `odds x per sd`, how many times the odds of being bought are for one
+standard deviation more of it (for a yes-or-no measure, for having it). The first row is the share bought and the number of
+company-years. The sizes are of a company's banks' assets, in dollars.
+
+#### `(bank-takeover-backtest creds [the same options])`
+Walk forward: each year's companies ranked by the model fit only to the years whose outcomes were known by then (t-3 and
+before). A row for each year: `companies`, `bought`, `share bought %`, the `top tenth` by the model and how many of them were
+bought, their share, `lift` (that share over the share of all) and `AUC` (the chance a company bought was ranked above one not
+bought; 0.5 is no better than chance). The last row is all the years together.
+
+#### `(bank-takeover-screen creds [:least-assets 5e7 :most-assets 2e9 :states s :all #f :quotes #t :database d])`
+The holding companies of small banks whose stock trades (tickers found as `small-bank-screen` finds them), most likely to be
+bought first, by the model fit to every year whose outcome is known and applied to the latest Call Reports: `ticker`, `name`,
+`state`, `assets ($M)`, `chance bought 2yr %`, `rank` (among all the companies of that size, ticker or not), `price`,
+`price/tangible book`, `market cap ($M)`, `return on assets %`, `efficiency ratio %`, `equity/assets %`, `age (years)`,
+`converted` (the year its main bank became a stock bank, if since 2000), `report date` and `certs`. `:all #t` keeps those with
+no ticker too; `:states`, `:quotes` and `:database` are as in `small-bank-screen`.
+
+#### `(bank-takeover-panel creds [the same options])`
+The data itself: a row for each company and year, with its measures, `bought` (1, 0, or empty while not known or already being
+bought) and `bought on`.
+
+**What the backtest found** (run December 2026: companies of $50 million to $10 billion, 2002-2022, about 5,200 a year; 4.7%
+bought in each two-year window, 83% of them by a merger and 17% by a change of holding company):
+
+| tested on | companies | bought | top tenth bought | lift | AUC |
+|---|---|---|---|---|---|
+| 2007-2022, each year's model fit to the years before | 80,413 | 4.4% | 8.7% | 2.0 | 0.59 (0.55 to 0.67 in single years) |
+
+* **What goes with being bought** (odds for one standard deviation more): a higher efficiency ratio, that is higher costs (1.21);
+  slower growth (0.83 for faster); being younger (0.74 for older); less equity (0.93); fewer noncurrent loans (0.89); more
+  offices (1.10); and a wave of takeovers in the state (1.13). Mutuals (0.28), Subchapter S companies (0.66) and holding
+  companies with several banks (0.62) are bought less; thrifts that became stock banks three or more years before, more (1.43),
+  and less in their first three years (0.60). The middle sizes are bought most.
+* **The lift is steady**: the top tenth was bought about twice as often as all companies in every year from 2007, in the
+  housing bust (when few were bought) and after.
+* **Read with care.** It picks companies twice as likely as others to be bought, not ones likely to be: even in the top tenth
+  about nine in ten were not bought within two years. The model doesn't know which deals are already announced (a company
+  being bought still shows, at a price near the deal's), the managers' ages or plans, or what was paid. Whether a higher chance
+  of being bought is worth buying depends on the price: the backtest is of takeovers, not of share prices.
 
 ### Where a company's stores are
 

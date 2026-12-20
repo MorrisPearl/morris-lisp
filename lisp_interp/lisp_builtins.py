@@ -62,6 +62,8 @@ import lisp_local_economy
 import lisp_bank_backtest
 import lisp_sec_locations
 import lisp_store_backtest
+import lisp_mortgage_delinquency
+import lisp_bank_takeover
 import lisp_company_screen
 import lisp_company_screen_history
 import lisp_delisted_stocks
@@ -2290,7 +2292,7 @@ SHARED_BUILTIN_TABLES = (
     STRUCT_BUILTINS, HASH_TABLE_BUILTINS, STRING_BUILTINS, lisp_regex.BUILTINS, VECTOR_BUILTINS, DATE_BUILTINS,
     COMMAND_LINE_BUILTINS, lisp_vector_math.BUILTINS, lisp_tables.BUILTINS, lisp_stratify.BUILTINS, lisp_explore.BUILTINS, lisp_cluster.BUILTINS,
     lisp_time_series.BUILTINS, lisp_csv.BUILTINS, lisp_regression.BUILTINS, lisp_sqlite.BUILTINS, lisp_fred.BUILTINS, lisp_nyfed.BUILTINS,
-    lisp_sec.BUILTINS, lisp_sec_filings.BUILTINS, lisp_sec_insiders.BUILTINS, lisp_fdic.BUILTINS, lisp_bank_screen.BUILTINS, lisp_house_prices.BUILTINS, lisp_local_economy.BUILTINS, lisp_bank_backtest.BUILTINS, lisp_sec_locations.BUILTINS, lisp_store_backtest.BUILTINS, lisp_company_screen.BUILTINS, lisp_company_screen_history.BUILTINS, lisp_delisted_stocks.BUILTINS, lisp_baby_bond_terms.BUILTINS, lisp_fdic_facts.BUILTINS, lisp_fed_holding.BUILTINS, lisp_census.BUILTINS, lisp_bls.BUILTINS, lisp_bea.BUILTINS,
+    lisp_sec.BUILTINS, lisp_sec_filings.BUILTINS, lisp_sec_insiders.BUILTINS, lisp_fdic.BUILTINS, lisp_bank_screen.BUILTINS, lisp_house_prices.BUILTINS, lisp_local_economy.BUILTINS, lisp_bank_backtest.BUILTINS, lisp_sec_locations.BUILTINS, lisp_store_backtest.BUILTINS, lisp_mortgage_delinquency.BUILTINS, lisp_bank_takeover.BUILTINS, lisp_company_screen.BUILTINS, lisp_company_screen_history.BUILTINS, lisp_delisted_stocks.BUILTINS, lisp_baby_bond_terms.BUILTINS, lisp_fdic_facts.BUILTINS, lisp_fed_holding.BUILTINS, lisp_census.BUILTINS, lisp_bls.BUILTINS, lisp_bea.BUILTINS,
     lisp_maps.BUILTINS, lisp_google.BUILTINS, lisp_financial_model.BUILTINS, lisp_financial_sensitivity.BUILTINS, lisp_financial_compare.BUILTINS, lisp_financial_peers.BUILTINS, lisp_schwab.BUILTINS, lisp_alpha_vantage.BUILTINS, lisp_fmp.BUILTINS, lisp_company_brief.BUILTINS, lisp_finra.BUILTINS,
     lisp_http.BUILTINS, lisp_json.BUILTINS, lisp_factors.BUILTINS,
     lisp_tastytrade.BUILTINS, lisp_futures.BUILTINS, lisp_rates.BUILTINS, lisp_term_premium.BUILTINS, lisp_simplex.BUILTINS,
