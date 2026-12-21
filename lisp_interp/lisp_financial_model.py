@@ -24,9 +24,10 @@ tabs:
                      of the forecast (lisp_financial_dcf.py); not for banks or insurers.
   Notes              how to read the sheet, and where each number came from.
 
-The statements have the same periods in the same columns, so the cell that
-is a period's revenue, in column E of the income statement, is in column E
-of the others too. Colors, as in most models: blue is a number typed in
+The Assumptions and the three statements have the same periods in the same columns, so the
+cell that is a period's revenue, in column E of the income statement, is in column E
+of the others too. Column B, between the labels and the numbers, has a sparkline of each
+line: a small chart of the periods reported (not of the forecast). Colors, as in most models: blue is a number typed in
 (reported by the company, or an assumption), black is a formula, and green
 is a link to another tab.
 
@@ -86,6 +87,7 @@ HEADER_ROWS = 5                 # title, units, period names, period ends, perio
 PERIOD_NUMBER_ROW = 5           # (the last of them: 0 in the first forecast period, 1 in the next, -1 in the last reported)
 FIRST_LINE_ROW = 7              # (row 6 is empty)
 LABEL_WIDTH = 330               # pixels
+SPARKLINE_WIDTH = 100
 PERIOD_WIDTH = 90
 MILLION = 1e6
 
@@ -96,6 +98,13 @@ MILLION = 1e6
 ASSUMPTION_NAMES = {"growth": "revenue_growth", "days": "days_in_period"}
 NAME_PREFIX = {ASSUMPTIONS: "assumption_", INCOME: "income_", BALANCE: "balance_", CASH_FLOW: "cash_flow_",
                QUALITY: "quality_", DCF: "dcf_"}
+
+# The tabs with a sparkline of each line's reported periods in column B, so that their first period is in column C (the
+# other tabs' is in column B), and the lines that have none: one that never changes, and the checks, which are always 0.
+SPARKLINE_TABS = (ASSUMPTIONS, INCOME, BALANCE, CASH_FLOW)
+SPARKLINE_COLUMN = 1            # (counted from 0: column B)
+LINES_WITHOUT_SPARKLINE = ("days", "check", "cash-check")
+SPARKLINE_OPTIONS = '{"charttype","line";"linewidth",2;"color","#1f4e79";"empty","ignore";"nan","ignore"}'
 
 NOTES_HEADINGS = ("How to read this sheet", "How the forecast works", "The Quality and Risk tab", "The DCF tab",
                   "The Valuation tab", "No DCF tab",
@@ -133,6 +142,11 @@ def column_letter(index):
         index, remainder = divmod(index - 1, 26)
         letters = chr(ord("A") + remainder) + letters
     return letters
+
+
+def period_column(tab, i):
+    """The column (counted from 0) of period i on a tab: after the labels, and the sparklines if the tab has them."""
+    return i + (SPARKLINE_COLUMN + 1 if tab in SPARKLINE_TABS else 1)
 
 
 def add_months(date, months):
@@ -493,14 +507,15 @@ class Model:
     def range_name_cells(self, tab):
         """(name, address) of each named line of a tab: the row's cell in the first forecast period."""
         layout = self.layouts[tab]
-        return [(name, "%s%d" % (column_letter(self.history_count + 1), layout.row_of[key]))
+        return [(name, "%s%d" % (column_letter(period_column(tab, self.history_count)), layout.row_of[key]))
                 for (named_tab, key), name in self.range_names.items() if named_tab == tab and key in layout.row_of]
 
-    def named_ref(self, tab, key, i, number_row=PERIOD_NUMBER_ROW):
+    def named_ref(self, tab, key, i, from_tab):
         """A line in period i, as OFFSET(its name, 0, the period number) -- the number in the period number row (row 5,
-        unless the tab keeps it elsewhere) of the column of the formula being written (self.here), less how many
-        periods before that period i is."""
-        number = "%s$%d" % (column_letter(self.here + 1), number_row)
+        unless the tab the formula is on, from_tab, keeps it elsewhere) of the column of the formula being written
+        (self.here), less how many periods before that period i is."""
+        number_row = self.period_number_row.get(from_tab, PERIOD_NUMBER_ROW)
+        number = "%s$%d" % (column_letter(period_column(from_tab, self.here)), number_row)
         if i != self.here:
             number += "%+d" % (i - self.here)
         return "OFFSET(%s,0,%s)" % (self.range_names[(tab, key)], number)
@@ -515,8 +530,8 @@ class Model:
             raise LispError("three-statement-model: no line %s on the %s tab" % (key, tab))
         own_earlier_period = tab == from_tab and key == self.here_key and i != self.here
         if not plain and self.here is not None and not own_earlier_period:
-            return self.named_ref(tab, key, i, self.period_number_row.get(from_tab, PERIOD_NUMBER_ROW))
-        address = "%s%d" % (column_letter(i + 1), layout.row_of[key])
+            return self.named_ref(tab, key, i, from_tab)
+        address = "%s%d" % (column_letter(period_column(tab, i)), layout.row_of[key])
         return address if tab == from_tab else "%s!%s" % (quoted_tab(tab), address)
 
     def refs(self, tab, from_tab):
@@ -959,26 +974,27 @@ class Model:
     def header_rows(self, layout):
         """The first five rows of a tab: title, units, the periods' labels, their ends, and their numbers (0 in the
         first forecast period, 1 in the next, and -1 in the last period reported, -2 in the one before)."""
-        return self.title_rows(layout) + self.period_rows()
+        return self.title_rows(layout) + self.period_rows(layout.name)
 
     def title_rows(self, layout):
         """The tab's title, and the units."""
-        rows = [[None] * (self.count + 1) for _ in range(2)]
-        rows[0][0] = ("%s (%s): %s" % (self.company_name, self.ticker, layout.title), ("title",))
-        rows[1][0] = (self.unit_description(), ("italic",))
-        return rows
+        return [[("%s (%s): %s" % (self.company_name, self.ticker, layout.title), ("title",))],
+                [(self.unit_description(), ("italic",))]]
 
-    def period_rows(self):
+    def period_rows(self, tab):
         """The periods' labels, their ends, and their numbers."""
-        rows = [[None] * (self.count + 1) for _ in range(3)]
+        rows = [[None] * period_column(tab, self.count) for _ in range(3)]
         rows[0][0] = ("Period", ("bold",))
         rows[1][0] = ("Period ends", ())
         rows[2][0] = ("Period number (0 is the first forecast period)", ("italic",))
+        if tab in SPARKLINE_TABS:
+            rows[0][SPARKLINE_COLUMN] = ("History", ("header",))
         for i in range(self.count):
             forecast = ("forecast",) if self.is_forecast(i) else ()
-            rows[0][i + 1] = (self.labels[i], ("header",) + forecast)
-            rows[1][i + 1] = (self.ends[i], ("date",) + forecast)
-            rows[2][i + 1] = (i - self.history_count, ("italic",) + forecast)
+            column = period_column(tab, i)
+            rows[0][column] = (self.labels[i], ("header",) + forecast)
+            rows[1][column] = (self.ends[i], ("date",) + forecast)
+            rows[2][column] = (i - self.history_count, ("italic",) + forecast)
         return rows
 
     def cell_styles(self, line, value, i):
@@ -994,11 +1010,25 @@ class Model:
         styles += [style for style in line.label_style if style in ("total", "bold", "italic")]
         return tuple(styles)
 
+    def sparkline_cell(self, layout, line, row):
+        """The cell with a small chart of a line's reported periods (the cells of `row`), or None if it has none: fewer
+        than two of them have anything in them, or the company never reported the line (all are 0), or the line isn't
+        one to chart."""
+        columns = [period_column(layout.name, i) for i in range(self.history_count)]
+        reported = [row[column][0] for column in columns if row[column] is not None]
+        if line.key in LINES_WITHOUT_SPARKLINE or len(reported) < 2 or all(value == 0 for value in reported):
+            return None
+        row_number = layout.row_of[line.key]
+        formula = "=SPARKLINE(%s%d:%s%d,%s)" % (column_letter(columns[0]), row_number, column_letter(columns[-1]), row_number,
+                                                SPARKLINE_OPTIONS)
+        return (formula, tuple(style for style in line.label_style if style == "total"))      # (a total's line above goes across)
+
     def sheet_cells(self, layout):
-        rows = self.header_rows(layout)
-        rows.append([None] * (self.count + 1))
+        width = period_column(layout.name, self.count)
+        rows = [row + [None] * (width - len(row)) for row in self.header_rows(layout)]
+        rows.append([None] * width)
         for line in layout.lines:
-            row = [None] * (self.count + 1)
+            row = [None] * width
             if line is not None:
                 row[0] = (line.label, line.label_style)
                 if line.cell is not None:
@@ -1007,10 +1037,11 @@ class Model:
                         value = line.cell(i)
                         self.here, self.here_key = None, None
                         if value is not None:
-                            row[i + 1] = (value, self.cell_styles(line, value, i))
+                            row[period_column(layout.name, i)] = (value, self.cell_styles(line, value, i))
+                    if layout.name in SPARKLINE_TABS:
+                        row[SPARKLINE_COLUMN] = self.sparkline_cell(layout, line, row)
                 elif "section" in line.label_style:
-                    for i in range(self.count):
-                        row[i + 1] = (None, ("section",))
+                    row[1:] = [(None, ("section",))] * (width - 1)
             rows.append(row)
         return rows
 
@@ -1052,8 +1083,9 @@ class Model:
             "Blue numbers are typed in: reported by the company (%s) or assumptions for you to change." % (
                 "from its banks' Call Reports to the FDIC" if self.statements_source == "fdic" else "from its filings with the SEC"),
             "Black numbers are formulas. Green ones are links to another tab. Grey columns are forecast periods.",
-            "Yellow cells on the Assumptions tab are the assumptions. In the first forecast period each is a formula of the reported periods (the last period's value, or an average, within limits); in each later period it is the period before's. Type a number, or a formula that depends on the period before (=G12*0.9), over any of them; everything to the right follows. The Balance Sheet's check line should read 0 in every period.",
+            "Yellow cells on the Assumptions tab are the assumptions. In the first forecast period each is a formula of the reported periods (the last period's value, or an average, within limits); in each later period it is the period before's. Type a number, or a formula that depends on the period before (=H12*0.9), over any of them; everything to the right follows. The Balance Sheet's check line should read 0 in every period.",
             "Amounts are in millions of %s, except per-share amounts." % self.reported.currency,
+            "The History column (column B of the Assumptions and the three statements) has a small chart of each line over the periods reported, not the forecast. Each is drawn to its own scale, from its lowest value to its highest, so a steep line can be a small change: compare shapes, not heights.",
             "Formulas reach a line by its name, not its address: =OFFSET(revenue,0,E$5)*(1-OFFSET(gross_margin,0,E$5)) is this period's revenue times one less the gross margin assumed for it. A name is of the line's cell in the first forecast period, and OFFSET moves along the row by the period number in row 5 of the formula's own column (0 in the first forecast period, 1 in the next, -1 in the last reported; E$5-1 is the period before). Only the line's own earlier period (=D13, as copying across does) and the ends of a sum down a column (=SUM(E7:E11)) are addresses. Data > Named ranges lists the names; where two tabs have a line of the same name, the later tab's has its tab before it (cash_flow_net_income).",
             "",
             "How the forecast works",
@@ -1121,9 +1153,12 @@ class Model:
                         result += lisp_financial_sensitivity.model_tabs(self)
                 continue
             layout = self.layouts[name]
+            first, last = period_column(name, 0), period_column(name, self.count - 1)
+            widths = [(0, 0, LABEL_WIDTH), (first, last, PERIOD_WIDTH)]
+            if name in SPARKLINE_TABS:
+                widths.append((SPARKLINE_COLUMN, SPARKLINE_COLUMN, SPARKLINE_WIDTH))
             result.append({"name": name, "cells": self.sheet_cells(layout),
-                           "frozen_rows": HEADER_ROWS, "frozen_columns": 1,
-                           "widths": [(0, 0, LABEL_WIDTH), (1, self.count, PERIOD_WIDTH)]})
+                           "frozen_rows": HEADER_ROWS, "frozen_columns": first, "widths": widths})
             result[-1]["names"] = self.range_name_cells(name)
         return result
 

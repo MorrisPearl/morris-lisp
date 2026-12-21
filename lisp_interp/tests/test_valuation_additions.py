@@ -156,7 +156,7 @@ class TestAnInsurer(ModelTestCase):
         self.assertAlmostEqual(self.v("Income Statement", "reserve-development-percent", 2),
                                15.0 / self.v("Income Statement", "premiums-earned", 2))
         row = self.model.layouts["Income Statement"].row_of["reserve-development"]
-        self.assertNotIn((row - 1, 4), self.sheets.cells["Income Statement"])          # (none in the forecast)
+        self.assertNotIn((row - 1, 5), self.sheets.cells["Income Statement"])          # (none in the forecast)
 
     def test_without_it_there_are_no_such_lines(self):
         model = fm.build_model(insurer_facts(), "ABC", "annual", 3, 3, "test", None, "insurer")

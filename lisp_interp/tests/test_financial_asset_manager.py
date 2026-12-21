@@ -31,13 +31,13 @@ class TestAssetManagerModel(ModelTestCase):
         self.assertAlmostEqual(self.v("Assumptions", "fee-rate", 1), 1100 * 10 / 5250)       # basis points of the average AUM
         self.assertAlmostEqual(self.v("Assumptions", "fee-rate", 2), 1210 * 10 / 5775)
         row = self.model.layouts["Assumptions"].row_of["fee-rate"]
-        self.assertIsNone(self.model.sheets()[0]["cells"][row - 1][1])          # (none for the first, with no average)
+        self.assertIsNone(self.model.sheets()[0]["cells"][row - 1][2])          # (none for the first, with no average)
 
     def test_the_aum_is_typed_in_blue_for_the_periods_reported_and_a_formula_after(self):
         cells = self.model.sheets()[0]["cells"][self.model.layouts["Assumptions"].row_of["aum"] - 1]
-        self.assertEqual(cells[1][0], 5000.0)
-        self.assertIn("data", cells[1][1])
-        self.assertTrue(cells[4][0].startswith("="))
+        self.assertEqual(cells[2][0], 5000.0)
+        self.assertIn("data", cells[2][1])
+        self.assertTrue(cells[5][0].startswith("="))
 
     def test_the_forecast_aum_grows_at_the_assumed_rate_and_revenue_is_the_fee_rate_on_the_average(self):
         self.assertAlmostEqual(self.v("Assumptions", "aum-growth", 3), 0.10)

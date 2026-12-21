@@ -147,13 +147,13 @@ def evaluated(model):
 def value(sheets, model, tab, key, i):
     """What the cell of this line, in period i (counted from the first), works out to."""
     row = model.layouts[tab].row_of[key]
-    return sheets.value(tab, row - 1, i + 1)
+    return sheets.value(tab, row - 1, fm.period_column(tab, i))
 
 
 def set_input(sheets, model, tab, key, i, number):
     """Type a number into an assumption's cell, as a person would."""
     row = model.layouts[tab].row_of[key]
-    sheets.cells[tab][(row - 1, i + 1)] = number
+    sheets.cells[tab][(row - 1, fm.period_column(tab, i))] = number
     sheets.worked_out.clear()
 
 
@@ -178,9 +178,9 @@ class TestModelFromReportedNumbers(LispTestCase):
                           "Distributions", "Sensitivity Macro", "Notes"])
         self.assertEqual(self.model.labels, ["FY2021", "FY2022", "FY2023", "FY2024E", "FY2025E", "FY2026E"])
         for tab in tabs[:4]:
-            self.assertEqual([cell[0] for cell in tab["cells"][2][1:]], self.model.labels)
-        self.assertEqual([cell[1][0] for cell in tabs[1]["cells"][4][1:]], ["italic"] * 6)
-        self.assertEqual([cell[0] for cell in tabs[1]["cells"][4][1:]], [-3, -2, -1, 0, 1, 2])       # (the period numbers)
+            self.assertEqual([cell[0] for cell in tab["cells"][2][1:]], ["History"] + self.model.labels)
+        self.assertEqual([cell[1][0] for cell in tabs[1]["cells"][4][2:]], ["italic"] * 6)
+        self.assertEqual([cell[0] for cell in tabs[1]["cells"][4][2:]], [-3, -2, -1, 0, 1, 2])       # (the period numbers)
         self.assertEqual(self.model.ends[3:], [datetime.date(2024, 12, 31), datetime.date(2025, 12, 31),
                                                datetime.date(2026, 12, 31)])
 
@@ -211,7 +211,7 @@ class TestModelFromReportedNumbers(LispTestCase):
 
     def test_the_first_period_has_no_changes_in_working_capital_and_later_ones_come_from_the_balance_sheet(self):
         row = self.model.layouts["Cash Flow"].row_of["change-in-receivables"]
-        self.assertIsNone(self.model.sheets()[3]["cells"][row - 1][1])
+        self.assertIsNone(self.model.sheets()[3]["cells"][row - 1][2])
         self.assertAlmostEqual(self.v("Cash Flow", "change-in-receivables", 1), -(132 - 120))
         self.assertAlmostEqual(self.v("Cash Flow", "change-in-payables", 2), 70 * 1.21 - 70 * 1.1)
 
@@ -272,17 +272,17 @@ class TestModelFromReportedNumbers(LispTestCase):
         tabs = {t["name"]: t["cells"] for t in self.model.sheets()}
         income = self.model.layouts["Income Statement"].row_of
         revenue_row = tabs["Income Statement"][income["revenue"] - 1]
-        self.assertIn("data", revenue_row[1][1])                    # reported: a number typed in
-        self.assertNotIn("input", revenue_row[1][1])
-        self.assertNotIn("data", revenue_row[4][1])                 # forecast: a formula
+        self.assertIn("data", revenue_row[2][1])                    # reported: a number typed in
+        self.assertNotIn("input", revenue_row[2][1])
+        self.assertNotIn("data", revenue_row[5][1])                 # forecast: a formula
         assumptions = self.model.layouts["Assumptions"].row_of
         growth_row = tabs["Assumptions"][assumptions["growth"] - 1]
-        self.assertNotIn("input-formula", growth_row[3][1])         # reported: a formula, from the statements
-        self.assertIn("input-formula", growth_row[4][1])            # forecast: a formula, black on yellow, for you to change
-        self.assertNotIn("input", growth_row[4][1])
+        self.assertNotIn("input-formula", growth_row[4][1])         # reported: a formula, from the statements
+        self.assertIn("input-formula", growth_row[5][1])            # forecast: a formula, black on yellow, for you to change
+        self.assertNotIn("input", growth_row[5][1])
         days_row = tabs["Assumptions"][assumptions["days"] - 1]
-        self.assertIn("input", days_row[4][1])                      # (a plain number for you to change: blue on yellow)
-        link = tabs["Cash Flow"][self.model.layouts["Cash Flow"].row_of["net-income"] - 1][1]
+        self.assertIn("input", days_row[5][1])                      # (a plain number for you to change: blue on yellow)
+        link = tabs["Cash Flow"][self.model.layouts["Cash Flow"].row_of["net-income"] - 1][2]
         self.assertIn("link", link[1])                              # a link to the income statement
         self.assertTrue(link[0].startswith("=OFFSET(net_income,0,"))
 
@@ -291,15 +291,15 @@ class TestModelFromReportedNumbers(LispTestCase):
         row = self.model.layouts["Assumptions"].row_of
 
         def formulas(key):
-            return [cell[0] if cell else None for cell in cells[row[key] - 1][1:]]
+            return [cell[0] if cell else None for cell in cells[row[key] - 1][2:]]
         # growth: the last period's, within the limits; then the period before's
-        self.assertEqual(formulas("growth")[3:], ["=MIN(MAX(D%d,-0.2),0.2)" % row["growth"], "=E%d" % row["growth"],
-                                                  "=F%d" % row["growth"]])
+        self.assertEqual(formulas("growth")[3:], ["=MIN(MAX(E%d,-0.2),0.2)" % row["growth"], "=F%d" % row["growth"],
+                                                  "=G%d" % row["growth"]])
         # a payout: the average of the last three years, within the limits
-        self.assertEqual(formulas("buyback-payout")[3], "=MIN(MAX(AVERAGE(B{0},C{0},D{0}),0),1.5)".format(row["buyback-payout"]))
+        self.assertEqual(formulas("buyback-payout")[3], "=MIN(MAX(AVERAGE(C{0},D{0},E{0}),0),1.5)".format(row["buyback-payout"]))
         # no limits: the last period's
-        self.assertEqual(formulas("receivable-days")[3], "=D%d" % row["receivable-days"])
-        self.assertEqual(formulas("net-borrowing")[3:], [0.0, "=E%d" % row["net-borrowing"], "=F%d" % row["net-borrowing"]])
+        self.assertEqual(formulas("receivable-days")[3], "=E%d" % row["receivable-days"])
+        self.assertEqual(formulas("net-borrowing")[3:], [0.0, "=F%d" % row["net-borrowing"], "=G%d" % row["net-borrowing"]])
 
     def test_changing_a_forecast_assumption_changes_the_later_periods_too_unless_they_are_changed(self):
         sheets = evaluated(self.model)
@@ -315,15 +315,35 @@ class TestModelFromReportedNumbers(LispTestCase):
     def test_an_assumption_a_period_can_depend_on_the_period_before_in_a_formula_of_its_own(self):
         sheets = evaluated(self.model)
         row = self.model.layouts["Assumptions"].row_of["growth"]
-        sheets.cells["Assumptions"][(row - 1, 5)] = "=E%d*0.5" % row           # growth halves each year
+        sheets.cells["Assumptions"][(row - 1, 6)] = "=F%d*0.5" % row           # growth halves each year
         sheets.worked_out.clear()
         self.assertAlmostEqual(value(sheets, self.model, "Assumptions", "growth", 4), 0.05)
 
     def test_quarterly_assumptions_start_from_the_average_of_the_last_four_quarters(self):
         model = build(period="quarterly", history=6, forecast=2)
         row = model.layouts["Assumptions"].row_of["tax-rate"]
-        first = model.sheets()[0]["cells"][row - 1][7][0]
-        self.assertEqual(first, "=MIN(MAX(AVERAGE(D{0},E{0},F{0},G{0}),0),0.4)".format(row))
+        first = model.sheets()[0]["cells"][row - 1][8][0]
+        self.assertEqual(first, "=MIN(MAX(AVERAGE(E{0},F{0},G{0},H{0}),0),0.4)".format(row))
+
+    def test_each_line_has_a_sparkline_of_the_reported_periods_only(self):
+        tabs = {tab["name"]: tab for tab in self.model.sheets()}
+        row = self.model.layouts["Income Statement"].row_of["revenue"]
+        cell = tabs["Income Statement"]["cells"][row - 1][1]
+        self.assertTrue(cell[0].startswith("=SPARKLINE(C%d:E%d," % (row, row)), cell[0])        # (3 years reported, 3 forecast)
+        self.assertEqual([round(x) for x in self.sheets.value("Income Statement", row - 1, 1)], [1000, 1100, 1210])
+        for name in ("Assumptions", "Income Statement", "Balance Sheet", "Cash Flow"):
+            tab = tabs[name]
+            self.assertEqual(tab["frozen_columns"], 2)
+            self.assertIn((1, 1, fm.SPARKLINE_WIDTH), tab["widths"])
+            for line in self.model.layouts[name].lines:
+                if line is None or line.cell is None:
+                    continue
+                cells = tab["cells"][self.model.layouts[name].row_of[line.key] - 1]
+                history = [cell[0] for cell in cells[2:5] if cell is not None]
+                wanted = len(history) > 1 and any(x != 0 for x in history) and line.key not in ("days", "check", "cash-check")
+                self.assertEqual(cells[1] is not None, wanted, "%s: %s" % (name, line.key))
+        for name in ("Quality and Risk", "DCF"):
+            self.assertFalse(any("SPARKLINE" in str(cell) for cells in tabs[name]["cells"] for cell in cells))
 
     def test_a_forecast_period_without_enough_history_is_an_error(self):
         facts = made_up_facts(years=(2023,))
@@ -450,26 +470,27 @@ class TestNamedAssumptions(LispTestCase):
         self.sheets = Sheets(list(self.tabs.values()))
 
     def formula(self, tab, key, i):
-        return self.tabs[tab]["cells"][self.model.layouts[tab].row_of[key] - 1][i + 1][0]
+        return self.tabs[tab]["cells"][self.model.layouts[tab].row_of[key] - 1][fm.period_column(tab, i)][0]
 
     def test_formulas_read_with_the_name_of_the_assumption_and_the_period_number(self):
-        self.assertEqual(self.formula("Income Statement", "revenue", 3), "=D7*(1+OFFSET(revenue_growth,0,E$5))")
-        self.assertEqual(self.formula("Income Statement", "cost-of-revenue", 3), "=OFFSET(revenue,0,E$5)*(1-OFFSET(gross_margin,0,E$5))")
-        self.assertEqual(self.formula("Income Statement", "revenue", 4), "=E7*(1+OFFSET(revenue_growth,0,F$5))")
+        self.assertEqual(self.formula("Income Statement", "revenue", 3), "=E7*(1+OFFSET(revenue_growth,0,F$5))")
+        self.assertEqual(self.formula("Income Statement", "cost-of-revenue", 3), "=OFFSET(revenue,0,F$5)*(1-OFFSET(gross_margin,0,F$5))")
+        self.assertEqual(self.formula("Income Statement", "revenue", 4), "=F7*(1+OFFSET(revenue_growth,0,G$5))")
 
     def test_each_tab_numbers_its_periods_from_the_first_forecast_period(self):
         for name in ("Assumptions", "Income Statement", "Balance Sheet", "Cash Flow", "DCF"):
             if name in self.tabs:
                 row = next(r for r in self.tabs[name]["cells"] if r[0] and r[0][0].startswith("Period number"))
-                self.assertEqual([cell[0] for cell in row[1:7]], [-3, -2, -1, 0, 1, 2], name)
+                first = fm.period_column(name, 0)
+                self.assertEqual([cell[0] for cell in row[first:first + 6]], [-3, -2, -1, 0, 1, 2], name)
                 if name != "DCF":
                     self.assertIs(self.tabs[name]["cells"][4], row)         # (row 5, except on the DCF tab)
 
     def test_a_name_is_of_the_first_forecast_cell_of_its_row(self):
         names = dict(self.tabs["Assumptions"]["names"])
         row = self.model.layouts["Assumptions"].row_of["tax-rate"]
-        self.assertEqual(names["tax_rate"], "E%d" % row)
-        self.assertEqual(names["days_in_period"], "E%d" % self.model.layouts["Assumptions"].row_of["days"])
+        self.assertEqual(names["tax_rate"], "F%d" % row)
+        self.assertEqual(names["days_in_period"], "F%d" % self.model.layouts["Assumptions"].row_of["days"])
         self.assertEqual(self.sheets.at("Assumptions", names["tax_rate"]), value(self.sheets, self.model, "Assumptions", "tax-rate", 3))
 
     def test_the_names_are_ones_google_accepts_and_all_different(self):
@@ -481,7 +502,7 @@ class TestNamedAssumptions(LispTestCase):
 
     def test_a_period_can_use_an_assumption_of_the_period_before(self):
         # (the interest on last period's debt is the rate of this period: the period number is the one just above)
-        self.assertEqual(self.formula("Income Statement", "interest-expense", 4).count("OFFSET(interest_rate,0,F$5)"), 1)
+        self.assertEqual(self.formula("Income Statement", "interest-expense", 4).count("OFFSET(interest_rate,0,G$5)"), 1)
 
     def test_changing_the_assumption_a_name_points_to_changes_the_cells_that_use_it(self):
         before = value(self.sheets, self.model, "Income Statement", "revenue", 4)
@@ -497,13 +518,13 @@ class TestNamedAssumptions(LispTestCase):
         self.assertIn("services_growth", names)
         self.assertIn("revenue_growth", names)
         income = next(tab for tab in model.sheets() if tab["name"] == "Income Statement")
-        self.assertEqual(income["cells"][model.layouts["Income Statement"].row_of["segment-0"] - 1][4][0],
-                         "=D7*(1+OFFSET(widgets_growth,0,E$5))")
+        self.assertEqual(income["cells"][model.layouts["Income Statement"].row_of["segment-0"] - 1][5][0],
+                         "=E7*(1+OFFSET(widgets_growth,0,F$5))")
 
     def test_the_days_in_the_period_are_the_last_line_of_the_assumptions(self):
         lines = [line for line in self.model.layouts["Assumptions"].lines if line is not None]
         self.assertEqual(lines[-1].key, "days")
-        self.assertEqual(self.formula("Income Statement", "interest-expense", 3).count("OFFSET(days_in_period,0,E$5)"), 1)
+        self.assertEqual(self.formula("Income Statement", "interest-expense", 3).count("OFFSET(days_in_period,0,F$5)"), 1)
 
     def test_a_link_to_an_assumption_is_green(self):
         self.assertTrue(fm.is_plain_link("=tax_rate"))
@@ -525,13 +546,13 @@ class TestNamesInPlaceOfCoordinates(LispTestCase):
     an address is left only for the period before, the ends of a SUM, and the corner of the DCF table."""
 
     def check_tab(self, model, tab, first_row=1, last_row=None):
-        letters = {fm.column_letter(i + 1): i for i in range(model.count)}
+        letters = {fm.column_letter(fm.period_column(tab["name"], i)): i for i in range(model.count)}
         number_row = next(n for n, row in enumerate(tab["cells"], start=1) if row[0] and row[0][0].startswith("Period number"))
         for row_number, row in enumerate(tab["cells"], start=1):
             if row_number < 6 and tab["name"] != "DCF" or row_number < first_row or (last_row and row_number > last_row):
                 continue
             for column, cell in enumerate(row):
-                if not (cell and isinstance(cell[0], str) and cell[0].startswith("=")):
+                if not (cell and isinstance(cell[0], str) and cell[0].startswith("=")) or cell[0].startswith("=SPARKLINE("):
                     continue
                 for match in coordinates_outside_sums(cell[0]):
                     text = match.group(0)
@@ -581,23 +602,23 @@ class TestNamesInPlaceOfCoordinates(LispTestCase):
         model = build()
         tabs = {tab["name"]: tab for tab in model.sheets()}
         names = dict(tabs["Balance Sheet"]["names"])
-        self.assertEqual(names["cash"], "E%d" % model.layouts["Balance Sheet"].row_of["cash"])
-        self.assertEqual(dict(tabs["Cash Flow"]["names"])["cash_flow_net_income"], "E%d" % model.layouts["Cash Flow"].row_of["net-income"])
+        self.assertEqual(names["cash"], "F%d" % model.layouts["Balance Sheet"].row_of["cash"])
+        self.assertEqual(dict(tabs["Cash Flow"]["names"])["cash_flow_net_income"], "F%d" % model.layouts["Cash Flow"].row_of["net-income"])
 
     def test_the_formulas_read_in_words(self):
         model = build()
         tabs = {tab["name"]: tab for tab in model.sheets()}
 
         def formula(tab, key, i):
-            return tabs[tab]["cells"][model.layouts[tab].row_of[key] - 1][i + 1][0]
-        self.assertEqual(formula("Income Statement", "gross-profit", 3), "=OFFSET(revenue,0,E$5)-OFFSET(cost_of_revenue,0,E$5)")
-        self.assertEqual(formula("Balance Sheet", "cash", 3), "=OFFSET(cash_end,0,E$5)")
+            return tabs[tab]["cells"][model.layouts[tab].row_of[key] - 1][fm.period_column(tab, i)][0]
+        self.assertEqual(formula("Income Statement", "gross-profit", 3), "=OFFSET(revenue,0,F$5)-OFFSET(cost_of_revenue,0,F$5)")
+        self.assertEqual(formula("Balance Sheet", "cash", 3), "=OFFSET(cash_end,0,F$5)")
         self.assertEqual(formula("Balance Sheet", "property-plant-equipment", 3),
-                         "=D13-OFFSET(capital_expenditures,0,E$5)-OFFSET(depreciation,0,E$5)")          # (D13 is the period before's)
-        self.assertEqual(formula("Balance Sheet", "current-assets", 3), "=SUM(E7:E11)")
-        self.assertEqual(formula("Cash Flow", "cash-begin", 3), "=OFFSET(cash,0,E$5-1)")
-        self.assertEqual(formula("Cash Flow", "change-in-receivables", 3), "=OFFSET(receivables,0,E$5-1)-OFFSET(receivables,0,E$5)")
-        self.assertEqual(formula("Cash Flow", "net-income", 3), "=OFFSET(net_income,0,E$5)")
+                         "=E13-OFFSET(capital_expenditures,0,F$5)-OFFSET(depreciation,0,F$5)")          # (E13 is the period before's)
+        self.assertEqual(formula("Balance Sheet", "current-assets", 3), "=SUM(F7:F11)")
+        self.assertEqual(formula("Cash Flow", "cash-begin", 3), "=OFFSET(cash,0,F$5-1)")
+        self.assertEqual(formula("Cash Flow", "change-in-receivables", 3), "=OFFSET(receivables,0,F$5-1)-OFFSET(receivables,0,F$5)")
+        self.assertEqual(formula("Cash Flow", "net-income", 3), "=OFFSET(net_income,0,F$5)")
 
     def test_the_dcf_values_are_reached_by_name(self):
         model = build()
@@ -932,13 +953,13 @@ class TestThreeStatementModelBuiltin(LispTestCase):
         title, sheets = self.written[0]
         self.assertEqual(title, "ABC Inc. annual model")
         self.assertEqual(sheets[1]["cells"][0][0][0], "ABC Inc. (ABC): Income Statement")
-        self.assertEqual(len(sheets[1]["cells"][2]), 1 + 3 + 5)           # 3 years in the facts, so 3 reported, and 5 forecast
+        self.assertEqual(len(sheets[1]["cells"][2]), 2 + 3 + 5)           # 3 years in the facts, so 3 reported, and 5 forecast
 
     def test_options_choose_the_periods_and_the_title(self):
         self.run_lisp('(three-statement-model creds "ABC" :period "quarterly" :history 6 :forecast 2 :title "Quarters" :segments #f)')
         title, sheets = self.written[0]
         self.assertEqual(title, "Quarters")
-        self.assertEqual(len(sheets[0]["cells"][2]), 1 + 6 + 2)
+        self.assertEqual(len(sheets[0]["cells"][2]), 2 + 6 + 2)
 
     def test_a_model_of_the_sheet_the_builtin_made_balances(self):
         self.run_lisp('(three-statement-model creds "ABC" :history 3 :forecast 4 :segments #f)')

@@ -540,7 +540,8 @@ def credit_tabs(the_model):
 def charge_off_formula(the_model, i):
     """The forecast's net charge-off rate in period i: the chosen scenario's for the periods of stress, the base
     scenario's after (the period number is in row 5 of the formula's column)."""
-    return "=IF(%s$%d<stress_periods,chosen_loss_rate,base_loss_rate)" % (column(i + 1), model.PERIOD_NUMBER_ROW)
+    return "=IF(%s$%d<stress_periods,chosen_loss_rate,base_loss_rate)" % (
+        column(model.period_column(model.ASSUMPTIONS, i)), model.PERIOD_NUMBER_ROW)
 
 
 def capital_ratios(the_model):

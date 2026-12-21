@@ -101,7 +101,7 @@ class Valuation:
         period, or the row has no name (then its address)."""
         own_earlier_period = key == self.model.here_key and i != self.model.here
         if self.model.here is not None and (DCF, key) in self.model.range_names and not own_earlier_period:
-            return self.model.named_ref(DCF, key, i, self.model.period_number_row[DCF])
+            return self.model.named_ref(DCF, key, i, DCF)
         return "%s%d" % (column_letter(i + 1), self.row_of[key])
 
     def at_last_forecast(self, key):
@@ -240,7 +240,7 @@ class Valuation:
     def add_period_rows(self):
         """The periods' labels, ends, and numbers, above the rows that have a value in each period (the rows above
         them are single values, for which the periods are in the way)."""
-        for key, row in zip(("period", "period-ends", "period-number"), self.model.period_rows()):
+        for key, row in zip(("period", "period-ends", "period-number"), self.model.period_rows(DCF)):
             label, label_style = row[0]
             self.add(key, label, lambda row=row: {column: cell for column, cell in enumerate(row) if column > 0}, label_style)
 

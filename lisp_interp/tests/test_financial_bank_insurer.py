@@ -54,6 +54,9 @@ def company_facts(name, flows, balances, years=YEARS, quarterly=False, shares_pe
                 for concept, amount in flows.items():
                     add(concept, dict(start=starts[q] % year, end=ends[q] % year, val=amount(year) * MILLION * shares_of_year[q],
                                       **form))
+                    if q == 1:                               # the second 10-Q also has the six months
+                        add(concept, dict(start="%d-01-01" % year, end=ends[1] % year,
+                                          val=amount(year) * MILLION * sum(shares_of_year[:2]), **form))
                     if q == 2:                               # the third 10-Q also has the nine months
                         add(concept, dict(start="%d-01-01" % year, end=ends[2] % year,
                                           val=amount(year) * MILLION * sum(shares_of_year), **form))
@@ -239,7 +242,7 @@ class TestBankModel(ModelTestCase):
     def test_the_changes_in_loans_and_deposits_come_from_the_balance_sheet(self):
         self.assertAlmostEqual(self.v("Cash Flow", "change-in-loans", 1), -(1100 * 0.98 - 1000 * 0.98))
         self.assertAlmostEqual(self.v("Cash Flow", "change-in-deposits", 2), 120)
-        self.assertIsNone(self.model.sheets()[3]["cells"][self.model.layouts["Cash Flow"].row_of["change-in-loans"] - 1][1])
+        self.assertIsNone(self.model.sheets()[3]["cells"][self.model.layouts["Cash Flow"].row_of["change-in-loans"] - 1][2])
 
     def test_everything_balances_and_the_cash_flow_statement_ends_with_the_balance_sheets_cash(self):
         self.assertBalances(6)
@@ -315,8 +318,8 @@ class TestBankModel(ModelTestCase):
     def test_the_colors_say_what_kind_of_number_each_is(self):
         tab = self.model.sheets()[0]["cells"]
         row = self.model.layouts["Assumptions"].row_of["loan-growth"]
-        self.assertIn("input-formula", tab[row - 1][4][1])          # a forecast assumption: a formula to type over
-        self.assertNotIn("input-formula", tab[row - 1][2][1])       # a reported period's: a formula, from the statements
+        self.assertIn("input-formula", tab[row - 1][5][1])          # a forecast assumption: a formula to type over
+        self.assertNotIn("input-formula", tab[row - 1][3][1])       # a reported period's: a formula, from the statements
 
     def test_the_notes_describe_a_banks_forecast_and_where_the_numbers_came_from(self):
         notes = "\n".join(self.model.sources_for_notes())
@@ -334,11 +337,45 @@ class TestQuarterlyBankModel(ModelTestCase):
         self.assertBalances(8)
         for i in (6, 7):
             self.assertAlmostEqual(self.v("Balance Sheet", "cash-check", i), 0, places=6)
-        # growth of balances is from the quarter before; a quarter has about a quarter of a year's interest
+        # a quarter has about a quarter of a year's interest
         self.assertAlmostEqual(self.v("Assumptions", "days", 6), 365 / 4)
         rate = self.v("Assumptions", "loan-yield", 6)
         self.assertAlmostEqual(self.v("Income Statement", "interest-loans", 6),
                                rate * self.v("Balance Sheet", "loans", 5) * 365 / 4 / 365)
+
+    def formula(self, tab, key, i):
+        cells = next(sheet for sheet in self.model.sheets() if sheet["name"] == tab)["cells"]
+        return cells[self.model.layouts[tab].row_of[key] - 1][fm.period_column(tab, i)][0]
+
+    def test_loans_and_deposits_grow_at_a_years_rate_from_the_quarter_before(self):
+        self.use(build(bank_facts(quarterly=True), "bank", "quarterly", 6, 4))
+        loans = lambda i: self.v("Balance Sheet", "loans", i)
+        # reported: each quarter's growth, compounded for a year
+        self.assertAlmostEqual(self.v("Assumptions", "loan-growth", 5), (loans(5) / loans(4)) ** 4 - 1)
+        # forecast: it starts from the growth over the last year (1100 to 1200), and a year of it is that much
+        self.assertAlmostEqual(self.v("Assumptions", "loan-growth", 6), 1200 / 1100 - 1)
+        self.assertAlmostEqual(loans(6), 1200 * (1200 / 1100) ** 0.25)
+        self.assertAlmostEqual(loans(9), 1200 * 1200 / 1100)
+        self.assertAlmostEqual(self.v("Balance Sheet", "deposits", 9), 1740 * 1740 / 1620)
+        self.assertIn("at a year's rate", self.model.assumptions["loan-growth"][1])
+        self.assertTrue(self.formula("Balance Sheet", "loans", 6).endswith("^(OFFSET(days_in_period,0,I$5)/365)"))
+
+    def test_the_first_growth_rate_is_within_the_limits(self):
+        self.use(build(bank_facts(quarterly=True), "bank", "quarterly", 6, 2))
+        self.sheets.cells["Balance Sheet"][(self.model.layouts["Balance Sheet"].row_of["loans"] - 1, 7)] = 5000.0     # (a big purchase)
+        self.sheets.worked_out.clear()
+        self.assertAlmostEqual(self.v("Assumptions", "loan-growth", 6), 0.30)
+
+    def test_half_years_compound_twice_and_years_not_at_all(self):
+        self.use(build(bank_facts(quarterly=True), "bank", "semiannual", 3, 2))
+        loans = lambda i: self.v("Balance Sheet", "loans", i)
+        self.assertAlmostEqual(self.v("Assumptions", "loan-growth", 2), (loans(2) / loans(1)) ** 2 - 1)
+        self.assertAlmostEqual(loans(4), loans(2) * loans(2) / loans(0))
+        self.assertBalances(5)
+        self.use(build(bank_facts(), "bank"))
+        self.assertNotIn("^", self.formula("Balance Sheet", "loans", 3))
+        self.assertNotIn("^", self.formula("Assumptions", "loan-growth", 2))
+        self.assertNotIn("at a year's rate", self.model.assumptions["loan-growth"][1])
 
     def test_a_fourth_quarter_is_the_year_less_nine_months(self):
         self.use(build(bank_facts(quarterly=True), "bank", "quarterly", 6, 1))

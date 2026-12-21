@@ -3,7 +3,7 @@
 It reads the tabs as lisp_google.google_workbook is given them (a list of dicts with "name" and
 "cells") and works out every formula. It knows what the model's formulas use: numbers, text in
 quotes, cell references (A1, or 'Tab name'!A1), ranges of them in SUM, AVERAGE, MEDIAN, MAX, MIN, ROUND, IFERROR,
-SUMPRODUCT, IF, the operators + - * / ^ and the comparisons = <> < > <= >=, parentheses, named cells (a tab's "names", such as tax_rate) and OFFSET(a name or cell, rows,
+SUMPRODUCT, IF, SPARKLINE (the numbers it draws), the operators + - * / ^ and the comparisons = <> < > <= >=, parentheses, named cells (a tab's "names", such as tax_rate) and OFFSET(a name or cell, rows,
 columns), which moves from it. Anything else is an error, so a formula that uses
 something new says so here.
 """
@@ -18,7 +18,7 @@ TOKEN = re.compile(r"""\s*(?:
   | (?P<function>[A-Z]+)\(
   | (?P<name>[a-z_][a-z0-9_]*)
   | (?P<compare><=|>=|<>|[<>=])
-  | (?P<symbol>[-+*/^(),])
+  | (?P<symbol>[-+*/^(),{};])
 )""", re.VERBOSE)
 
 class EmptyCell:
@@ -259,6 +259,10 @@ class Formula:
     def function(self, name):
         if name == "OFFSET":
             return self.offset()
+        if name == "SPARKLINE":                          # (a small chart: here, the list of the numbers it draws)
+            _, text = self.take()
+            self.position = len(self.tokens)             # (past its options)
+            return self.reference(text)
         if name == "IF":
             condition = self.expression()
             self.take()                                  # the comma

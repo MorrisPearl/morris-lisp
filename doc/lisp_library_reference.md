@@ -3904,8 +3904,12 @@ Makes the spreadsheet and returns its address, as a string.
   certificate number, or a bank's name as the FDIC has it.
 - `:title` is the spreadsheet's name; the default is the company's, and "annual" or "quarterly".
 
-**The tabs.** Every tab has the same periods in the same columns, so a period's revenue, in column E of the income
-statement, is in column E of the others, and of the assumptions. The reported periods come first and then the
+**The tabs.** The Assumptions tab and the three statements have the same periods in the same columns, so a period's revenue, in
+column E of the income statement, is in column E of the others, and of the assumptions. Column B of those four, *History*, is a
+**sparkline** of each line: a small chart of the periods reported, without the forecast. Each has its own scale, from the line's
+lowest value to its highest, so compare their shapes and not their heights. (A line of a statement that the company has never reported
+has none, nor do the days in the period and the checks.) The labels and the sparklines stay in place as you scroll across. The other tabs have
+no sparklines, so their periods start a column earlier. The reported periods come first and then the
 forecast, in grey. The first five rows say what each column is: its name (`FY2025`, `Q3 FY2026`, with an `E` for a
 forecast), when it ends, and its **period number**: 0 in the first forecast period, 1 in the next, and -1 in the last period
 reported, -2 in the one before (row 5; the formulas below use it). (The DCF tab has its title and units at the top and then its
@@ -3931,17 +3935,17 @@ formula; **green** is a link to another tab. A cell on **yellow** is an assumpti
 formula uses it with `OFFSET` and the period number in row 5 of its own column, so that cells read
 
 ```
-=F9*(1+OFFSET(greater_china_growth,0,G$5))                       revenue: last year's times one plus the growth assumed
-=OFFSET(revenue,0,G$5)*(1-OFFSET(gross_margin,0,G$5))            cost of revenue
-=OFFSET(cash_end,0,G$5)                                          cash on the balance sheet: the cash flow's
-=OFFSET(receivables,0,G$5-1)-OFFSET(receivables,0,G$5)           change in receivables: last period's less this one's
-=SUM(G7:G11)                                                     total current assets
+=G9*(1+OFFSET(greater_china_growth,0,H$5))                       revenue: last year's times one plus the growth assumed
+=OFFSET(revenue,0,H$5)*(1-OFFSET(gross_margin,0,H$5))            cost of revenue
+=OFFSET(cash_end,0,H$5)                                          cash on the balance sheet: the cash flow's
+=OFFSET(receivables,0,H$5-1)-OFFSET(receivables,0,H$5)           change in receivables: last period's less this one's
+=SUM(H7:H11)                                                     total current assets
 ```
 
-and not `=F9*(1+Assumptions!G12)` or `='Cash Flow'!G28`. The name is of the line's cell in the first forecast period, so
-`OFFSET(name,0,0)` is that cell; `OFFSET(name,0,G$5)` moves along the row by this column's period number (0 in the
-first forecast period, 1 in the next, -1 in the last reported), and `G$5-1` reaches the period before. A formula has an
-**address** only for the line's own earlier period (`F9`, as copying a formula across does), and for the ends of a sum down a
+and not `=G9*(1+Assumptions!H12)` or `='Cash Flow'!H28`. The name is of the line's cell in the first forecast period, so
+`OFFSET(name,0,0)` is that cell; `OFFSET(name,0,H$5)` moves along the row by this column's period number (0 in the
+first forecast period, 1 in the next, -1 in the last reported), and `H$5-1` reaches the period before. A formula has an
+**address** only for the line's own earlier period (`G9`, as copying a formula across does), and for the ends of a sum down a
 column; on the DCF tab also the table at the bottom. The names are the lines' own: `revenue`, `net_income`, `receivables`,
 `cash_end`, `gross_margin`, `tax_rate`, `days_in_period` (`revenue_growth` for the revenue growth, because `GROWTH`
 and `DAYS` are functions of Google Sheets), and for a segment its own name and `_growth` (`greater_china_growth`). Where two
@@ -3950,15 +3954,15 @@ On the DCF tab the single values are named too (`wacc`, `terminal_growth`, `ente
 (-1) and `last_forecast_period` say which column the debt and cash, or the end of the forecast, are taken from.
 Google Sheets lists the names under *Data > Named ranges*. Typing over an assumption changes
 the formulas that use it, as before; and you can write your own formula in the same style, on any tab:
-`=OFFSET(tax_rate,0,G$5)*G20`. (`OFFSET` is recalculated whenever anything changes, which a sheet this size does not notice;
+`=OFFSET(tax_rate,0,H$5)*H20`. (`OFFSET` is recalculated whenever anything changes, which a sheet this size does not notice;
 the formulas are written for Google Sheets and have not been tried in Excel.)
 
 **The forecast assumptions are formulas.** In the first forecast period an assumption's cell is a formula of the reported
-periods that starts the forecast -- the last period's value, within the limits (`=MIN(MAX(F12,-0.2),0.2)`), or the average
-of the last year's quarters, or of the last three years for a payout (`=MIN(MAX(AVERAGE(D30,E30,F30),0),1.5)`) -- so you can
-see where it came from. In every later forecast period it is the **period before's** (`=G12`), so changing one period
+periods that starts the forecast -- the last period's value, within the limits (`=MIN(MAX(G12,-0.2),0.2)`), or the average
+of the last year's quarters, or of the last three years for a payout (`=MIN(MAX(AVERAGE(E30,F30,G30),0),1.5)`) -- so you can
+see where it came from. In every later forecast period it is the **period before's** (`=H12`), so changing one period
 changes all the periods after it, until one of them has a number or a formula of its own. Type over any cell: a number, or
-a formula that depends on the period before (`=G12*0.9` for a growth rate that fades a tenth each year; `=G12-0.01` for a
+a formula that depends on the period before (`=H12*0.9` for a growth rate that fades a tenth each year; `=H12-0.01` for a
 margin that slips a point).
 
 **How the forecast works,** in the order the formulas depend on each other. Nothing refers to itself: interest uses
@@ -3987,7 +3991,7 @@ That every number on the balance sheet follows from a statement or an assumption
 the test that the formulas fit together. If you add a line of your own, the check will tell you whether you did it right.
 
 **The assumptions' starting values** are guesses from the reported periods, so that the sheet works as it comes: the last
-period's value (for half years and quarters, the average of the last year's), kept within limits so that one extraordinary year is not
+period's value (for half years and quarters, the average of the last year's, or for a bank's loans and deposits their growth over the last year), kept within limits so that one extraordinary year is not
 assumed to go on for ever -- growth between -20% and +20% a period, the tax rate between 0 and 40%, and so on (they are named at
 the top of `lisp_financial_model.py`). A payout is lumpy -- a company buys back no stock for years and then a great deal in
 one -- so the dividend and buyback percentages, for years, are the average of the last three. They are guesses, not
@@ -4065,7 +4069,7 @@ rule that nothing refers to itself are the same.
 
 | | |
 |---|---|
-| Balance sheet | Loans and deposits grow at the rates you assume; cash and securities are percentages of deposits; the allowance for credit losses is a percentage of loans. **Borrowings are what funds the rest** (total assets less deposits, other liabilities, and equity), so if loans grow faster than deposits, borrowings grow. Goodwill and intangibles (a line of their own), trading assets, premises and the like stay as they were. |
+| Balance sheet | Loans and deposits grow from the period before at the rates you assume, which are **a year's rates** whatever the period: a quarter's growth is (1 + the rate)^(days/365), so 4% a year is about 1% a quarter. (Income has its seasons, so it grows from the same period a year before; a balance carries on from where it was.) For half years and quarters the first forecast rate is the growth over the last year reported. Cash and securities are percentages of deposits; the allowance for credit losses is a percentage of loans. **Borrowings are what funds the rest** (total assets less deposits, other liabilities, and equity), so if loans grow faster than deposits, borrowings grow. Goodwill and intangibles (a line of their own), trading assets, premises and the like stay as they were. |
 | Interest | A rate times the balance at the end of the period before: on loans, on securities and cash, on deposits, on borrowings. Net interest income is the difference. |
 | The Fed's rate | The **federal funds rate**, the average of each period reported (the effective rate, from the New York Fed), is on the Assumptions tab; in the forecast it is held at the last period's, for you to type the rates you expect the Fed to set. Each forecast interest rate is the period before's plus its **beta** times the change in the federal funds rate (never below 0). A beta is the share of a move of the Fed's rate that a rate follows: how much it moved over the biggest move of the Fed's rate in the history (for most banks' annual models, FY2022 to FY2024), over that move, between 0 and 1. Deposits' is the **deposit beta** that analysts watch: a bank whose depositors are paid more as soon as rates rise has a high one, and earns less from higher rates. If the history has no move of a point or more (eight quarters of 2024-2026 do not), the betas are typical figures: loans 0.5, securities and cash 0.6, deposits 0.35, borrowings 0.9. If the New York Fed can't be reached, the rates are as they were without it, and the Notes say so. |
 | The common shareholders | **Net income to common shareholders** is net income less the preferred dividends (held at the last period's), and earnings per share are of it. **Tangible common equity**, under the balance sheet, is equity less preferred stock and minority interests (held as they are) and goodwill and intangibles: what the common shareholders own that a bank in trouble could sell. |

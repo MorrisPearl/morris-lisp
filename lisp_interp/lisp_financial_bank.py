@@ -4,7 +4,10 @@ A bank is not an ordinary company with different names for things. It does not s
 money, mostly from depositors, lends it for more, and keeps what it earns on the difference, less what it
 loses on loans that are not repaid. So the model's drivers are the balance sheet and the interest rates on it:
 
-  Loans and deposits grow at the rates you assume; cash and securities are percentages of deposits.
+  Loans and deposits grow at the rates you assume, each a year's rate whatever the period: a quarter's growth is
+    (1 + the rate) to the power of its share of a year. They are balances, so they grow from the period before's
+    (income, which has its seasons, grows from the same period a year before's). Cash and securities are percentages
+    of deposits.
   Borrowings are what is needed to fund the rest: total assets less deposits, other liabilities, and equity.
   Interest is a rate times the balance at the END of the period before (so nothing refers to itself):
     on loans, on securities and cash, on deposits, on borrowings. Net interest income is the difference.
@@ -53,6 +56,7 @@ safe_ratio = model.safe_ratio
 
 BANK_SIC_CODES = (6021, 6022, 6029, 6035, 6036)     # national and state commercial banks, others, savings institutions
 BALANCE_GROWTH_LIMITS = (-0.20, 0.30)               # the growth of a balance, in a year
+GROWING_BALANCES = {"loan-growth": "loans", "deposit-growth": "deposits"}      # each growth assumption's balance
 ALLOWANCE_LIMITS = (0.0, 0.10)                      # of loans
 SHARE_OF_DEPOSITS_LIMITS = (0.0, 2.0)               # cash, or securities, as a fraction of deposits
 CHARGE_OFF_LIMITS = (-0.01, 0.15)                   # of loans, in a year
@@ -298,10 +302,6 @@ class BankModel(model.Model):
 
     def quality_layout(self):
         return None                        # (the Quality and Risk tab is an ordinary company's)
-    def growth_limits(self):
-        """Limits for the growth of a balance in one period (a year's, scaled to the period)."""
-        return tuple(limit * self.days_in_period / 365 for limit in BALANCE_GROWTH_LIMITS)
-
     # --- Assumptions
 
     def assumption_series(self):
@@ -313,13 +313,17 @@ class BankModel(model.Model):
         def sec(numerator, denominator):
             return "=IFERROR(%s/%s,0)" % (numerator, denominator)
 
-        def growth_over_period(key, values):
-            """A balance's growth from the period before: its series, and its formula."""
-            series = [None if i < 1 or not values[i - 1] else values[i] / values[i - 1] - 1 for i in range(n)]
-            return series, lambda i: sec_growth(key, i)
+        def growth_rate(key, values):
+            """A balance's growth from the period before, at a year's rate (compounded): its series, and its formula."""
+            series = [None if i < 1 or not values[i - 1] else (values[i] / values[i - 1]) ** (1 / year_fraction) - 1
+                      for i in range(n)]
 
-        def sec_growth(key, i):
-            return "=IFERROR(%s/%s-1,0)" % (bal(key, i), bal(key, i - 1)) if i >= 1 else None
+            def formula(i):
+                if i < 1:
+                    return None
+                ratio = "%s/%s" % (bal(key, i), bal(key, i - 1))
+                return "=IFERROR(%s-1,0)" % (ratio if lag == 1 else "(%s)^(365/%s)" % (ratio, a("days", i)))
+            return series, formula
 
         def yearly_rate(amounts, balances):
             """A year's rate: an amount over a period, on the balance at the end of the period before."""
@@ -334,9 +338,9 @@ class BankModel(model.Model):
         rows = []
         for key, label, balance_key, values in (("loan-growth", "Growth of loans", "loans", h.loans),
                                                 ("deposit-growth", "Growth of deposits", "deposits", h.deposits)):
-            series, formula = growth_over_period(balance_key, values)
-            rows.append((key, label + " (over the %s)" % model.PERIOD_NOUNS[self.period],
-                         "percent", series, self.growth_limits(), formula))
+            series, formula = growth_rate(balance_key, values)
+            rows.append((key, label + " over the %s" % model.PERIOD_NOUNS[self.period] + (", at a year's rate" if lag > 1 else ""),
+                         "percent", series, BALANCE_GROWTH_LIMITS, formula))
         for key, label, balance_key, values in (("cash-to-deposits", "Cash and equivalents, % of deposits", "cash", h.cash),
                                                 ("securities-to-deposits", "Securities, % of deposits", "securities",
                                                  h.securities)):
@@ -384,6 +388,9 @@ class BankModel(model.Model):
 
         section("balances-header", "The balance sheet (borrowings are what is needed to fund the rest)",
                 ["loan-growth", "deposit-growth", "cash-to-deposits", "securities-to-deposits"])
+        for line in lines:
+            if line is not None and line.key in GROWING_BALANCES:
+                self.start_from_last_year(line, GROWING_BALANCES[line.key])
         if self.h.fed_funds:
             lines.append(Line("rates-header", "Interest rates (each forecast rate is the period before's, plus its beta "
                               "times the change in the federal funds rate: type the rates you expect the Fed to set)",
@@ -414,6 +421,23 @@ class BankModel(model.Model):
         lines.pop()
         lines += [None, self.days_line()]
         return SheetLayout(ASSUMPTIONS, "Assumptions", lines)
+
+    def start_from_last_year(self, line, balance_key):
+        """For quarters and half years, the forecast's first growth rate of a balance is its growth over the last year.
+        (The average of the last quarters, each at a year's rate, would make too much of one quarter's jump: 20% in one
+        quarter, and nothing in the other three, is 20% in the year, but an average of 27%.)"""
+        if self.lag == 1:
+            return
+        later_cell = line.cell
+        bal = self.refs(BALANCE, ASSUMPTIONS)
+        last = self.history_count - 1
+
+        def cell(i):
+            if i != self.history_count:
+                return later_cell(i)
+            return "=MIN(MAX(IFERROR(%s/%s-1,0),%.10g),%.10g)" % (bal(balance_key, last), bal(balance_key, last - self.lag),
+                                                                *BALANCE_GROWTH_LIMITS)
+        line.cell = cell
 
     def fed_funds_line(self):
         """The federal funds rate: the average of each period reported (from the New York Fed), and in the forecast
@@ -567,7 +591,11 @@ class BankModel(model.Model):
                         lambda i: history_values[i] if not self.is_forecast(i) else forecast(i))
 
         def grown(key, assumption):
-            return lambda i: "=%s*(1+%s)" % (bal(key, i - 1), a(assumption, i))
+            """The balance of the period before, grown at a year's rate for the period's share of a year."""
+            def cell(i):
+                growth = "=%s*(1+%s)" % (bal(key, i - 1), a(assumption, i))
+                return growth if self.lag == 1 else "%s^(%s/365)" % (growth, a("days", i))
+            return cell
 
         def same_as_before(key):
             return lambda i: "=%s" % bal(key, i - 1)
@@ -706,7 +734,7 @@ class BankModel(model.Model):
 
     def forecast_notes(self):
         return [
-            "A bank's drivers are its balance sheet and the interest rates on it. Loans and deposits grow at the rates on the Assumptions tab (over the period: a year, or a quarter). Cash and securities are percentages of deposits.",
+            "A bank's drivers are its balance sheet and the interest rates on it. Loans and deposits grow from the period before at the rates on the Assumptions tab. Those are a year's rates, for quarters and half years too: a quarter's growth is (1 + the rate)^(its days / 365), and the first forecast rate is the growth over the last year reported. Cash and securities are percentages of deposits.",
             "Borrowings are what funds the rest of the balance sheet: total assets less deposits, other liabilities, and equity. If loans grow faster than deposits they grow; if deposits grow faster they shrink, and nothing keeps them from going negative: change the growth rates.",
             "Interest is a rate times the balance at the end of the period before, so no formula refers to itself: on loans, on securities and cash, on deposits, on borrowings. Net interest income is the difference.",
             "The allowance for credit losses is a percentage of loans. Net charge-offs are a percentage of last period's loans. The provision is the charge-offs plus the growth of the allowance.",
