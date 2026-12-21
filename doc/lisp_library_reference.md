@@ -3867,11 +3867,14 @@ Makes the spreadsheet and returns its address, as a string.
   same period a year before -- of history.
 - `:kind` is what kind of company it is, which decides the lines of the statements and what drives the forecast:
   `"general"` (an ordinary company, described first below), `"bank"`, `"insurer"` (a property and casualty insurer),
-  or `"asset-manager"`, the last three described under "Banks, insurers, and asset managers" below. `"auto"`, the default,
+  `"reit"` (a real estate investment trust), `"consumer-lender"`, or `"asset-manager"`, the last five described under
+  "Banks, insurers, asset managers, REITs, and consumer lenders" below. `"auto"`, the default,
   chooses by the SEC's industry code for the company (national and state commercial banks and savings institutions are
-  banks; fire, marine, and casualty insurers and surety insurers are insurers; investment advisers are asset managers;
-  everything else is general; and a company is an asset manager if you give `:aum`), and models it as an ordinary company
-  if the SEC's facts lack what the other kind needs, saying why on the Notes tab. Asking for a kind is an error if its
+  banks; fire, marine, and casualty insurers and surety insurers are insurers; real estate investment trusts are REITs;
+  personal credit institutions, short-term business credit institutions, and finance services are consumer lenders; investment advisers are
+  asset managers; everything else is general; and a company is an asset manager if you give `:aum`), and models it as an
+  ordinary company if the SEC's facts lack what the other kind needs (a REIT of mortgages has no buildings; a lender that
+  does not report its loans or its provision), saying why on the Notes tab. Asking for a kind is an error if its
   lines are missing.
 - `:aum`, for an asset manager, is its assets under management in billions at the end of each period, oldest first, ending
   with the latest period reported, such as `(list 8590 10010 11550)`. They are not in the SEC's data, so you type them from the
@@ -4061,7 +4064,7 @@ a margin, taxes, payouts. What such companies report differently has its own han
 - **Payouts.** Dividends are found under the tags companies use (`PaymentsOfDividends`, `...CommonStock`, `PaymentsOfOrdinaryDividends`),
   and the payout assumptions are the average of three years, not the last, so a year of heavy buybacks does not become the plan.
 
-#### Banks, insurers, and asset managers
+#### Banks, insurers, asset managers, REITs, and consumer lenders
 
 A bank does not sell a product. It borrows, mostly from depositors, lends for more, and keeps the difference less its
 losses; an insurer collects premiums now, pays claims later, and invests the "float" in between. For them, revenue
@@ -4197,6 +4200,42 @@ whose SEC filings changed hands -- BlackRock became a new registrant in 2024, so
 ticker -- has only the history there is. Alternative managers (Blackstone, KKR), whose income is performance fees and
 carried interest, are not what this model is for.
 
+**A REIT** (`:kind "reit"`, or `"auto"` for a real estate investment trust; `lisp_financial_reit.py`) owns buildings, rents
+them, and pays most of what it earns to its shareholders. Its books differ from an ordinary company's where it matters:
+
+| | |
+|---|---|
+| FFO | **Funds from operations**: net income plus the depreciation and amortization of real estate and impairments, less the gains on selling properties. It is on the Income Statement, with FFO per share, because a REIT's net income understates what it earns (buildings are depreciated on paper and usually rise in value). Gains and impairments are not forecast. The company's own FFO counts other adjustments, and leaves out amortization that is not of real estate; this one is made from what the SEC's facts give |
+| Dividends | A percentage of FFO, not of net income (which can be small, or negative, for a REIT that pays well) |
+| The plant | The real estate (net of depreciation), plus any plant of the company's own. It is last period's plus **the spending on property** (what is acquired, developed, and improved: a percentage of revenue) less depreciation. Sales of property are not forecast |
+| Funding | A REIT buys with debt and new shares. The cash flow statement has **money from selling shares** (as reported, and in the forecast an amount on the Assumptions tab, like the debt borrowed); both start at the average of the last few years' (the last year's quarters'), so the REIT goes on funding itself as it has. A forecast that spends more takes cash below zero: change them, or the spending. Shares sold add to equity; the share count grows at the rate you assume |
+| No DCF tab | A REIT's capital expenditures are mostly buildings bought, which are the business, not upkeep, so cash from operations less capital expenditures is not what the owners could take out. Compare the price with FFO per share. It has the Quality and Risk tab |
+
+The model needs revenue, real estate (or plant), total assets, equity, and depreciation. A REIT that pays its shareholders under a tag of
+its own (Simon Property) has its dividends worked out as what it paid a share times its shares. A REIT of mortgages (Annaly, AGNC)
+has no buildings and is modeled as an ordinary company; so is a tower company that tags its plant only in some years.
+
+**A consumer lender** (`:kind "consumer-lender"`, or `"auto"` for a personal credit, short-term business credit, or finance services company;
+`lisp_financial_lender.py`) -- a card issuer (Synchrony), an installment lender (OneMain), a subprime auto lender (Credit Acceptance), a
+student lender -- is a bank's business funded by borrowing more than by deposits, and its model is the bank's, with these differences:
+
+- Cash and securities are percentages of **loans**, not of deposits (a lender may have none). Borrowings fund what the equity and the
+  deposits (if any) do not, as for a bank.
+- Its rates are a lender's: the starting guesses are limited to a yield on loans of 60% a year, an allowance of 40% of loans, and
+  charge-offs of 40% of loans a year (a bank's limits are 15%, 10%, and 15%), and the rates do not follow the federal funds rate.
+- Its filings may give less: where it reports no interest on loans, all its interest income (or its revenues) is the interest on loans; where
+  it gives only its total costs, noninterest expense is what is left after interest and the provision; where its tag for the loans it
+  wrote off says 0, the losses are what the provision and the allowance say they were.
+- **Other income (expense)**, the difference between the lines shown and the income before taxes, is held as it was, not taken as 0:
+  for Synchrony it is mostly what it pays its retail partners for a share of the profit, billions a year.
+- There is no FDIC data (a lender that is not a bank is not in it): no Credit Losses tab, no house prices. It has the bank's Valuation tab:
+  excess returns on tangible equity.
+
+It needs interest income (or revenues), interest expense, the provision for credit losses, noninterest expense (or total costs), loans,
+total assets, and equity. Synchrony, OneMain, Credit Acceptance, and Bridgecrest have them; Enova (which reports its loans at fair value),
+Navient, American Express (whose loans are not tagged), and SLM (whose provision is not tagged for every year) do not, and are modeled as ordinary companies
+or, where the SEC puts them in the banks' industries, as banks.
+
 **Berkshire Hathaway and segments that overlap.** Berkshire reports its revenue several ways, and the members overlap: its
 "Insurance and Other" contains the insurance group, and the manufacturing, McLane, and service and retailing businesses,
 all of which are also members. `three-statement-model` takes the segments that add up to the revenue **in every period**,
@@ -4207,7 +4246,7 @@ manufacturing, McLane, Pilot, service and retailing) overlap and change from yea
 
 #### Valuation: the DCF tab
 
-An ordinary company's sheet (and an asset manager's) has a sixth tab, **DCF**, that values the company by discounting the free
+An ordinary company's sheet (and an asset manager's) has a sixth tab, **DCF** (a REIT's does not: see above), that values the company by discounting the free
 cash flow the forecast says it will make. It is the last step of the course the model comes from: the three statements
 tell you what the company will earn, and the DCF tells you what that is worth today.
 
@@ -4445,7 +4484,7 @@ error lists them if one isn't there); `:least-market-cap` and `:most-market-cap`
 
 | Columns | What they are |
 |---|---|
-| `ticker`, `name`, `industry`, `statement template`, `FMP sector`, `FMP industry`, `exchange`, `market cap ($M)`, `price`, `dollar volume a day` | `industry` is the database's (`ticker_industry`), which the ranks are within; `statement template` is the kind of model `three-statement-model` and `compare-companies` use: `"bank"` (banks and thrifts), `"insurer"` (property and casualty insurers) or `"general"` (all others, life insurers and asset managers included), by the database's industry, so a company the SEC classes differently may be modeled otherwise; `FMP sector` and `FMP industry` are as Financial Modeling Prep names them. The rest are from Schwab: the market value is the whole company's, all its classes of shares; the volume is an average of 10 days |
+| `ticker`, `name`, `industry`, `statement template`, `FMP sector`, `FMP industry`, `exchange`, `market cap ($M)`, `price`, `dollar volume a day` | `industry` is the database's (`ticker_industry`), which the ranks are within; `statement template` is the kind of model `three-statement-model` uses: `"bank"` (banks and thrifts), `"insurer"` (property and casualty insurers and reinsurers), `"reit"` (a REIT that owns buildings), `"consumer-lender"` (a lender the SEC puts in an industry of lenders: FMP's "Financial - Credit Services" also has payment networks, so the SEC's industry code is looked up for them) or `"general"` (all others: life insurers, mortgage REITs, asset managers), by the database's industry, so a company the SEC classes differently may be modeled otherwise, and the model itself falls back to `"general"` for a company whose filings lack the lines its template needs; `FMP sector` and `FMP industry` are as Financial Modeling Prep names them. The rest are from Schwab: the market value is the whole company's, all its classes of shares; the volume is an average of 10 days |
 | `value rank`, `quality rank` | Its place in its industry, 0 to 100, the best 100: see below |
 | `momentum rank`, `momentum %`, `volatility %` | How much the price rose over a year, leaving out the latest month, and its place among **all** stocks, 0 to 100; and how much the price moves from week to week (the last 26 weeks, as a year's). See "How the price has moved" below |
 | `price/earnings`, `price/book`, `price/sales`, `EV ($M)`, `EV/EBITDA`, `EV/operating income` | Multiples (EV is enterprise value: the market value plus debt, less cash and short-term investments). Empty where what they are of isn't above 0 |

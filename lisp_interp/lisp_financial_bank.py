@@ -292,6 +292,7 @@ class BankModel(model.Model):
     """The model of a bank: the same tabs as an ordinary company's, with a bank's lines."""
 
     valuation_tab_name = equity_valuation.TAB_NAME    # (not a DCF: see lisp_financial_equity_valuation.py)
+    scale_key = "deposits"              # the balance that cash and securities are percentages of (a lender without deposits: its loans)
     lending_report = None               # house prices where the bank lends (lisp_house_prices.LendingReport), for the Valuation tab
     economy_report = None               # jobs and unemployment there (lisp_local_economy.EconomyReport), for the same
     economy_note = ""                   # why there are none
@@ -341,11 +342,12 @@ class BankModel(model.Model):
             series, formula = growth_rate(balance_key, values)
             rows.append((key, label + " over the %s" % model.PERIOD_NOUNS[self.period] + (", at a year's rate" if lag > 1 else ""),
                          "percent", series, BALANCE_GROWTH_LIMITS, formula))
-        for key, label, balance_key, values in (("cash-to-deposits", "Cash and equivalents, % of deposits", "cash", h.cash),
-                                                ("securities-to-deposits", "Securities, % of deposits", "securities",
+        scale, scale_values = self.scale_key, getattr(h, self.scale_key)
+        for key, label, balance_key, values in (("cash-to-" + scale, "Cash and equivalents, %% of %s" % scale, "cash", h.cash),
+                                                ("securities-to-" + scale, "Securities, %% of %s" % scale, "securities",
                                                  h.securities)):
-            rows.append((key, label, "percent", [safe_ratio(values[i], h.deposits[i]) for i in range(n)], SHARE_OF_DEPOSITS_LIMITS,
-                         lambda i, balance_key=balance_key: sec(bal(balance_key, i), bal("deposits", i))))
+            rows.append((key, label, "percent", [safe_ratio(values[i], scale_values[i]) for i in range(n)], SHARE_OF_DEPOSITS_LIMITS,
+                         lambda i, balance_key=balance_key: sec(bal(balance_key, i), bal(scale, i))))
         rows.append(("loan-yield", "Interest rate on loans (a year's, on last period's loans)", "percent",
                      yearly_rate(h.interest_on_loans, h.loans), model.INTEREST_RATE_LIMITS,
                      rate_formula(lambda i: inc("interest-loans", i), ["loans"])))
@@ -387,7 +389,7 @@ class BankModel(model.Model):
             lines.append(None)
 
         section("balances-header", "The balance sheet (borrowings are what is needed to fund the rest)",
-                ["loan-growth", "deposit-growth", "cash-to-deposits", "securities-to-deposits"])
+                ["loan-growth", "deposit-growth", "cash-to-" + self.scale_key, "securities-to-" + self.scale_key])
         for line in lines:
             if line is not None and line.key in GROWING_BALANCES:
                 self.start_from_last_year(line, GROWING_BALANCES[line.key])
@@ -602,9 +604,9 @@ class BankModel(model.Model):
 
         lines = [
             line("cash", "Cash and equivalents (including deposits at other banks)", h.cash,
-                 lambda i: "=%s*%s" % (a("cash-to-deposits", i), bal("deposits", i))),
+                 lambda i: "=%s*%s" % (a("cash-to-" + self.scale_key, i), bal(self.scale_key, i))),
             line("securities", "Securities (available for sale and held to maturity)", h.securities,
-                 lambda i: "=%s*%s" % (a("securities-to-deposits", i), bal("deposits", i))),
+                 lambda i: "=%s*%s" % (a("securities-to-" + self.scale_key, i), bal(self.scale_key, i))),
             line("loans", "Loans, before the allowance", h.loans, grown("loans", "loan-growth")),
             line("allowance", "Less: allowance for credit losses", h.allowance,
                  lambda i: "=%s*%s" % (a("allowance-ratio", i), bal("loans", i))),

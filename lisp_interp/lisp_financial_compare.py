@@ -411,7 +411,8 @@ class CompanyColumn:
         self.has_options = None         # whether options on its stock are listed (None: not known)
         sic, self.industry = data.sic, data.description
         guess = model.kind_for_industry(sic)
-        self.industry_kind = "general" if guess == "asset-manager" else guess
+        # (a company of a kind that has no rows of its own here -- an asset manager, a REIT, a consumer lender -- is compared with the ordinary companies)
+        self.industry_kind = guess if guess in ROWS else "general"
         self.kind = kind_wanted if kind_wanted != "auto" else self.industry_kind
         template = model.templates()[self.kind]
         periods = list(reversed(lisp_sec.chosen_periods(facts, {"period": period, "count": 2}, who)))

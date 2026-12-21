@@ -68,9 +68,12 @@ six months from today.
   "next earnings" and "last earnings" are the days of its next earnings report and its latest, and "beat estimates (last 4)" how many of its last four reports had earnings per
       share above what analysts had estimated.
   "FMP sector" and "FMP industry" are as FMP names them; "industry" is the database's (ticker_industry), which the ranks are within.
-  "statement template" is the kind of model three-statement-model and compare-companies use for it: "bank" (a bank or thrift), "insurer" (a property
-      and casualty insurer), or "general" (all others, life insurers included). It is by the database's industry, so a company the SEC classes differently
-      may be modeled otherwise; an asset manager is "general" here, as it is modeled so unless you give its assets under management.
+  "statement template" is the kind of model three-statement-model uses for it: "bank" (a bank or thrift), "insurer" (a property and casualty
+      insurer or reinsurer), "reit" (a real estate investment trust that owns buildings), "consumer-lender" (a lender funded by borrowing, which the SEC
+      puts in an industry of lenders: FMP's "Financial - Credit Services" is checked with it, as payment networks are in it too), or "general" (all
+      others: life insurers, mortgage REITs, and asset managers, which are modeled so unless you give their assets under management among them). It is by the
+      database's industry, so a company the SEC classes differently may be modeled otherwise; and the model itself falls back to "general" for a company
+      whose SEC filings lack lines its template needs. compare-companies compares the "reit" and "consumer-lender" with the ordinary companies.
 
 How the price has moved, from the database's weekly prices (lisp_company_screen_prices.py), without dividends.
   "momentum %" is how much it rose over a year, leaving out the latest month, and "momentum rank" its place among ALL the database's stocks,
@@ -101,6 +104,7 @@ import numpy as np
 
 import lisp_company_screen_fmp
 import lisp_company_screen_prices
+import lisp_financial_model
 import lisp_financial_peers
 import lisp_schwab
 import lisp_sec
@@ -132,10 +136,39 @@ BANK_INDUSTRIES = {"Bank", "Bank (Regional)", "Thrift"}
 FINANCIAL_INDUSTRIES = BANK_INDUSTRIES | {"Insurance (Life)", "Insurance (Prop/Cas.)", "Reinsurance", "Financial Svcs. (Div.)",
                                           "Brokers & Exchanges", "Investment Banking", "Investment Co.", "Investment Co.(Foreign)"}
 
-# The statement template (three-statement-model's :kind) a company of an industry of ticker_industry gets: "general" for any other.
-# Life insurers and reinsurers are in "general" too: the insurer template is for property and casualty insurers.
-BANK_TEMPLATE, INSURER_TEMPLATE, GENERAL_TEMPLATE = "bank", "insurer", "general"
-TEMPLATE_OF_INDUSTRY = {**{industry: BANK_TEMPLATE for industry in BANK_INDUSTRIES}, "Insurance (Prop/Cas.)": INSURER_TEMPLATE}
+# The statement template (three-statement-model's :kind) a company gets, as far as the database's industry (ticker_industry) and FMP's say.
+# "general" is for any other; and for a company of FMP's "Financial - Credit Services", whose lenders are among payment networks and the like, the
+# SEC's industry code decides (CREDIT_SERVICES: see lender_templates).
+# Life insurers are "general" too: the insurer template is for property and casualty insurers, which reinsurers mostly are -- but not
+# the life reinsurers (LIFE_REINSURERS). A mortgage REIT has no buildings, which the REIT template needs.
+BANK_TEMPLATE, INSURER_TEMPLATE, REIT_TEMPLATE, LENDER_TEMPLATE, GENERAL_TEMPLATE = "bank", "insurer", "reit", "consumer-lender", "general"
+INSURER_INDUSTRIES = {"Insurance (Prop/Cas.)", "Reinsurance"}
+LIFE_REINSURERS = {"RGA", "GWO.TO"}
+REIT_INDUSTRY, MORTGAGE_REIT = "R.E.I.T.", "REIT - Mortgage"
+CREDIT_SERVICES = "Financial - Credit Services"
+
+
+def statement_template(ticker, industry, fmp_industry):
+    """The statement template a stock gets from its industries (GENERAL_TEMPLATE for a lender not yet found to be one: lender_templates)."""
+    if industry in BANK_INDUSTRIES:
+        return BANK_TEMPLATE
+    if industry in INSURER_INDUSTRIES and ticker not in LIFE_REINSURERS:
+        return INSURER_TEMPLATE
+    if industry == REIT_INDUSTRY and fmp_industry != MORTGAGE_REIT:
+        return REIT_TEMPLATE
+    return GENERAL_TEMPLATE
+
+
+def lender_templates(credentials_path, companies, who):
+    """Gives the statement template "consumer-lender" to each company of FMP's "Financial - Credit Services" that the SEC puts in an
+    industry (SIC code) of lenders. (Its other companies -- payment networks, brokers of loans, and the like -- are not lenders on their
+    own balance sheets.) A company whose industry code can't be found keeps what it has."""
+    for company in companies:
+        if company.fmp is not None and company.fmp.industry == CREDIT_SERVICES and company.template == GENERAL_TEMPLATE:
+            sic, _ = lisp_financial_model.company_industry(credentials_path, company.ticker, who)
+            if lisp_financial_model.kind_for_industry(sic) == LENDER_TEMPLATE:
+                company.template = LENDER_TEMPLATE
+
 
 # The lines read from the SEC, by the keys of lisp_sec.LINE_ITEMS.
 FOUR_QUARTER_LINES = ("revenue", "operating-income", "net-income", "pretax-income")
@@ -432,6 +465,7 @@ class Company:
         self.name, self.exchange = str(reference.get("description") or ""), str(reference.get("exchangeName") or "")
         self.options = reference.get("optionable")
         self.financial = industry in FINANCIAL_INDUSTRIES
+        self.template = statement_template(ticker, industry, None if fmp is None else fmp.industry)
         self.fundamental = fundamental
         close = positive(quote.get("closePrice"))
         self.price = positive(quote.get("lastPrice")) or close
@@ -568,7 +602,7 @@ def screen_row(company, value_rank, quality_rank, usual_analysts):
     net_debt = None if c.debt is None else c.debt - c.cash
     eps_growth = c.from_schwab("epsChangePercentTTM") if income is not None else None       # (from a loss, or to one, it means nothing)
     return (
-        c.ticker, c.name, c.industry, TEMPLATE_OF_INDUSTRY.get(c.industry, GENERAL_TEMPLATE), None if f is None else f.sector, None if f is None else f.industry, c.exchange, rounded(over(c.market_value, MILLION), 1), c.price,
+        c.ticker, c.name, c.industry, c.template, None if f is None else f.sector, None if f is None else f.industry, c.exchange, rounded(over(c.market_value, MILLION), 1), c.price,
         None if volume is None or c.price is None else round(volume * c.price),
         rounded(value_rank, 0), rounded(quality_rank, 0), NAN if c.momentum_rank is None else rounded(c.momentum_rank, 0),
         rounded(over(c.market_value, c.net_income)), rounded(over(c.market_value, c.equity)), rounded(over(c.market_value, c.revenue)),
@@ -714,6 +748,7 @@ def company_screen(credentials_path, *options):
     momentum_ranks = lisp_company_screen_prices.momentum_ranks(prices)
     companies = [Company(t, industry_of[t], fundamentals[t], quotes[t], sec, fmp.get(t), prices.get(t), momentum_ranks.get(t)) for t in quotes]
     companies = [c for c in companies if c.market_value is not None]
+    lender_templates(credentials_path, companies, who)
     companies.sort(key=lambda c: -c.market_value)
     value_ranks, quality_ranks = combined_ranks(companies, Company.value_measures), combined_ranks(companies, Company.quality_measures)
     usual = usual_analysts(companies)

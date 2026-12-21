@@ -416,6 +416,25 @@ class SheetLayout:
                 self.row_of[line.key] = FIRST_LINE_ROW + position
 
 
+def replaced(layout, key, change):
+    """The layout with the line `key` changed by `change`, a function of the line that returns its replacement."""
+    lines = list(layout.lines)
+    for position, line in enumerate(lines):
+        if line is not None and line.key == key:
+            lines[position] = change(line)
+    return SheetLayout(layout.name, layout.title, lines)
+
+
+def inserted_after(layout, key, new_lines):
+    """The layout with new lines after the line `key`."""
+    lines = []
+    for line in layout.lines:
+        lines.append(line)
+        if line is not None and line.key == key:
+            lines += new_lines
+    return SheetLayout(layout.name, layout.title, lines)
+
+
 class Model:
     """The whole model: the tabs, and the periods their columns are."""
 
@@ -1215,8 +1234,11 @@ def templates():
     import lisp_financial_asset_manager
     import lisp_financial_bank
     import lisp_financial_insurer
+    import lisp_financial_lender
+    import lisp_financial_reit
     return {"general": GENERAL, "bank": lisp_financial_bank.TEMPLATE, "insurer": lisp_financial_insurer.TEMPLATE,
-            "asset-manager": lisp_financial_asset_manager.TEMPLATE}
+            "asset-manager": lisp_financial_asset_manager.TEMPLATE, "reit": lisp_financial_reit.TEMPLATE,
+            "consumer-lender": lisp_financial_lender.TEMPLATE}
 
 
 def count_option(options, name, default, who):
@@ -1464,14 +1486,16 @@ def three_statement_model(credentials_path, company, *options):
     spreadsheet's address. :period is "annual", "semiannual" or "quarterly" (5 years each way, 6 half years, or 8 quarters, unless
     :history and :forecast say). :kind is "general" (an ordinary company: revenue, costs, working capital,
     plant), "bank" (loans, deposits, interest rates, credit losses), "insurer" (a property and casualty
-    insurer: premiums, loss and expense ratios, investments, reserves), or "asset-manager" (revenue is a fee
+    insurer: premiums, loss and expense ratios, investments, reserves), "reit" (a real estate investment trust: rent,
+    funds from operations, dividends from them, buying property with debt and new shares), "consumer-lender" (a bank's
+    model for a lender funded by borrowing more than deposits: loans, yields, charge-offs, the provision), or "asset-manager" (revenue is a fee
     on assets under management, which you give with :aum, a list of numbers in billions, one for the end of
     each period, oldest first, ending with the latest period reported); "auto", the default, chooses by the
     SEC's industry code for the company (an asset manager if you give :aum), and models it as an ordinary
-    company if the SEC's facts lack what the other kind needs. :flows, for an asset manager, is its net flows in billions
+    company if the SEC's facts lack what the other kind needs (a REIT of mortgages, with no real estate, is one). :flows, for an asset manager, is its net flows in billions
     in each period (with :aum), which split the growth of AUM into organic growth and the market's. An ordinary company or
     asset manager also has a Quality and Risk tab (leverage, interest coverage, quality of earnings, the Altman Z'' and
-    Piotroski F scores) and a DCF tab, a discounted-cash-flow valuation with the returns on invested capital; :price,
+    Piotroski F scores) and a DCF tab (a REIT has the Quality and Risk tab, but no DCF: its capital expenditures are buildings bought), a discounted-cash-flow valuation with the returns on invested capital; :price,
     today's share price, makes the weight of debt in its discount rate the market's, shows how the value compares with
     the price, and works out the growth the price implies. A bank or an insurer has a Valuation tab in place of the DCF:
     excess returns on its tangible equity, and price to tangible book. :volatility, with :price, is the implied

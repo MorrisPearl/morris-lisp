@@ -82,7 +82,7 @@ HOW THE CODE IS ORGANIZED
     lisp_financial_compare.py compare-companies (companies side by side in a Google Sheet, as amounts or percentages; valuation rows; peers)
     lisp_financial_compare_valuation.py  the valuation rows at the bottom of a compare-companies sheet
     lisp_financial_peers.py   comparable-companies (stocks in the same industry, nearest in size, from ticker_industry in the database)
-    lisp_financial_bank.py, lisp_financial_insurer.py, lisp_financial_asset_manager.py   the bank, insurer, and asset manager models of three-statement-model
+    lisp_financial_bank.py, lisp_financial_insurer.py, lisp_financial_asset_manager.py, lisp_financial_reit.py, lisp_financial_lender.py   the bank, insurer, asset manager, REIT, and consumer lender models of three-statement-model
     lisp_financial_credit.py  a bank model's Credit Losses and FDIC Call Reports tabs (loans by type, Base/Adverse/Severe scenarios,
                               funding, securities, commercial real estate concentration, warning signs)
     lisp_financial_equity_valuation.py  a bank's or insurer's Valuation tab (excess returns on tangible equity, price to tangible book)

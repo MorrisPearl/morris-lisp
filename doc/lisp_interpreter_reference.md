@@ -6935,6 +6935,8 @@ The Python files:
 | `lisp_financial_bank.py` | The bank model of `three-statement-model`: loans, deposits, interest rates, credit losses |
 | `lisp_financial_insurer.py` | The property and casualty insurer model of `three-statement-model`: premiums, loss and expense ratios, float |
 | `lisp_financial_asset_manager.py` | The asset manager model of `three-statement-model`: revenue from assets under management and a fee rate |
+| `lisp_financial_reit.py` | The REIT model of `three-statement-model`: funds from operations, dividends from them, buying property with debt and new shares |
+| `lisp_financial_lender.py` | The consumer lender model of `three-statement-model`: a bank's model for a lender funded by borrowing, with a lender's yields and losses |
 | `lisp_financial_dcf.py` | The DCF tab of `three-statement-model`: free cash flow, WACC, terminal value, value per share, returns on invested capital, the growth the price implies, and a sensitivity table |
 | `lisp_financial_quality.py` | The Quality and Risk tab of `three-statement-model`: leverage, interest coverage, quality of earnings, the Altman Z'' score, the Piotroski F-score |
 | `lisp_financial_equity_valuation.py` | The Valuation tab of a bank's or insurer's `three-statement-model`: excess returns on tangible equity, price to tangible book |

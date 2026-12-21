@@ -250,8 +250,6 @@ class TestWhatFmpSays(ScreenTestCase):
         row = self.rows()["W2"]
         self.assertEqual((str(row["FMP sector"]), str(row["FMP industry"]), str(row["industry"])), ("Industrials", "Widgets & Gadgets", "Widgets"))
         self.assertEqual(str(row["statement template"]), "general")
-        self.assertEqual(screen.TEMPLATE_OF_INDUSTRY["Thrift"], "bank")
-        self.assertEqual(screen.TEMPLATE_OF_INDUSTRY["Insurance (Prop/Cas.)"], "insurer")
         self.assertAlmostEqual(row["to price target %"], 20.0)                            # (60 over a price of 50)
         self.assertEqual((row["price targets"], str(row["targets from"])), (4, "last quarter"))
         self.assertEqual((str(row["next earnings"]), row["beat estimates (last 4)"]), ("2027-02-01", 3))
@@ -294,6 +292,47 @@ WEEK = datetime.timedelta(days=7)
 def weekly(close_of):
     """{Monday: close} for the 53 weeks to MONDAY, close_of being given how many weeks ago each is."""
     return {MONDAY - back * WEEK: close_of(back) for back in range(53)}
+
+
+class TestStatementTemplates(unittest.TestCase):
+    """The kind of model a stock gets: by its industry, and for a company in FMP's credit services, by the SEC's industry code."""
+
+    def test_by_the_industry_of_the_database(self):
+        template = screen.statement_template
+        self.assertEqual(template("BK1", "Bank", None), "bank")
+        self.assertEqual(template("BK2", "Bank (Regional)", None), "bank")
+        self.assertEqual(template("TH", "Thrift", None), "bank")
+        self.assertEqual(template("PC", "Insurance (Prop/Cas.)", None), "insurer")
+        self.assertEqual(template("LF", "Insurance (Life)", None), "general")
+        self.assertEqual(template("W", "Widgets", None), "general")
+
+    def test_a_reinsurer_is_an_insurer_unless_it_insures_lives(self):
+        self.assertEqual(screen.statement_template("RNR", "Reinsurance", None), "insurer")
+        self.assertEqual(screen.statement_template("RGA", "Reinsurance", None), "general")
+
+    def test_a_reit_of_buildings_is_a_reit_and_one_of_mortgages_is_not(self):
+        self.assertEqual(screen.statement_template("O", "R.E.I.T.", "REIT - Retail"), "reit")
+        self.assertEqual(screen.statement_template("O", "R.E.I.T.", None), "reit")
+        self.assertEqual(screen.statement_template("AGNC", "R.E.I.T.", "REIT - Mortgage"), "general")
+
+    def test_a_lender_is_found_by_the_sec_industry_code_of_the_companies_of_credit_services(self):
+        class Fake:
+            def __init__(self, ticker, fmp_industry, template="general"):
+                self.ticker, self.template = ticker, template
+                self.fmp = None if fmp_industry is None else types.SimpleNamespace(industry=fmp_industry)
+
+        companies = [Fake("LEND", screen.CREDIT_SERVICES), Fake("NET", screen.CREDIT_SERVICES), Fake("W", "Widgets"),
+                     Fake("NOFMP", None), Fake("BANK", screen.CREDIT_SERVICES, "bank")]
+        codes = {"LEND": 6141, "NET": 7389, "W": 6141, "NOFMP": 6141, "BANK": 6141}
+        asked = []
+
+        def industry(credentials_path, ticker, who):
+            asked.append(ticker)
+            return codes[ticker], ""
+        with mock.patch.object(screen.lisp_financial_model, "company_industry", industry):
+            screen.lender_templates("creds", companies, "test")
+        self.assertEqual([c.template for c in companies], ["consumer-lender", "general", "general", "general", "bank"])
+        self.assertEqual(asked, ["LEND", "NET"])           # (only the companies of credit services that are not in a template yet)
 
 
 class TestHowThePriceMoved(ScreenTestCase):
