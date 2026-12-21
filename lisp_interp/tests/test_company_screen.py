@@ -249,6 +249,9 @@ class TestWhatFmpSays(ScreenTestCase):
                                 next_earnings=datetime.date(2027, 2, 1), beats=3)}
         row = self.rows()["W2"]
         self.assertEqual((str(row["FMP sector"]), str(row["FMP industry"]), str(row["industry"])), ("Industrials", "Widgets & Gadgets", "Widgets"))
+        self.assertEqual(str(row["statement template"]), "general")
+        self.assertEqual(screen.TEMPLATE_OF_INDUSTRY["Thrift"], "bank")
+        self.assertEqual(screen.TEMPLATE_OF_INDUSTRY["Insurance (Prop/Cas.)"], "insurer")
         self.assertAlmostEqual(row["to price target %"], 20.0)                            # (60 over a price of 50)
         self.assertEqual((row["price targets"], str(row["targets from"])), (4, "last quarter"))
         self.assertEqual((str(row["next earnings"]), row["beat estimates (last 4)"]), ("2027-02-01", 3))

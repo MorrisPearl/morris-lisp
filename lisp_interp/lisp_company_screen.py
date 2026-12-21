@@ -68,6 +68,9 @@ six months from today.
   "next earnings" and "last earnings" are the days of its next earnings report and its latest, and "beat estimates (last 4)" how many of its last four reports had earnings per
       share above what analysts had estimated.
   "FMP sector" and "FMP industry" are as FMP names them; "industry" is the database's (ticker_industry), which the ranks are within.
+  "statement template" is the kind of model three-statement-model and compare-companies use for it: "bank" (a bank or thrift), "insurer" (a property
+      and casualty insurer), or "general" (all others, life insurers included). It is by the database's industry, so a company the SEC classes differently
+      may be modeled otherwise; an asset manager is "general" here, as it is modeled so unless you give its assets under management.
 
 How the price has moved, from the database's weekly prices (lisp_company_screen_prices.py), without dividends.
   "momentum %" is how much it rose over a year, leaving out the latest month, and "momentum rank" its place among ALL the database's stocks,
@@ -128,6 +131,11 @@ NAN = float("nan")
 BANK_INDUSTRIES = {"Bank", "Bank (Regional)", "Thrift"}
 FINANCIAL_INDUSTRIES = BANK_INDUSTRIES | {"Insurance (Life)", "Insurance (Prop/Cas.)", "Reinsurance", "Financial Svcs. (Div.)",
                                           "Brokers & Exchanges", "Investment Banking", "Investment Co.", "Investment Co.(Foreign)"}
+
+# The statement template (three-statement-model's :kind) a company of an industry of ticker_industry gets: "general" for any other.
+# Life insurers and reinsurers are in "general" too: the insurer template is for property and casualty insurers.
+BANK_TEMPLATE, INSURER_TEMPLATE, GENERAL_TEMPLATE = "bank", "insurer", "general"
+TEMPLATE_OF_INDUSTRY = {**{industry: BANK_TEMPLATE for industry in BANK_INDUSTRIES}, "Insurance (Prop/Cas.)": INSURER_TEMPLATE}
 
 # The lines read from the SEC, by the keys of lisp_sec.LINE_ITEMS.
 FOUR_QUARTER_LINES = ("revenue", "operating-income", "net-income", "pretax-income")
@@ -536,7 +544,7 @@ class Company:
 
 
 SCREEN_COLUMNS = [
-    "ticker", "name", "industry", "FMP sector", "FMP industry", "exchange", "market cap ($M)", "price", "dollar volume a day",
+    "ticker", "name", "industry", "statement template", "FMP sector", "FMP industry", "exchange", "market cap ($M)", "price", "dollar volume a day",
     "value rank", "quality rank", "momentum rank",
     "price/earnings", "price/book", "price/sales", "EV ($M)", "EV/EBITDA", "EV/operating income",
     "earnings yield %", "free cash flow yield %", "dividend yield %", "buyback yield %",
@@ -560,7 +568,7 @@ def screen_row(company, value_rank, quality_rank, usual_analysts):
     net_debt = None if c.debt is None else c.debt - c.cash
     eps_growth = c.from_schwab("epsChangePercentTTM") if income is not None else None       # (from a loss, or to one, it means nothing)
     return (
-        c.ticker, c.name, c.industry, None if f is None else f.sector, None if f is None else f.industry, c.exchange, rounded(over(c.market_value, MILLION), 1), c.price,
+        c.ticker, c.name, c.industry, TEMPLATE_OF_INDUSTRY.get(c.industry, GENERAL_TEMPLATE), None if f is None else f.sector, None if f is None else f.industry, c.exchange, rounded(over(c.market_value, MILLION), 1), c.price,
         None if volume is None or c.price is None else round(volume * c.price),
         rounded(value_rank, 0), rounded(quality_rank, 0), NAN if c.momentum_rank is None else rounded(c.momentum_rank, 0),
         rounded(over(c.market_value, c.net_income)), rounded(over(c.market_value, c.equity)), rounded(over(c.market_value, c.revenue)),
