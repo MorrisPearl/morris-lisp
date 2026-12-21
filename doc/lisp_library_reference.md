@@ -3959,7 +3959,7 @@ the formulas are written for Google Sheets and have not been tried in Excel.)
 
 **The forecast assumptions are formulas.** In the first forecast period an assumption's cell is a formula of the reported
 periods that starts the forecast -- the last period's value, within the limits (`=MIN(MAX(G12,-0.2),0.2)`), or the average
-of the last year's quarters, or of the last three years for a payout (`=MIN(MAX(AVERAGE(E30,F30,G30),0),1.5)`) -- so you can
+of the last year's quarters (their median, for growth over a year before), or of the last three years for a payout (`=MIN(MAX(AVERAGE(E30,F30,G30),0),1.5)`) -- so you can
 see where it came from. In every later forecast period it is the **period before's** (`=H12`), so changing one period
 changes all the periods after it, until one of them has a number or a formula of its own. Type over any cell: a number, or
 a formula that depends on the period before (`=H12*0.9` for a growth rate that fades a tenth each year; `=H12-0.01` for a
@@ -3991,10 +3991,14 @@ That every number on the balance sheet follows from a statement or an assumption
 the test that the formulas fit together. If you add a line of your own, the check will tell you whether you did it right.
 
 **The assumptions' starting values** are guesses from the reported periods, so that the sheet works as it comes: the last
-period's value (for half years and quarters, the average of the last year's, or for a bank's loans and deposits their growth over the last year), kept within limits so that one extraordinary year is not
+period's value (for half years and quarters, the average of the last year's), kept within limits so that one extraordinary year is not
 assumed to go on for ever -- growth between -20% and +20% a period, the tax rate between 0 and 40%, and so on (they are named at
 the top of `lisp_financial_model.py`). A payout is lumpy -- a company buys back no stock for years and then a great deal in
-one -- so the dividend and buyback percentages, for years, are the average of the last three. They are guesses, not
+one -- so the dividend and buyback percentages, for years, are the average of the last three. For quarters, growth over the same quarter a year before
+(revenue, each segment's, a bank's noninterest income, an insurer's premiums) starts from the **median** of the last four quarters,
+not their average: when a quarter a year ago had a big loss or gain, the growth since is hundreds of percent, and would swamp the
+other three. (KeyCorp's noninterest income was negative in the fourth quarter of 2024, so its growth a year later was -499%; the
+other three grew 2% to 8%.) A bank's loans and deposits start from their growth over the last year. They are guesses, not
 forecasts: **replace them**. In particular, borrowing starts at 0 whatever the company has been doing, so a company
 that has been borrowing to fund its buybacks will show its cash piling up (or, if it spends more than it earns, going negative:
 nothing in the model borrows for you).

@@ -360,6 +360,15 @@ class TestQuarterlyBankModel(ModelTestCase):
         self.assertIn("at a year's rate", self.model.assumptions["loan-growth"][1])
         self.assertTrue(self.formula("Balance Sheet", "loans", 6).endswith("^(OFFSET(days_in_period,0,I$5)/365)"))
 
+    def test_one_bad_quarter_does_not_set_the_growth_of_noninterest_income(self):
+        self.use(build(bank_facts(quarterly=True), "bank", "quarterly", 8, 2))
+        usual = self.v("Assumptions", "noninterest-growth", 8)
+        self.assertGreater(usual, 0)
+        set_input(self.sheets, self.model, "Income Statement", "noninterest-income", 0, -30.0)       # (a loss a year before)
+        self.assertLess(self.v("Assumptions", "noninterest-growth", 4), -1.0)
+        self.assertAlmostEqual(self.v("Assumptions", "noninterest-growth", 8), usual, delta=0.05)
+        self.assertGreater(self.v("Assumptions", "noninterest-growth", 8), 0)
+
     def test_the_first_growth_rate_is_within_the_limits(self):
         self.use(build(bank_facts(quarterly=True), "bank", "quarterly", 6, 2))
         self.sheets.cells["Balance Sheet"][(self.model.layouts["Balance Sheet"].row_of["loans"] - 1, 7)] = 5000.0     # (a big purchase)

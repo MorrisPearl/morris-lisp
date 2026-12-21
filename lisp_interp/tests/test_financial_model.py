@@ -325,6 +325,20 @@ class TestModelFromReportedNumbers(LispTestCase):
         first = model.sheets()[0]["cells"][row - 1][8][0]
         self.assertEqual(first, "=MIN(MAX(AVERAGE(E{0},F{0},G{0},H{0}),0),0.4)".format(row))
 
+    def test_quarterly_growth_starts_from_the_median_so_that_one_quarter_does_not_set_it(self):
+        model = build(period="quarterly", history=8, forecast=2)
+        row = model.layouts["Assumptions"].row_of["growth"]
+        self.assertEqual(model.sheets()[0]["cells"][row - 1][10][0], "=MIN(MAX(MEDIAN(G{0},H{0},I{0},J{0}),-0.2),0.2)".format(row))
+        sheets = evaluated(model)
+        set_input(sheets, model, "Income Statement", "revenue", 1, -50.0)         # (a loss, a year before one of the last four)
+        self.assertLess(value(sheets, model, "Assumptions", "growth", 5), -2.0)
+        self.assertAlmostEqual(value(sheets, model, "Assumptions", "growth", 8), 0.10, places=6)      # (the others grew 10%)
+
+    def test_each_segments_quarterly_growth_starts_from_the_median_too(self):
+        model = build(period="quarterly", history=8, forecast=2, segments=lambda totals: [("Widgets", list(totals))])
+        row = model.layouts["Assumptions"].row_of["segment-growth-0"]
+        self.assertIn("MEDIAN(", model.sheets()[0]["cells"][row - 1][10][0])
+
     def test_each_line_has_a_sparkline_of_the_reported_periods_only(self):
         tabs = {tab["name"]: tab for tab in self.model.sheets()}
         row = self.model.layouts["Income Statement"].row_of["revenue"]
@@ -654,13 +668,6 @@ class TestHelpers(LispTestCase):
         self.assertIsNone(fm.safe_ratio(3, 0))
         self.assertIsNone(fm.safe_ratio(None, 2))
         self.assertEqual(fm.safe_ratio(3, 2), 1.5)
-
-    def test_a_guess_is_the_last_value_or_the_last_years_quarters_kept_within_limits(self):
-        annual = build()
-        self.assertEqual(annual.default_guess([0.1, None, 0.5], (0, 0.2)), 0.2)
-        self.assertEqual(annual.default_guess([None, None], (0, 1)), 0.0)
-        quarterly = build("quarterly", history=6)
-        self.assertAlmostEqual(quarterly.default_guess([9, 1, 2, 3, 4], (-100, 100)), 2.5)
 
     def test_a_missing_line_is_zero_and_the_notes_say_so(self):
         model = build()

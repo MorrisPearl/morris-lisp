@@ -128,6 +128,10 @@ NO_LIMITS = (-1e9, 1e9)
 # for years, is the average of the last few years' rather than the last year's:
 SMOOTHED_ASSUMPTIONS = ("dividend-payout", "buyback-payout")
 SMOOTHED_YEARS = 3
+# Growth over the same period a year before starts, for quarters and half years, from the median of the last year's, not the
+# average: after a quarter with a big loss or gain its growth is hundreds of percent, which would swamp the other three.
+# (The growth of each segment's revenue does too.)
+MEDIAN_ASSUMPTIONS = ("growth", "noninterest-growth", "premium-growth")
 
 
 # ---------------------------------------------------------------------------
@@ -644,20 +648,11 @@ class Model:
             return known[-self.lag:]
         return known[-SMOOTHED_YEARS:] if smoothed else known[-1:]
 
-    def default_guess(self, series, limits, smoothed=False):
-        """The forecast's starting value for an assumption: the last period's, or the average of the last
-        year's quarters (of the last few years, if `smoothed`); within the limits; 0 if the history has none."""
-        recent = [series[i] for i in self.guess_positions(series, smoothed)]
-        if not recent:
-            return 0.0
-        guess = sum(recent) / len(recent)
-        return min(max(guess, limits[0]), limits[1])
-
-    def assumption_cells(self, key, series, limits, smoothed, history_cell):
+    def assumption_cells(self, key, series, limits, smoothed, history_cell, middle="AVERAGE"):
         """The cells of an assumption's row, as a function of the period's index. A reported period's is worked out
         from the statements (`history_cell`). The first forecast period's is a formula of the reported periods that
         starts the forecast -- the last period's value, or the average of the last year's quarters (or of the last
-        years), within the limits -- and each later period's is the period before's. All can be typed over."""
+        years; or their median, if `middle` is "MEDIAN"), within the limits -- and each later period's is the period before's. All can be typed over."""
         positions = self.guess_positions(series, smoothed)
 
         def cell(i):
@@ -668,7 +663,7 @@ class Model:
             if not positions:
                 return 0.0
             refs = [self.ref(ASSUMPTIONS, key, j, ASSUMPTIONS) for j in positions]
-            guess = refs[0] if len(refs) == 1 else "AVERAGE(%s)" % ",".join(refs)
+            guess = refs[0] if len(refs) == 1 else "%s(%s)" % (middle, ",".join(refs))
             if limits != NO_LIMITS:
                 guess = "MIN(MAX(%s,%s),%s)" % (guess, "%.10g" % limits[0], "%.10g" % limits[1])
             return "=" + guess
@@ -723,7 +718,8 @@ class Model:
         that starts from the history and then follows the period before."""
         _, label, number_format, series, limits, formula = self.assumptions[key]
         line = Line(key, label, number_format, (),
-                    self.assumption_cells(key, series, limits, key in SMOOTHED_ASSUMPTIONS, formula))
+                    self.assumption_cells(key, series, limits, key in SMOOTHED_ASSUMPTIONS, formula,
+                                          "MEDIAN" if key in MEDIAN_ASSUMPTIONS else "AVERAGE"))
         line.editable = True
         return line
 
@@ -757,7 +753,7 @@ class Model:
                 return None
             return "=IFERROR(%s/%s-1,0)" % (inc("segment-%d" % number, i), inc("segment-%d" % number, i - self.lag))
         line = Line(key, "%s, growth" % name, "percent", (),
-                    self.assumption_cells(key, series, GROWTH_LIMITS, False, history))
+                    self.assumption_cells(key, series, GROWTH_LIMITS, False, history, "MEDIAN"))
         line.editable = True
         line.name = range_name(name) + "_growth"
         return line
@@ -1090,7 +1086,7 @@ class Model:
             "",
             "How the forecast works",
             *self.forecast_notes(),
-            "The starting assumptions are guesses from the reported periods (the last period's, or the average of the last year's quarters), kept within limits: replace them with your own.",
+            "The starting assumptions are guesses from the reported periods (the last period's, or the average of the last year's quarters; for growth over a year before, their median, so that one unusual quarter doesn't set it), kept within limits: replace them with your own.",
             "The lines called other are what is left between the lines shown and the company's own subtotals, so that the subtotals are as reported.",
             "",
             *self.quality_notes(),
