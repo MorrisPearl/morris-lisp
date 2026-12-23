@@ -17,21 +17,30 @@ manual):
      are tagged, and many companies tagged the ticker before), and the industry is worked out from the SEC's industry code (SIC), below.
   3. Its prices: FMP's daily closes from :from to its last day, as the close of each week (the table weekly_prices, as the updater keeps
      it). The prices stop at the stock's last day, or six months after the company's last report, if that is sooner: a ticker can be
-     given to another company later.
+     given to another company later. (A foreign company reports once a year, so its stock may trade for longer after its last report:
+     if its exchange gave notice later than those six months that it was taking the stock off its list, the prices go on to that day.)
   4. Its industry: the one the database's list (ticker_industry) gives most often to today's companies in the same FMP industry. For a
      company FMP has no profile of, the one most often given to the companies with the same SIC code that FMP has (or, failing that, the
      same first two digits of it).
-  5. How it ended, from the company's filings with the SEC (its 8-Ks of the year before and after its last day):
-       "bankrupt"   it reported a bankruptcy (item 1.03): its shareholders are taken to have got nothing
-       "bought"     it reported a change in control (item 5.01) and no bankruptcy: the buyer paid about its last price
-       "other"      neither: it was dropped by the exchange, or went private, or stopped reporting. Such stocks have lost about 30% more after
-                    their last price on an exchange, on average (Shumway, "The Delisting Bias in CRSP Data", 1997), so its value is 70% of it
+  5. How it ended, from the filings with the SEC of the year before and after its last day. The first of these that fits:
+       "bankrupt"   the company reported a bankruptcy (an 8-K's item 1.03): its shareholders are taken to have got nothing
+       "bought"     it reported a change in control (item 5.01); or its exchange's notice that it was taking the stock off its list (Form
+                    25-NSE) is under the rule for shares that have been exchanged for cash or for other shares (12d2-2(a)(3)), as in a
+                    merger; or, with no such notice, there are the papers of a merger, a tender offer, or going private (MERGER_PAPERS),
+                    and the stock ended near its highest price of its last two months, as one does whose buyer's price is known (the
+                    price of one whose merger failed falls). Its holders got about its last price
+       "renamed"    it went on reporting for more than half a year, and nothing says that its stock left an exchange: only its ticker
+                    changed (Harsco, HSC, became Enviri, NVRI). Its holders kept what they had, worth its last price
+       "other"      none of these: it was dropped by its exchange, or left it, or stopped reporting. Such stocks have lost about 30% more
+                    after their last price on an exchange, on average (Shumway, "The Delisting Bias in CRSP Data", 1997), so its value is
+                    70% of it
 
 The table delisted_stocks has, for each: ticker, cik, name, industry, fmp_industry, last_day, last_close, ended, and value_at_end (what a
-holder got: 0, the last close, or 70% of it). delisted_asked has each SEC number looked at, and what became of it, so that a run that is stopped
+holder had: 0, the last close, or 70% of it). delisted_asked has each SEC number looked at, and what became of it, so that a run that is stopped
 carries on, and another later looks only at the companies new to the list.
 """
 
+import collections
 import datetime
 import json
 import re
@@ -56,8 +65,20 @@ NO_PROFILE = "FMP has no stock for it"
 DEFAULT_FROM = datetime.date(2018, 1, 1)
 LONG_CACHE_HOURS = 24 * 90                      # what FMP and the SEC say of a company that no longer trades doesn't change
 PRICES_AFTER_LAST_REPORT = datetime.timedelta(days=183)
-ENDING_WINDOW = datetime.timedelta(days=365)    # the 8-Ks looked at: from a year before the last day to a year after
-BANKRUPTCY_ITEM, CHANGE_IN_CONTROL_ITEM = "1.03", "5.01"
+ENDING_WINDOW = datetime.timedelta(days=365)    # the filings looked at: from a year before the last day to a year after
+BANKRUPTCY_ITEM, LEAVING_EXCHANGE_ITEM, CHANGE_IN_CONTROL_ITEM = "1.03", "3.01", "5.01"
+NOTICE_FORM, COMPANYS_NOTICE_FORM = "25-NSE", "25"      # the stock is leaving the exchange, says the exchange, or the company
+NOTICE_URL = "https://www.sec.gov/Archives/edgar/data/%d/%s/primary_doc.xml"
+MOST_NOTICES = 20                               # the notices read, latest first (a bank may have one for each of many notes)
+EXCHANGED_RULE = "12d2-2(a)(3)"                 # the rule a notice is under if the shares were exchanged for cash or other shares
+COMMON_SHARES = ("COMMON", "ORDINARY", "DEPOSITARY", "DEPOSITORY", "SHARE", "STOCK", "UNIT", "ADS")
+OTHER_SECURITIES = r"PREFERRED|PREFERENCE|WARRANT|RIGHTS|NOTES|DEBENTURE"
+MERGER_PAPERS = {"DEFM14A", "DEFM14C",          # what shareholders are sent to vote on a merger, or to tell them of one
+                 "425",                         # what is said to them of an exchange of shares
+                 "SC TO-T", "SC 14D9",          # an offer to buy their shares, and what the company thinks of it
+                 "SC 13E3"}                     # going private
+STEADY_DAYS, STEADY_SHARE = datetime.timedelta(days=60), 0.8        # near its highest price of its last two months: at least 80% of it
+STILL_REPORTING = datetime.timedelta(days=200)
 OTHER_ENDING_SHARE = 0.7                        # what an "other" ending is taken to leave of the last price
 WEEKDAYS_TO_THE_CLOSE = 4
 
@@ -94,21 +115,44 @@ def industry_of_fmp_industry(rows):
     return {fmp_industry: max(sorted(found), key=lambda name: found[name]) for fmp_industry, found in counts.items()}
 
 
-def ending(eight_ks, last_day):
-    """How a stock ended ("bankrupt", "bought" or "other"), from its 8-Ks: [(the day filed, "1.03,3.03,...")]."""
-    items = set()
-    for filed, listed in eight_ks:
-        if last_day - ENDING_WINDOW <= filed <= last_day + ENDING_WINDOW:
-            items |= set(str(listed).split(","))
+Filing = collections.namedtuple("Filing", ["form", "filed", "items", "accession"])     # items: an 8-K's, such as "1.03,3.03"
+Notice = collections.namedtuple("Notice", ["filed", "rule"])                          # an exchange's, that it was dropping a stock
+
+
+def ending(filings, notices, daily, last_day):
+    """How a stock ended ("bankrupt", "bought", "renamed" or "other"; see the top of this file), from the company's filings [Filing],
+    the exchange's notices about its shares [Notice], and its prices [(day, close)]."""
+    near = [filing for filing in filings if abs(filing.filed - last_day) <= ENDING_WINDOW]
+    items = {item for filing in near if filing.form == "8-K" for item in filing.items.split(",")}
     if BANKRUPTCY_ITEM in items:
         return "bankrupt"
     if CHANGE_IN_CONTROL_ITEM in items:
         return "bought"
+    near_notices = [notice for notice in notices if abs(notice.filed - last_day) <= ENDING_WINDOW]
+    if near_notices:
+        nearest = min(near_notices, key=lambda notice: abs(notice.filed - last_day))
+        return "bought" if nearest.rule == EXCHANGED_RULE else "other"
+    forms = {filing.form.split("/")[0] for filing in near}          # ("SC 13E3/A" is a change to an "SC 13E3")
+    if forms & MERGER_PAPERS and ended_steady(daily, last_day):
+        return "bought"
+    if "8-K" in forms and LEAVING_EXCHANGE_ITEM not in items and COMPANYS_NOTICE_FORM not in forms and went_on_reporting(filings, last_day):
+        return "renamed"
     return "other"
 
 
+def ended_steady(daily, last_day):
+    """Whether a stock's last close is near its highest of its last two months."""
+    closes = dict(daily)
+    return closes[last_day] >= STEADY_SHARE * max(close for when, close in daily if when >= last_day - STEADY_DAYS)
+
+
+def went_on_reporting(filings, last_day):
+    """Whether a company filed a quarterly or annual report long after its stock's last day."""
+    return any(filing.form in lisp_sec.REPORT_FORMS and filing.filed > last_day + STILL_REPORTING for filing in filings)
+
+
 def value_at_end(ended, last_close):
-    return {"bankrupt": 0.0, "bought": last_close}.get(ended, OTHER_ENDING_SHARE * last_close)
+    return {"bankrupt": 0.0, "bought": last_close, "renamed": last_close}.get(ended, OTHER_ENDING_SHARE * last_close)
 
 
 def submissions(credentials_path, cik, who):
@@ -117,10 +161,43 @@ def submissions(credentials_path, cik, who):
     return json.loads(lisp_http.as_text(data))
 
 
-def eight_ks(credentials_path, cik, who):
-    """The company's 8-Ks, from the SEC's list of its filings: [(the day filed, its items)]."""
+def filings_of(credentials_path, cik, who):
+    """The company's filings, latest first, from the SEC's list of them."""
     recent = submissions(credentials_path, cik, who)["filings"]["recent"]
-    return [(day(filed), items) for form, filed, items in zip(recent["form"], recent["filingDate"], recent["items"]) if form == "8-K"]
+    return [Filing(form, day(filed), items or "", accession)
+            for form, filed, items, accession in zip(recent["form"], recent["filingDate"], recent["items"], recent["accessionNumber"])]
+
+
+def is_common(security):
+    """Whether what a notice is about ("Class A Common Stock; Warrants", "8% Series A Preferred Stock") begins with common shares."""
+    before_others = re.split(OTHER_SECURITIES, security.upper())[0]
+    return any(word in before_others for word in COMMON_SHARES)
+
+
+def notice_of(filing, xml):
+    """The Notice in an exchange's Form 25-NSE, or None if it is about something other than the company's common shares."""
+    security = re.search(r"<descriptionClassSecurity>(.*?)</descriptionClassSecurity>", xml, re.DOTALL)
+    rule = re.search(r"<ruleProvision>.*?(12d2-2\S*)\s*</ruleProvision>", xml, re.DOTALL)
+    if security is None or rule is None or not is_common(security.group(1)):
+        return None
+    return Notice(filing.filed, rule.group(1))
+
+
+def notices_of(credentials_path, cik, filings, since, who):
+    """The exchanges' notices since a day that they were taking the company's common shares off their lists."""
+    found = []
+    for filing in [f for f in filings if f.form == NOTICE_FORM and f.filed >= since][:MOST_NOTICES]:
+        url = NOTICE_URL % (cik, filing.accession.replace("-", ""))
+        try:
+            xml = lisp_http.as_text(lisp_sec_filings.sec_download(url, credentials_path, LONG_CACHE_HOURS, who))
+        except LispError as problem:
+            if getattr(problem, "kind", None) == NETWORK:
+                raise                               # (so that the company is looked at again)
+            continue                                # (the SEC has no such page)
+        notice = notice_of(filing, xml)
+        if notice is not None:
+            found.append(notice)
+    return found
 
 
 def cover_text(html):
@@ -200,7 +277,7 @@ def prices_of(credentials_path, symbol, start, end, who):
 def delisted_stocks_update(credentials_path, path, *options):
     """(delisted-stocks-update creds path [:from date]) -- finds the stocks that no longer trade (companies that filed a quarterly or annual
     report since :from, January 1, 2018, whose stock was on an exchange and no longer trades), their weekly prices, industry, and how each
-    ended (bankrupt, bought, or other), and keeps them in the SQLite file at path, in the tables delisted_stocks and weekly_prices; see
+    ended (bankrupt, bought, renamed, or other), and keeps them in the SQLite file at path, in the tables delisted_stocks and weekly_prices; see
     lisp_delisted_stocks.py. company-screen-as-of then counts them, given the same file as :database. The first run takes an hour or more;
     one that is stopped carries on. Returns how many companies were looked at, by what became of them, as a table."""
     who = "delisted-stocks-update"
@@ -259,12 +336,14 @@ def look_at(credentials_path, connection, cik, report_days, start, industry_of, 
     ticker = lisp_fmp.fmp_symbol(symbol).replace("-", ".")
     if from_sec:
         start = max(start, min(report_days) - PRICES_BEFORE_FIRST_REPORT)        # (an older company may have had the ticker before)
-    end = min(datetime.date.today(), max(report_days) + PRICES_AFTER_LAST_REPORT)
+    filings = filings_of(credentials_path, cik, who)
+    notices = notices_of(credentials_path, cik, filings, start, who)
+    end = min(datetime.date.today(), max([max(report_days) + PRICES_AFTER_LAST_REPORT] + [notice.filed for notice in notices]))
     daily = [(when, close) for when, close in prices_of(credentials_path, symbol, start, end, who) if close > 0]
     if not daily:
         return "FMP has no prices for it"
     last_day, last_close = max(daily)
-    ended = ending(eight_ks(credentials_path, cik, who), last_day)
+    ended = ending(filings, notices, daily, last_day)
     if from_sec:
         industry = industry_of.get(found["sic"]) or industry_of.get(found["sic"][:2])
     else:

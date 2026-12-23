@@ -26,7 +26,7 @@ gross margin, the current ratio and beta (Schwab's, of today), and the income ch
 
 The stocks that no longer trade: if the database has the table delisted_stocks (delisted-stocks-update, in lisp_delisted_stocks.py, makes it,
 with their weekly prices), each of them that still traded on the day is in the table too, valued at the SEC's shares then times the price, and
-three columns say what became of it: "stopped trading" (its last day), "how it ended" ("bankrupt", "bought" or "other"), and "value when it
+three columns say what became of it: "stopped trading" (its last day), "how it ended" ("bankrupt", "bought", "renamed" or "other"), and "value when it
 stopped" (what a holder got for a share). They are hindsight, for company-screen-results to count its return, and not for choosing. Without
 the table, only today's stocks are in it: their returns are of the survivors, better than anyone could have had.
 

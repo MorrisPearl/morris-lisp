@@ -805,27 +805,50 @@ are side by side. `small-bank-screen` puts them side by side.
 again), and by state where two holding companies share a name; then, for the stocks of the database's bank industries
 (`"Bank"`, `"Bank (Regional)"`, `"Thrift"` in `ticker_industry`), by size and state alone (within 3%), for a company whose name
 isn't its holding company's at the FDIC -- a middle company held by a mutual holding company, or one that has changed its
-name; and, with Schwab, the banks of those industries that don't file with the SEC, by the name Schwab gives them (which Schwab cuts
-off after 20 characters, so the last word may be only the start of one). `compare-companies` and `three-statement-model` find the
+name. Then the banks that don't file with the SEC: those Financial Modeling Prep (FMP) lists as trading over the counter, by the name and
+the state it gives them (many banks share a name), and, with Schwab, the rest of those and of the banks of those industries, by the name
+Schwab gives them (which Schwab cuts
+off after 20 characters, so the last word may be only the start of one). FMP needs `fmp_api_key` in the credentials file; without it, a line
+says so, and most of these banks are left out. `compare-companies` and `three-statement-model` find the
 FDIC's bank for such a ticker the same way, and say so if no one bank has Schwab's name, rather than taking a name that only looks
-like the ticker; give the certificate number then. A bank owned
+like the ticker; give the certificate number then. (The first run in a month takes a minute more, to ask FMP where each bank is.) A bank owned
 abroad (Mizuho's, the Royal Bank of Canada's) is never matched: its owner's stock isn't a small bank's. (3) Tangible book value:
 the holding company's from the SEC's financial data for the same quarter (stockholders' equity less goodwill, other intangible
 assets, and preferred stock), or the banks' own (equity less intangible assets) for a company that doesn't file with the SEC.
 A holding company that has borrowed has less than its banks; the column `book from` says which was used. For a company that
 doesn't file with the SEC but whose reports to the Federal Reserve are in the database on Cloudflare, the book value is from
-them (`book from` is `Fed holding company`: its equity, less preferred stock and the banks' intangible assets), and so are the
-earnings behind price/earnings and return on tangible equity (see "Holding companies' reports to the Federal Reserve"). (4) The price and
+them (`book from` is `Fed holding company`: its equity, less preferred stock and the banks' intangible assets; see "Holding companies'
+reports to the Federal Reserve"). (4) Earnings, for price/earnings and return on tangible equity: the holding company's over four quarters,
+from the same reports to the Fed, whether or not it files with the SEC, since its stockholders get what is left after it pays the
+interest on its debt and its own costs. In December 2026 the banks' own income was more than their holding company's by 8% for the middle
+one, and by over a quarter for one in nine. `earnings from` says which was used, and the day those four quarters end: the smaller holding companies
+report to the Fed only as of June and December. The banks' income is used where the Fed has no figures, or where they are of another
+company than the one whose stock trades: a mutual holding company, or any whose book value is more than a quarter off the SEC's for the stock.
+(5) The price and
 shares: Schwab's quote, with the bid and ask and the average volume, if you are signed in (`schwab-login`); or else the last
 price and market value in the database (the one on Cloudflare, unless `:database` gives another), with a note that Schwab didn't answer.
-Without Schwab, the banks that don't file with the SEC have no names to be matched by, and are left out.
+Without Schwab, the price of a bank that isn't in the database is FMP's.
+
+**Losses that the book value doesn't show.** Bonds a bank says it will hold to maturity are in its books at what they cost. If interest rates
+have risen since it bought them they would sell for less, and it is this loss that sank Silicon Valley Bank, once depositors took out their
+money and the bonds had to be sold. The Call Report gives both amounts. `bond losses/tangible book %` is the loss, less the 21% tax it would
+save, as a percent of the tangible book value; `price/book after bond losses` is the price to what is left. (Losses on the bonds
+available for sale are taken out of equity already. Loans at old, low rates have lost value too, and nothing here shows that.)
+
+**Wrong share counts.** Schwab and FMP sometimes have the wrong number of shares for a stock that hardly trades, and a bank with too few
+looks very cheap. So look at `market cap check` before believing a bargain: it says what FMP's market value is where the two are more than a
+quarter apart, `only FMP's` where Schwab has no price, `no share count` where Schwab hasn't one (there is no price to book then), and
+`some shares not counted?` where the price is under twice the earnings. Bank of Utica is one: it has 50,000 shares that vote (`BKUT`) and
+200,000 that don't (`BKUTK`), and both sources count only the first, so it looks almost five times as cheap as it is. And look at `last trade`: the
+price of some is months old.
 
 **Warning signs** are those the regulators watch, as the bank model's Credit Losses tab has them: `CRE` (commercial real estate
 -- construction, multifamily, nonfarm nonresidential not occupied by its owner, and loans for real estate not secured by it --
 more than 300% of total risk-based capital), `construction` (more than 100%), `reserves` (an allowance smaller than the
 noncurrent loans), `nonperforming` (noncurrent loans and foreclosed real estate more than 3% of loans and foreclosed real
 estate), `uninsured` (more than half of deposits), `brokered` (more than 10% of deposits), `loans/deposits` (more loans than
-deposits), `thin capital` (tangible equity less than 7% of tangible assets), `losing money` (a loss over the last four quarters),
+deposits), `thin capital` (tangible equity less than 7% of tangible assets), `bond losses` (losses on bonds held to maturity, after tax, of
+more than 10% of tangible book value: our own rule of thumb), `losing money` (a loss over the last four quarters),
 and `house prices` (house prices where it lends have fallen over the last year; see "House prices").
 Income and net charge-offs are of **the last four quarters reported**: a Call Report's are for the year to date, so they are last
 year's, plus this year's to date, less last year's to the same date. (A bank that has opened since then has its income put at a
@@ -834,19 +857,19 @@ year's rate.)
 #### `(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states s :all #f :quotes #t :database d :house-database h])`
 The holding companies with banks of from `:least-assets` to `:most-assets` dollars in all whose stock trades, cheapest first by
 price to tangible book: a table of `ticker`, `name`, `state`, `assets ($M)`, `market cap ($M)`, `price`,
-`price/tangible book`, `price/earnings` (on the banks' net income over the last four quarters), `return on assets
-%`, `return on tangible equity %`, `tangible equity/assets %`, `nonperforming %`, `reserves/noncurrent %`, `net charge-offs
+`price/tangible book`, `price/book after bond losses`, `bond losses/tangible book %`, `price/earnings` (on the holding company's net income
+over four quarters, or its banks'), `return on assets %` (the banks'), `return on tangible equity %`, `tangible equity/assets %`, `nonperforming %`, `reserves/noncurrent %`, `net charge-offs
 %`, `CRE/capital %`, `construction/capital %`, `uninsured deposits %`, `brokered deposits %`, `loans/deposits %`, `efficiency
 %` (noninterest expense over revenue), `house prices 1yr %`, `house prices 2yr %`,
 `house prices 3yr %`, `house price forecast %` and
 `house prices weighted by` (where the banks lend; see "House prices"), `mortgages 30-89 days late %`, `mortgages 90+ days late %` and
 `mortgages 90+ change 1yr` (points: the CFPB's percents of all mortgages late where the banks lend, weighted the same way, in its latest month,
-about six months back; see "Mortgage delinquency"), `warnings` (how many signs) and `warning signs` (which), `book from`, `SEC` (1 if the
+about six months back; see "Mortgage delinquency"), `warnings` (how many signs) and `warning signs` (which), `book from`, `earnings from`, `SEC` (1 if the
 company files with the SEC, so that `compare-companies` and `three-statement-model` can read its statements; 0 for a bank that
-reports only to the FDIC, found by the name Schwab gives it -- look at those with `fdic-financials` and the certificate numbers),
+doesn't, found by the name FMP or Schwab gives it -- look at those with `fdic-financials` and the certificate numbers),
 `dollar volume a
-day` and `spread %` (the bid and ask, as a percent of their middle; both from Schwab, the spread only while the market is open -- outside its hours Schwab's bid and ask are placeholders), `price from` (`"Schwab"` or
-`"database"`), `exchange`, `report date`, and `certs` (the banks' FDIC certificate numbers, for `fdic-financials` and
+day` and `spread %` (the bid and ask, as a percent of their middle; both from Schwab, the spread only while the market is open -- outside its hours Schwab's bid and ask are placeholders), `price from` (`"Schwab"`,
+`"database"`, or `"FMP"`), `last trade`, `market cap check`, `exchange`, `report date`, and `certs` (the banks' FDIC certificate numbers, for `fdic-financials` and
 `fdic-loan-losses`). `:states` is a state or a list of them; `:all #t` keeps the holding companies with no ticker too;
 `:quotes #f` uses only the database's prices. `:house-database` is a house price database of your own.
 
@@ -854,7 +877,7 @@ day` and `spread %` (the bid and ask, as a percent of their middle; both from Sc
 (define banks (small-bank-screen creds :most-assets 1e9))
 (display-table (table-select (table-filter banks (vector< (table-column banks "warnings") 2))
                              '("ticker" "name" "state" "price/tangible book" "return on tangible equity %"
-                               "nonperforming %" "warning signs" "dollar volume a day")))
+                               "nonperforming %" "warning signs" "dollar volume a day" "last trade" "market cap check")))
 (fdic-loan-losses creds 2312)          ; then look closer at one, by its certificate number
 ; compare the cheapest that file with the SEC (compare-companies leaves out any it can't read, and says why)
 (define cheap (table-filter banks (vector-and (vector= (table-column banks "SEC") 1)
@@ -4735,13 +4758,14 @@ company that failed since, and every one that was bought, so its returns are of 
    given to a stock in the database's list is left out.
 3. **Its prices** (FMP's, to its last day, as weekly closes) and **its industry**: the one the database's list gives most often to today's companies in
    the same FMP industry.
-4. **How it ended**, from its 8-Ks of the year before and after its last day:
+4. **How it ended**, from the filings of the year before and after its last day, by the first of these that fits:
 
 | `how it ended` | Because | `value when it stopped` |
 |---|---|---|
-| `bankrupt` | It reported a bankruptcy (item 1.03) | 0: shareholders mostly get nothing |
-| `bought` | It reported a change in control (item 5.01) | Its last price, about what the buyer paid |
-| `other` | Neither: dropped by its exchange, gone private, or stopped reporting | 70% of its last price: such stocks have lost about 30% more after leaving an exchange, on average (Shumway, 1997) |
+| `bankrupt` | It reported a bankruptcy (an 8-K's item 1.03) | 0: shareholders mostly get nothing |
+| `bought` | It reported a change in control (item 5.01); or its exchange, in its notice that it was dropping the stock (Form 25-NSE), says that the shares were exchanged for cash or for other shares; or, with no notice, it filed the papers of a merger, a tender offer or going private, and its last price was at least 80% of its highest of its last two months (the price of a company whose merger failed falls) | Its last price, about what the buyer paid |
+| `renamed` | It went on reporting for more than half a year, and nothing says that its stock left an exchange: only its ticker changed (Harsco, `HSC`, became Enviri, `NVRI`) | Its last price |
+| `other` | None of these: dropped by its exchange, or it left it, or stopped reporting | 70% of its last price: such stocks have lost about 30% more after leaving an exchange, on average (Shumway, 1997) |
 
 A screen of a day in the past then has each of them that still traded on the day, valued at the SEC's shares times its price, with those three
 columns, which are hindsight, and not for choosing. `company-screen-results` counts a chosen stock that stopped trading at what its holders got.
@@ -4754,26 +4778,26 @@ The first run of `delisted-stocks-update` takes an hour or more (some thousands 
 - **Rules fitted to the past.** Every rule tried on the same two years makes the best of them look better than it is. Choose the rule first,
   and try few.
 
-**What it found, run on December 18, 2026.** The screens of the first of each month from January 2020 (the first with a year of prices
+**What it found, run on December 18, 2026** (and on December 23, once more of the takeovers were told from the stocks that were dropped)**.** The screens of the first of each month from January 2020 (the first with a year of prices
 before it, for momentum) to December 2026, 83 months, from eight years of Schwab's weekly prices and the stocks that stopped trading
 (`delisted-stocks-update`), each choice held a month, every stock counting the same, compared with every stock over $1 billion that the screen
 could value (equally weighted, as the chosen are) and with SPY (dividends included):
 
 | Chosen | Stocks | A year | Better a month than all over $1 billion | Better a month than SPY |
 |---|---|---|---|---|
-| `company-screen-candidates`: cheap, good, and rising | about 30 | 18.2% | +0.55 points (standard error 0.32) | +0.34 (0.43) |
-| The candidates without the momentum rank | about 49 | 18.6% | +0.58 (0.23) | +0.37 (0.39) |
-| Value rank 80 or more | about 291 | 13.9% | +0.24 (0.15) | +0.03 (0.37) |
-| Quality rank 80 or more | about 185 | 11.9% | +0.07 (0.16) | -0.14 (0.32) |
-| Momentum rank 80 or more | about 406 | 13.9% | +0.28 (0.28) | +0.07 (0.41) |
-| Every stock over $1 billion | about 2,000 | 10.4% | | |
+| `company-screen-candidates`: cheap, good, and rising | about 30 | 18.2% | +0.54 points (standard error 0.32) | +0.34 (0.43) |
+| The candidates without the momentum rank | about 49 | 18.7% | +0.59 (0.23) | +0.38 (0.39) |
+| Value rank 80 or more | about 291 | 14.0% | +0.25 (0.15) | +0.04 (0.37) |
+| Quality rank 80 or more | about 185 | 11.9% | +0.07 (0.16) | -0.13 (0.32) |
+| Momentum rank 80 or more | about 406 | 14.0% | +0.28 (0.28) | +0.08 (0.41) |
+| Every stock over $1 billion | about 2,000 | 10.5% | | |
 
 SPY made 14.2% a year. Year by year, the candidates, all over $1 billion, and SPY:
 
 | | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 |
 |---|---|---|---|---|---|---|---|
 | The candidates | 13.8% | 30.3% | -6.0% | 28.3% | 28.0% | 22.8% | 12.8% |
-| All over $1 billion | 20.6% | 19.2% | -19.6% | 20.4% | 13.5% | 13.2% | 11.0% |
+| All over $1 billion | 20.7% | 19.2% | -19.5% | 20.5% | 13.7% | 13.2% | 11.1% |
 | SPY | 18.3% | 28.7% | -18.2% | 26.2% | 24.9% | 17.7% | 8.3% |
 
 What it says, and how sure it is:
@@ -4828,7 +4852,7 @@ Prints the brief, in sections:
 | Press releases | The headline of each press release filed as an 8-K's exhibit 99.1 in the last six months, linked to the exhibit |
 | 8-Ks | Each 8-K of the last year by its item numbers and what they are, with a link; the serious ones marked `!` |
 | Other filings | Late-filing notices (NT 10-K, NT 10-Q), notices of leaving an exchange or of deregistering, and comment letters from the SEC's staff |
-| In the news | The last 45 days' headlines from FMP, Google News and The Motley Fool, without repeats |
+| In the news | The last 45 days' headlines from FMP, Google News and The Motley Fool, without repeats. Of the stories Google News finds with the company's name, only those whose headline names it (or gives its ticker, as `NASDAQ:CZNC`): for a small company, most of the rest are about something else |
 | Red flags | Each one found, and why it may matter |
 
 Every new section is from a free list or feed, read as anyone could read it: nothing past a paywall, and no sign-in. A source that is down,

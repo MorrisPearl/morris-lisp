@@ -22,7 +22,7 @@ What it differs in from a holding company's statements to the SEC:
 
   (fdic-company-facts creds bank)     the facts, to look at: a hash table of concept -> table of its values
 
-A bank is given as a ticker (one that small-bank-screen finds: an FDIC-only bank is matched by the name Schwab gives it),
+A bank is given as a ticker (one that small-bank-screen finds: an FDIC-only bank is matched by the name FMP or Schwab gives it),
 an FDIC certificate number or a list of them, or the name of a bank or holding company as the FDIC has it.
 """
 
@@ -174,7 +174,7 @@ _groups_with_tickers = []               # (the bank screen's groups, matched to 
 
 
 def bank_groups_with_tickers(credentials_path, who):
-    """Every bank's group (lisp_bank_screen.BankGroup), with its ticker where one is found (Schwab's names too)."""
+    """Every bank's group (lisp_bank_screen.BankGroup), with its ticker where one is found (by FMP's and Schwab's names too)."""
     if not _groups_with_tickers:
         groups, _ = lisp_bank_screen.banks_with_tickers(credentials_path, None, True, who)
         _groups_with_tickers.append(groups)
@@ -187,7 +187,7 @@ def is_certificate(value):
 
 def banks_of(credentials_path, company, who):
     """The banks a company is, and its name: ([(certificate number, bank name)], name). company is a certificate number,
-    a list of them, a ticker that small-bank-screen finds (an FDIC-only bank too, by the name Schwab gives it), or a
+    a list of them, a ticker that small-bank-screen finds (a bank that doesn't file with the SEC too, by the name FMP or Schwab gives it), or a
     name of a bank or holding company as the FDIC has it."""
     if isinstance(company, Pair) or is_certificate(company):
         banks = lisp_fdic.banks_given(credentials_path, company, who)

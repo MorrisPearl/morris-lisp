@@ -216,6 +216,19 @@ class CompanyNames:
             return False
         return not self.short_is_one_word or any(word in COMPANY_WORDS for word in spaced.split())
 
+    def in_headline_of_found_story(self, headline, ticker):
+        """Whether the headline of a story that a search for the company's name found is about it. The story has the whole name
+        somewhere, so less will do in its headline: the name, long or short; its first word, with a capital ("Ford recalls 700,000
+        cars"), unless many companies' names have it ("First", "Bank"); or the ticker as headlines give it: (NASDAQ:WBS), (WBS), $WBS."""
+        spaced = " ".join(name_words(headline))
+        if self.full_pattern.search(spaced) or self.short_pattern.search(spaced):
+            return True
+        first_word = self.full[0]
+        if len(first_word) > 1 and first_word not in COMMON_NAMES | COMPANY_WORDS:
+            if re.search(r"\b(%s|%s)\b" % (first_word.capitalize(), first_word.upper()), headline):
+                return True
+        return bool(ticker) and re.search(r"[:($]\s*%s\b" % re.escape(str(ticker)), headline) is not None
+
 
 # ---------------------------------------------------------------------------
 # Reading the web
@@ -362,6 +375,13 @@ def google_news(reader, query):
         if day:
             found.append(Event(day, "news", source or "Google News", title, link))
     return found
+
+
+def company_news_events(reader, names, ticker):
+    """Google News's stories of the last NEWS_DAYS days whose headlines name the company. It finds every page with the name anywhere on
+    it, and for a company in little news most of those are about something else: a list of stocks, or another bank."""
+    found = google_news(reader, '"%s" when:%dd' % (names.display, NEWS_DAYS))
+    return [event for event in found if names.in_headline_of_found_story(event.headline, ticker)]
 
 
 def enforcement_news_events(reader, names, earliest):
@@ -559,7 +579,7 @@ class CompanyEvents:
         self.other_forms = other_form_events(filings, today_)
 
         news = attempt("FMP's news", fmp_news_events, reader, ticker, news_start)
-        news += attempt("Google News", lambda: google_news(reader, '"%s" when:%dd' % (names.display, NEWS_DAYS)))
+        news += attempt("Google News", company_news_events, reader, names, ticker)
         news += attempt("the Motley Fool's feed", fool_feed_events, reader, names, ticker, news_start)
         news += attempt("Google News's list of the Motley Fool's articles", fool_search_events, reader, names, news_start)
         self.news = sorted(without_repeats(sorted([e for e in news if e.date >= news_start], key=lambda e: e.date, reverse=True)),

@@ -16,16 +16,30 @@ small-bank-screen works it out in four steps:
      than :most-assets (or less than :least-assets) in all are left out.
   2. A ticker for each holding company: the SEC's list of companies with their tickers, compared by name (lisp_fdic's
      name_key: "First Keystone Corp" and "FIRST KEYSTONE CORP" are the same) and by state; and the stocks of the
-     industries "Bank", "Bank (Regional)", and "Thrift" in the database's table ticker_industry that the SEC doesn't
-     list (banks that stopped filing with the SEC), by the name Schwab gives them. A name that two holding companies
+     industries "Bank", "Bank (Regional)", and "Thrift" in the database's table ticker_industry, and the banks that
+     Financial Modeling Prep (FMP) lists as trading over the counter, that the SEC doesn't list (banks that don't file
+     with the SEC), by the names FMP and Schwab give them, and the state FMP gives. A name that two holding companies
      share, in the same state, isn't used.
   3. Tangible book value: the holding company's, from the SEC's financial data (stockholders' equity less goodwill,
      other intangible assets, and preferred stock), for the same quarter, if the company files with the SEC; or else
-     the banks' own, from the Call Reports (equity less intangible assets). A holding company that has borrowed has
-     less than its banks have: the column "book from" says which was used.
+     the holding company's from its reports to the Federal Reserve (lisp_fed_holding.py); or else the banks' own, from
+     the Call Reports (equity less intangible assets). A holding company that has borrowed has less than its banks have:
+     the column "book from" says which was used. Its earnings are less than its banks' too, by the interest on what it
+     borrowed and its own costs, so they are from the Fed's reports where those are of the company whose stock trades,
+     and "earnings from" says so (see BankGroup.fed_figures).
   4. A price and the number of shares: from Schwab (with :quotes #t, the default, if you are signed in: (schwab-login
      creds)), which also gives the average volume and, while the market is open, the bid and ask; or else the last price in the database
-     of market history (the one on Cloudflare, unless :database gives another) and the shares the SEC has.
+     of market history (the one on Cloudflare, unless :database gives another) and the shares the SEC has, or else FMP's
+     price and market value. The number of shares of a stock that hardly trades is sometimes wrong at Schwab or at FMP, and
+     a bank with too few shares looks cheap: where their market values are far apart, "market cap check" says so. It says
+     so too where the price/earnings is under 2: a bank may have two classes of shares, and both sources count only the
+     one (Bank of Utica has 50,000 shares that vote, BKUT, and 200,000 that don't, BKUTK). And its price may be an old
+     one: "last trade" is the day of it.
+
+A bank's bonds that it means to hold to maturity are in its books at what they cost, not at what they would sell for. When
+interest rates have risen since it bought them, the difference is a loss that its book value doesn't show. The column "bond
+losses/tangible book %" is that loss, less the tax it would save, and "price/book after bond losses" is the price to what is
+left. (The losses on its other bonds, those available for sale, are taken out of its equity already.)
 
 The table has a row for each holding company with a ticker (with :all #t, for every one, ticker or not), cheapest
 first by price to tangible book. Its measures of soundness are those the regulators watch (lisp_financial_credit.py's
@@ -41,6 +55,7 @@ WARNING_SIGNS), and "warnings" counts those past the regulators' guide or a rule
   brokered: brokered deposits more than 10% of deposits
   loans/deposits: more loans than deposits
   thin capital: tangible equity less than 7% of tangible assets
+  bond losses: losses on bonds held to maturity, after tax, more than 10% of tangible book value (our rule of thumb)
   losing money: a loss over the last four quarters
   house prices: house prices where it lends have fallen over the last year (lisp_house_prices.py: each
        county's change, weighted by the dollars of its HMDA mortgages there, or else its branches' deposits).
@@ -61,11 +76,13 @@ The FDIC's flag for a mutual isn't always current (Needham Bank's holding compan
 table gives a ticker where one is found: such a bank has converted already.
 """
 
+import datetime
 import re
 
 import lisp_fdic
 import lisp_fed_holding
 import lisp_financial_peers
+import lisp_fmp
 import lisp_house_prices
 import lisp_mortgage_delinquency
 import lisp_schwab
@@ -85,6 +102,14 @@ SCHWAB_NAME_LENGTH = 20                 # Schwab cuts a company's name off after
 # Abbreviations in Schwab's names that the FDIC writes out (or the other way), besides lisp_fdic.SAME_WORDS
 SCHWAB_WORDS = {"CNTY": "COUNTY", "CMNTY": "COMMUNITY", "CMTY": "COMMUNITY"}
 
+# What FMP is asked for the bank stocks that trade over the counter, and how long its answer about where one is is kept
+FMP_BANKS = {"exchange": "OTC", "industry": "Banks - Regional", "country": "US", "isActivelyTrading": "true", "limit": 5000}
+ADDRESS_CACHE_HOURS = 24 * 30
+MARKET_CAPS_AGREE = 1.25                # Schwab's market value and FMP's within this factor of each other agree
+LEAST_PRICE_TO_EARNINGS = 2             # a price/earnings under this is more likely a wrong number of shares than a bargain
+FED_BOOK_AGREES = 1.25                  # the Fed's and the SEC's book values within this factor are of the same company
+MILLISECONDS = 1000                     # Schwab gives times in milliseconds since 1970
+
 # The FDIC's fields that are used, from each bank's latest Call Report (amounts in thousands of dollars).
 IDENTIFYING_FIELDS = ["CERT", "NAME", "CITY", "STALP", "NAMEHCR", "RSSDHCR", "STALPHCR", "REPDTE"]
 SUMMED_FIELDS = [
@@ -96,7 +121,8 @@ SUMMED_FIELDS = [
     "RBC",                                     # total risk-based capital
     "LNRECONS", "LNREMULT", "LNRENROT", "LNCOMRE",  # the commercial real estate of the concentration guidance
 ]
-CALL_REPORT_FIELDS = IDENTIFYING_FIELDS + SUMMED_FIELDS
+BONDS_COST, BONDS_VALUE = "SCHA", "SCHF"     # bonds held to maturity: what they cost, and what they would sell for
+CALL_REPORT_FIELDS = IDENTIFYING_FIELDS + SUMMED_FIELDS + [BONDS_COST, BONDS_VALUE]
 INCOME_FIELDS = ["NTLNLS", "NETINC", "NIM", "NONII", "NONIX"]      # those for the year to date
 FOUR_QUARTERS = "four quarters"         # (where a report keeps its income fields' amounts over the last four quarters)
 
@@ -124,12 +150,19 @@ UNINSURED_GUIDE = 0.5                   # uninsured deposits / deposits
 BROKERED_GUIDE = 0.1                    # brokered deposits / deposits
 LOANS_TO_DEPOSITS_GUIDE = 1.0
 TANGIBLE_EQUITY_GUIDE = 0.07            # tangible equity / tangible assets
+BOND_LOSS_GUIDE = 0.1                   # losses on bonds held to maturity, after tax / tangible book value
+TAX_RATE = 0.21                         # the federal tax a loss would save
 HOUSE_PRICE_GUIDE = 0.0                 # the change (percent) over a year of house prices where its branches are
 
 
 def ratio(part, whole):
     """part / whole, or None if whole is nothing."""
     return part / whole if whole else None
+
+
+def within(factor, amount, other):
+    """Whether two amounts above 0 are within a factor of each other (1.25: neither is over 1.25 times the other)."""
+    return amount > 0 and other > 0 and 1 / factor <= amount / other <= factor
 
 
 def percent(fraction):
@@ -174,8 +207,11 @@ class BankGroup:
         self.report_date = lisp_fdic.report_date(str(largest["REPDTE"])).date
         self.amounts = {field: THOUSAND * sum(r.get(field) or 0 for r in self.reports) for field in SUMMED_FIELDS}
         self.year_amounts = {field: THOUSAND * sum(r[FOUR_QUARTERS][field] for r in self.reports) for field in INCOME_FIELDS}
+        self.bond_losses = THOUSAND * (1 - TAX_RATE) * sum(r[BONDS_COST] - r[BONDS_VALUE] for r in self.reports
+                                                           if r.get(BONDS_COST) and r.get(BONDS_VALUE))
         self.ticker = self.exchange = None
         self.filer = None                   # the SEC's Filer of its ticker, if it has one
+        self.fmp_market_cap = None          # its market value in dollars as FMP has it, if FMP lists it over the counter
         rssd = str(largest.get("RSSDHCR") or "").strip()
         self.rssd = int(rssd) if self.holder and rssd.isdigit() else None       # the Fed's number of the holding company
         self.fed = None                     # its lisp_fed_holding.HoldingCompany, if the Fed's reports have it
@@ -197,6 +233,55 @@ class BankGroup:
     def tangible_equity(self):
         return self.amount("EQ") - self.amount("INTAN")
 
+    def fed_figures(self):
+        """The Fed's figures of its holding company, if they are of the company whose stock trades; or else None. The Fed's are
+        of the highest holding company. If that is a mutual holding company, or another that owns only part of the one whose
+        stock trades, its earnings and equity are only its own part of them. So a mutual's aren't used, nor any whose book
+        value isn't near the one the SEC has for the stock (FED_BOOK_AGREES)."""
+        if self.fed is None or is_mutual_holder(self.holder):
+            return None
+        fed_book = self.fed_book()
+        if self.filer is not None and self.filer.book is not None and (
+                fed_book is None or not within(FED_BOOK_AGREES, fed_book, self.filer.book)):
+            return None
+        return self.fed
+
+    def fed_book(self):
+        """The tangible book value in the holding company's latest report to the Fed (less the banks' intangible assets), or None."""
+        latest = self.fed.latest_equity(self.report_date)
+        if latest is None:
+            return None
+        equity, preferred, _ = latest
+        return equity - preferred - self.amount("INTAN")
+
+    def tangible_book(self):
+        """The tangible book value behind the stock, in dollars, and where it is from."""
+        if self.filer is not None and self.filer.book is not None:
+            return self.filer.book, "SEC holding company"
+        if self.fed_figures() is not None and self.fed_book() is not None:
+            return self.fed_book(), "Fed holding company"
+        return self.tangible_equity, "FDIC banks"
+
+    def earnings(self):
+        """The net income behind the stock over four quarters, in dollars, and where it is from: the holding company's, with
+        the day those quarters end (a small one reports to the Fed only as of June and December), or the banks' own."""
+        fed = self.fed_figures()
+        four_quarters = None if fed is None else fed.four_quarters(self.report_date)
+        if four_quarters is None:
+            return self.annual("NETINC"), "FDIC banks"
+        income, end = four_quarters
+        return income, "Fed holding company, to %s" % end.isoformat()
+
+    def return_on_tangible_equity(self):
+        """The earnings over the tangible book value, both of the holding company if its earnings are known, or else both of its banks."""
+        earnings, source = self.earnings()
+        return ratio(earnings, self.tangible_equity if source == "FDIC banks" else self.tangible_book()[0])
+
+    def bond_loss_share(self):
+        """The losses on bonds held to maturity, after tax, as a share of the tangible book value; None if that is nothing or less."""
+        book, _ = self.tangible_book()
+        return self.bond_losses / book if book > 0 else None
+
     def house_price_change(self, years):
         """The change (percent) over this many years of house prices where its branches are, or None if not known."""
         return None if self.house_prices is None else self.house_prices.changes[years]
@@ -208,7 +293,7 @@ class BankGroup:
                                   + self.amount("LNCOMRE"))
         return {
             "return-on-assets": ratio(self.annual("NETINC"), self.assets),
-            "return-on-tangible-equity": ratio(self.annual("NETINC"), self.tangible_equity),
+            "return-on-tangible-equity": self.return_on_tangible_equity(),
             "tangible-equity-ratio": ratio(self.tangible_equity, self.assets - self.amount("INTAN")),
             "nonperforming": ratio(self.amount("NCLNLS") + self.amount("ORE"), loans_and_foreclosed),
             "reserves-to-noncurrent": ratio(self.amount("LNATRES"), self.amount("NCLNLS")),
@@ -237,9 +322,18 @@ class BankGroup:
                  ("loans/deposits", past("loans-to-deposits", LOANS_TO_DEPOSITS_GUIDE)),
                  ("thin capital", m["tangible-equity-ratio"] is not None
                   and m["tangible-equity-ratio"] < TANGIBLE_EQUITY_GUIDE),
-                 ("losing money", self.annual("NETINC") < 0),
+                 ("bond losses", self.bond_loss_share() is not None and self.bond_loss_share() > BOND_LOSS_GUIDE),
+                 ("losing money", self.earnings()[0] < 0),
                  ("house prices", self.house_price_change(1) is not None and self.house_price_change(1) < HOUSE_PRICE_GUIDE)]
         return [name for name, shown in signs if shown]
+
+
+MUTUAL_HOLDING_WORDS = ("MHC", "M.H.C.", "MUTUAL HOLDING")
+
+
+def is_mutual_holder(holder):
+    """Whether a holding company's name says it is a mutual holding company."""
+    return any(word in holder.upper() for word in MUTUAL_HOLDING_WORDS)
 
 
 def bank_groups(reports):
@@ -434,17 +528,24 @@ def match_by_size(groups, filers):
 # ---------------------------------------------------------------------------
 
 class Quote:
-    """A stock's price, from Schwab or the database: the price, bid, ask, shares outstanding, and average shares
-    traded a day (None for those not known)."""
+    """A stock's price, from Schwab, the database, or FMP: the price, bid, ask, shares outstanding, average shares traded a
+    day, and the day it last traded, YYYY-MM-DD (None for those not known)."""
 
-    def __init__(self, price, bid=None, ask=None, shares=None, volume=None, description="", source=""):
+    def __init__(self, price, bid=None, ask=None, shares=None, volume=None, description="", source="", last_trade=None):
         self.price, self.bid, self.ask, self.shares, self.volume = price, bid, ask, shares, volume
-        self.description, self.source = description, source
+        self.description, self.source, self.last_trade = description, source, last_trade
 
 
 def positive(value):
     """value if it is a number above 0, or else None (Schwab gives 0 or -999 when it has none)."""
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+
+def day_of_trade(milliseconds):
+    """The day, YYYY-MM-DD, of a time Schwab gives; None if it gives none (0)."""
+    if not positive(milliseconds):
+        return None
+    return datetime.datetime.fromtimestamp(milliseconds / MILLISECONDS).date().isoformat()
 
 
 def schwab_quotes(credentials_path, tickers, who):
@@ -465,7 +566,8 @@ def schwab_quotes(credentials_path, tickers, who):
                                        positive(quote.get("askPrice")) if live else None,
                                        positive(fundamental.get("sharesOutstanding")),
                                        positive(fundamental.get("avg10DaysVolume")),
-                                       str((found.get("reference") or {}).get("description") or ""), "Schwab")
+                                       str((found.get("reference") or {}).get("description") or ""), "Schwab",
+                                       day_of_trade(quote.get("tradeTime")))
     return quotes
 
 
@@ -476,11 +578,71 @@ def database_quotes(database, who):
         return {}, {}
     industries, returns = lisp_financial_peers.read_tables(database, who)
     quotes = {}
-    for ticker, market_cap, price, _price_date, _dividend in returns:
+    for ticker, market_cap, price, price_date, _dividend in returns:
         if positive(price):
             shares = market_cap / price if positive(market_cap) else None
-            quotes[str(ticker)] = Quote(price, shares=shares, source="database")
+            quotes[str(ticker)] = Quote(price, shares=shares, source="database", last_trade=str(price_date or "") or None)
     return quotes, {str(ticker): str(industry) for ticker, industry in industries}
+
+
+# ---------------------------------------------------------------------------
+# The banks that trade over the counter, from FMP
+# ---------------------------------------------------------------------------
+
+def over_the_counter_banks(credentials_path, who):
+    """The US banks whose stock trades over the counter, as FMP lists them: {ticker: FMP's record}. Empty, with a line saying
+    why, if FMP can't be asked (it needs a key, "fmp_api_key" in the credentials file)."""
+    try:
+        listed = lisp_fmp.fmp_list(credentials_path, "/stable/company-screener", FMP_BANKS, who)
+    except LispError as problem:
+        print("%s: FMP's list of banks that trade over the counter wasn't read, so most banks that don't file with the SEC are left "
+              "out. (%s)" % (who, problem))
+        return {}
+    return {str(bank["symbol"]): bank for bank in listed}
+
+
+def state_of_stock(credentials_path, ticker, who):
+    """The two-letter state FMP has for a company, or None."""
+    profiles = lisp_fmp.fmp_list(credentials_path, "/stable/profile", {"symbol": ticker}, who, cache_hours=ADDRESS_CACHE_HOURS)
+    state = str(profiles[0].get("state") or "").upper() if profiles else ""
+    return state if state in STATES else None
+
+
+def filers_named_by_fmp(credentials_path, groups, banks, who):
+    """A Filer for each of FMP's banks that has a group's name, with its state: many banks have the same name, so without the
+    state a bank could be given another's stock. None at all, with a line saying why, if FMP stops answering."""
+    names = {matching_name(group.name) for group in groups}
+    try:
+        return [Filer(None, bank["companyName"], ticker, "OTC", state_of_stock(credentials_path, ticker, who))
+                for ticker, bank in banks.items() if matching_name(bank["companyName"]) in names]
+    except LispError as problem:
+        print("%s: FMP didn't say which states the banks that trade over the counter are in, so most of them are left out. (%s)"
+              % (who, problem))
+        return []
+
+
+def fmp_quote(bank):
+    """A Quote of FMP's price and market value, or None if it hasn't a price."""
+    price, market_cap = positive(bank.get("price")), positive(bank.get("marketCap"))
+    return None if price is None else Quote(price, shares=market_cap / price if market_cap else None, source="FMP")
+
+
+def market_cap_check(market_cap, earnings, fmp_market_cap, source):
+    """What to be told about a market value (dollars, or None) from its source, beside the earnings and FMP's market value (or
+    None): "" if there is nothing wrong with it that can be seen."""
+    notes = []
+    fmp_text = "" if fmp_market_cap is None else "FMP has $%.1fM" % (fmp_market_cap / MILLION)
+    if market_cap is None:
+        notes.append("no share count")
+        if fmp_text:
+            notes.append(fmp_text)
+    elif source == "FMP":
+        notes.append("only FMP's")
+    elif fmp_text and not within(MARKET_CAPS_AGREE, market_cap, fmp_market_cap):
+        notes.append(fmp_text)
+    if market_cap is not None and earnings > 0 and market_cap < LEAST_PRICE_TO_EARNINGS * earnings:
+        notes.append("price/earnings under %d: some shares not counted?" % LEAST_PRICE_TO_EARNINGS)
+    return "; ".join(notes)
 
 
 # ---------------------------------------------------------------------------
@@ -488,37 +650,30 @@ def database_quotes(database, who):
 # ---------------------------------------------------------------------------
 
 SCREEN_COLUMNS = ["ticker", "name", "state", "assets ($M)", "market cap ($M)", "price", "price/tangible book",
+                  "price/book after bond losses", "bond losses/tangible book %",
                   "price/earnings", "return on assets %", "return on tangible equity %", "tangible equity/assets %",
                   "nonperforming %", "reserves/noncurrent %", "net charge-offs %", "CRE/capital %",
                   "construction/capital %", "uninsured deposits %", "brokered deposits %", "loans/deposits %",
                   "efficiency %", "house prices 1yr %", "house prices 2yr %", "house prices 3yr %", "house price forecast %", "house prices weighted by",
-                  "mortgages 30-89 days late %", "mortgages 90+ days late %", "mortgages 90+ change 1yr", "warnings", "warning signs", "book from", "SEC", "dollar volume a day", "spread %",
-                  "price from", "exchange", "report date", "certs"]
+                  "mortgages 30-89 days late %", "mortgages 90+ days late %", "mortgages 90+ change 1yr",
+                  "warnings", "warning signs", "book from", "earnings from", "SEC",
+                  "dollar volume a day", "spread %", "price from", "last trade", "market cap check", "exchange", "report date", "certs"]
 
 
 def screen_row(group, quote):
     """A row of the screen for one group, with its quote (or None)."""
     m = group.measures()
     filer = group.filer
-    earnings, return_on_tangible = group.annual("NETINC"), m["return-on-tangible-equity"]
-    if filer is not None and filer.book is not None:
-        book, book_from = filer.book, "SEC holding company"
-    else:
-        book, book_from = group.tangible_equity, "FDIC banks"
-        if group.fed is not None:           # (the holding company's own earnings and book, from its reports to the Fed)
-            equity = group.fed.latest_equity(group.report_date)
-            if equity is not None:
-                book, book_from = equity[0] - equity[1] - group.amount("INTAN"), "Fed holding company"
-            four_quarters = group.fed.four_quarters(group.report_date)
-            if four_quarters is not None:
-                earnings = four_quarters[0]
-            return_on_tangible = ratio(earnings, book)
-    market_cap = price_to_book = price_to_earnings = dollar_volume = spread = None
+    book, book_from = group.tangible_book()
+    earnings, earnings_from = group.earnings()
+    bond_loss_share = group.bond_loss_share()
+    market_cap = price_to_book = price_after_losses = price_to_earnings = dollar_volume = spread = None
     if quote is not None:
         shares = quote.shares or (filer.shares if filer is not None else None)
         if shares:
             market_cap = quote.price * shares
             price_to_book = round(market_cap / book, 3) if book > 0 else None
+            price_after_losses = round(market_cap / (book - group.bond_losses), 3) if book > max(group.bond_losses, 0) else None
             price_to_earnings = round(market_cap / earnings, 2) if earnings > 0 else None
         if quote.volume:
             dollar_volume = round(quote.volume * quote.price)
@@ -527,7 +682,8 @@ def screen_row(group, quote):
     signs = group.warnings()
     return (group.ticker or "", group.name, group.state, round(group.assets / MILLION, 1),
             None if market_cap is None else round(market_cap / MILLION, 1), None if quote is None else quote.price,
-            price_to_book, price_to_earnings, percent(m["return-on-assets"]), percent(return_on_tangible),
+            price_to_book, price_after_losses, percent(bond_loss_share),
+            price_to_earnings, percent(m["return-on-assets"]), percent(m["return-on-tangible-equity"]),
             percent(m["tangible-equity-ratio"]), percent(m["nonperforming"]), percent(m["reserves-to-noncurrent"]),
             percent(m["net-charge-offs"]), percent(m["cre-to-capital"]), percent(m["construction-to-capital"]),
             percent(m["uninsured"]), percent(m["brokered"]), percent(m["loans-to-deposits"]), percent(m["efficiency"]),
@@ -536,9 +692,10 @@ def screen_row(group, quote):
             None if group.house_prices is None else lisp_house_prices.rounded(group.house_prices.forecast),
             "" if group.house_prices is None else group.house_prices.source,
             *mortgage_delinquency_cells(group.delinquency),
-            len(signs), ", ".join(signs), book_from, 1 if filer is not None and filer.cik is not None else 0,
-            dollar_volume, spread,
-            "" if quote is None else quote.source, group.exchange or "", group.report_date.isoformat(),
+            len(signs), ", ".join(signs), book_from, earnings_from, 1 if filer is not None and filer.cik is not None else 0,
+            dollar_volume, spread, "" if quote is None else quote.source, "" if quote is None else quote.last_trade or "",
+            "" if quote is None else market_cap_check(market_cap, earnings, group.fmp_market_cap, quote.source),
+            group.exchange or "", group.report_date.isoformat(),
             " ".join(str(c) for c in group.certs))
 
 
@@ -591,20 +748,32 @@ def screen_rows(groups, quotes, all_groups=False):
 
 
 def banks_with_tickers(credentials_path, database_given, use_schwab, who):
-    """Every bank's group (BankGroup) with its ticker where one is found, and the quotes: (groups, {ticker: Quote}).
-    The quotes are the database's last prices, and Schwab's if use_schwab and Schwab answers."""
+    """Every bank's group (BankGroup) with its ticker where one is found, and the Fed's figures of its holding company; and the
+    quotes: (groups, {ticker: Quote}). The quotes are Schwab's if use_schwab and Schwab answers, or else the database's last
+    prices, or else FMP's."""
     groups = bank_groups(latest_call_reports(credentials_path, who))
     filers = sec_filers(credentials_path, groups[0].report_date, who)
     database = lisp_financial_peers.locate_database(database_given, credentials_path)
     quotes, industries = database_quotes(database, who)
     bank_tickers = {t for t, industry in industries.items() if industry in BANK_INDUSTRIES}
     match_tickers(groups, filers, bank_tickers)
+
+    # The banks the SEC doesn't list: those FMP lists, by the names it gives them, and then, with those of the database's
+    # industries, by the names Schwab gives them.
+    listed = {database_ticker(f.ticker) for f in filers}
+    over_the_counter = over_the_counter_banks(credentials_path, who)
+    not_filing = {ticker: bank for ticker, bank in over_the_counter.items() if ticker not in listed}
+    unmatched = [g for g in groups if g.ticker is None and not g.foreign]
+    match_by_name(unmatched, filers_named_by_fmp(credentials_path, unmatched, not_filing, who))
+    for ticker, bank in over_the_counter.items():
+        quote = fmp_quote(bank)
+        if quote is not None:
+            quotes.setdefault(ticker, quote)
     if use_schwab:
-        listed = {database_ticker(f.ticker) for f in filers}
-        unlisted = sorted(bank_tickers - listed)        # (banks that stopped filing with the SEC: named by Schwab)
-        wanted = sorted({g.ticker for g in groups if g.ticker} | set(unlisted))
+        matched = {g.ticker for g in groups if g.ticker}
+        unlisted = sorted(((bank_tickers - listed) | set(not_filing)) - matched)
         try:
-            quotes.update(schwab_quotes(credentials_path, wanted, who))
+            quotes.update(schwab_quotes(credentials_path, sorted(matched) + unlisted, who))
         except LispError as problem:
             print("%s: no quotes from Schwab, so the database's last prices are used. (%s)"
                   % (who, str(problem).split(" -- ")[-1]))
@@ -612,6 +781,11 @@ def banks_with_tickers(credentials_path, database_given, use_schwab, who):
         unmatched = [g for g in groups if g.ticker is None and not g.foreign]
         match_by_name(unmatched, others)
         match_by_schwab_name(unmatched, others)
+
+    holding_companies = lisp_fed_holding.holding_companies(credentials_path, who)
+    for group in groups:
+        group.fed = holding_companies.get(group.rssd)
+        group.fmp_market_cap = positive((over_the_counter.get(group.ticker) or {}).get("marketCap"))
     return groups, quotes
 
 
@@ -650,16 +824,18 @@ def small_bank_screen(credentials_path, *options):
     """(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states '("PA") :all #f :quotes #t :database path])
     -- the holding companies of small banks whose stock trades, beside the measures of their banks' soundness from
     the FDIC's latest Call Reports, cheapest first by price to tangible book: a table of ticker, name, state, assets
-    and market cap ($ millions), price, price/tangible book, price/earnings, return on assets and on tangible equity,
+    and market cap ($ millions), price, price/tangible book, the same after the losses on bonds held to maturity and those
+    losses as a percent of the tangible book, price/earnings, return on assets and on tangible equity,
     tangible equity/assets, nonperforming loans, reserves/noncurrent loans, net charge-offs, commercial real estate
     and construction loans as a percent of capital, uninsured and brokered deposits, loans/deposits, the efficiency
     ratio (percents), what house prices where it lends (or has branches) have done over 1, 2 and 3 years and are forecast
     to do in the next (percents, weighted by deposits; see bank-house-prices), the percent of all mortgages there 30-89 and 90+ days late in the
     CFPB's latest month and the change in the 90+ percent over the year before (points, weighted the same way; see bank-mortgage-delinquency),
-    the number of warning signs and their names, where the book value is from, SEC (1 if the company
+    the number of warning signs and their names, where the book value and the earnings are from, SEC (1 if the company
     files with the SEC, so that compare-companies and three-statement-model can read its statements; 0 for a bank
-    that reports only to the FDIC, found by the name Schwab gives it), the dollars traded
-    a day and the bid-ask spread (from Schwab), and the FDIC certificate numbers of the banks. :most-assets and
+    that doesn't, found by the name Financial Modeling Prep or Schwab gives it), the dollars traded
+    a day and the bid-ask spread (from Schwab), where the price is from and the day of the last trade, a note if the market
+    value looks wrong (FMP's is far from it, or it is under twice the earnings), and the FDIC certificate numbers of the banks. :most-assets and
     :least-assets are the holding company's banks' assets in dollars; :states a state or list of them; :all #t keeps
     those with no ticker too. :quotes #f uses only the database's last prices (no Schwab). :database is the database
     (the one on Cloudflare, unless you give another) whose ticker_industry and stock_returns are used.
@@ -673,9 +849,6 @@ def small_bank_screen(credentials_path, *options):
     groups, quotes = banks_with_tickers(credentials_path, given.get("database"),
                                         given.get("quotes", True) not in (False, NIL), who)
     chosen = [g for g in groups if in_size(g, least, most, states)]
-    holding_companies = lisp_fed_holding.holding_companies(credentials_path, who)
-    for group in chosen:
-        group.fed = holding_companies.get(group.rssd)
     give_local_figures(credentials_path, chosen, given.get("house-database"), who)
     return table_from_tuples(screen_rows(chosen, quotes, given.get("all") not in (None, False, NIL)), SCREEN_COLUMNS)
 
@@ -686,13 +859,11 @@ def small_bank_screen(credentials_path, *options):
 
 MUTUAL_COLUMNS = ["name", "city", "state", "kind", "assets ($M)", "deposits ($M)", "tangible equity/assets %",
                   "return on assets %", "nonperforming %", "holding company", "ticker", "cert"]
-MUTUAL_HOLDING_WORDS = ("MHC", "M.H.C.", "MUTUAL HOLDING")
 
 
 def mutual_kind(report, mutual_certs):
     """"mutual" for a bank with no stockholders, "MHC" for one held by a mutual holding company, or None."""
-    holder = str(report.get("NAMEHCR") or "").upper()
-    if any(word in holder for word in MUTUAL_HOLDING_WORDS):
+    if is_mutual_holder(str(report.get("NAMEHCR") or "")):
         return "MHC"
     if int(report["CERT"]) in mutual_certs:
         return "mutual"

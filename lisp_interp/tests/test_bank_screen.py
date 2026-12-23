@@ -10,7 +10,9 @@ The fake FDIC has these holding companies (amounts in the FDIC's thousands of do
   TOKYO BANK LTD (abroad)   a bank owned abroad, $300 million: never its owner's stock
   HUGE BCORP (NC)           $5 billion: more than :most-assets
   Delta Savings Bank (MA)   a mutual with no holding company, $250 million
-  Epsilon Bank (OK)         no holding company and no stock, $150 million
+  Epsilon Bank (OK)         no holding company; the SEC doesn't list its stock, ZETA: only Schwab's name for it says whose it is
+  THETA BCORP INC (IA)      $400 million, whose stock, THTA, trades over the counter and is only in FMP's list
+  THETA BCORP INC (KS)      another of the same name, $350 million: not THTA, which FMP says is in Iowa
 """
 
 from support import *  # noqa: F401,F403 -- the interpreter's modules, mock, and LispTestCase
@@ -21,7 +23,9 @@ import sqlite3
 
 import lisp_bank_screen as screen
 import lisp_fdic
+import lisp_fed_holding
 import lisp_financial_peers
+import lisp_fmp
 import lisp_hmda
 import lisp_mortgage_delinquency
 import lisp_schwab
@@ -40,7 +44,7 @@ def report(cert, name, state, holder, holder_id, holder_state, assets, **amounts
                 "NCLNLS": 0.004 * assets, "ORE": 0.0, "NTLNLS": 0.0006 * assets, "NETINC": 0.0075 * assets,
                 "NIM": 0.024 * assets, "NONII": 0.006 * assets, "NONIX": 0.018 * assets, "DEP": 0.85 * assets,
                 "DEPUNINS": 0.25 * assets, "BRO": 0.0, "RBC": 0.11 * assets, "LNRECONS": 0.03 * assets,
-                "LNREMULT": 0.03 * assets, "LNRENROT": 0.10 * assets, "LNCOMRE": 0.0}
+                "LNREMULT": 0.03 * assets, "LNRENROT": 0.10 * assets, "LNCOMRE": 0.0, "SCHA": 0.0, "SCHF": 0.0}
     ordinary.update(amounts)
     record.update(ordinary)
     return record
@@ -58,6 +62,8 @@ REPORTS = [
     report(8, "Huge Bank", "NC", "HUGE BCORP", "800", "NC", 5000000),
     report(9, "Delta Savings Bank", "MA", "", "0", "", 250000),
     report(10, "Epsilon Bank", "OK", "", "0", "", 150000),
+    report(11, "Theta Bank", "IA", "THETA BCORP INC", "1100", "IA", 400000),
+    report(12, "Theta Bank of Kansas", "KS", "THETA BCORP INC", "1200", "KS", 350000),
 ]
 MUTUAL_CERTS = [9]
 NEW_BANK_CERT = 10                      # Epsilon Bank opened this year: it has no reports from last year
@@ -130,6 +136,8 @@ def fake_fdic_records(credentials_path, dataset, params, who):
 # 11 am in New York on Wednesday, December 9, 2026, in milliseconds since 1970 (as Schwab gives a quote's time)
 QUOTE_TIME = int(datetime.datetime(2026, 12, 9, 16, 0, tzinfo=datetime.timezone.utc).timestamp() * 1000)
 
+TRADE_TIME = QUOTE_TIME - 24 * 60 * 60 * 1000       # the day before
+
 
 def schwab_answer(credentials_path, path, who, params):
     """Schwab's quotes: ZETA, a bank the SEC doesn't list, is named Epsilon Bank (so its ticker goes to that bank)."""
@@ -140,10 +148,24 @@ def schwab_answer(credentials_path, path, who, params):
         if symbol in quotes:
             last, bid, ask, shares, volume, description = quotes[symbol]
             answer[symbol] = {"quote": {"lastPrice": last, "bidPrice": bid, "askPrice": ask, "bidSize": 100,
-                                        "askSize": 100, "quoteTime": QUOTE_TIME},
+                                        "askSize": 100, "quoteTime": QUOTE_TIME, "tradeTime": TRADE_TIME},
                               "fundamental": {"sharesOutstanding": shares, "avg10DaysVolume": volume},
                               "reference": {"description": description}}
     return answer
+
+
+# FMP's list of banks that trade over the counter: Theta; ALPH, which the SEC lists too; and one of a name no bank has.
+FMP_BANKS = [{"symbol": "THTA", "companyName": "Theta Bancorp, Inc.", "price": 20.0, "marketCap": 30e6},
+             {"symbol": "ALPH", "companyName": "Alpha Bancorp, Inc.", "price": 10.0, "marketCap": 250e6},
+             {"symbol": "GONE", "companyName": "Failed Bancorp", "price": 0.01, "marketCap": 1e3}]
+
+
+def fake_fmp_list(credentials_path, path, parameters, who, cache_hours=24):
+    if path == "/stable/company-screener":
+        return FMP_BANKS
+    if path == "/stable/profile" and parameters["symbol"] == "THTA":
+        return [{"symbol": "THTA", "city": "Ames", "state": "IA"}]
+    raise AssertionError("unexpected FMP request: %s %s" % (path, parameters))
 
 
 def no_delinquency(who):
@@ -178,6 +200,8 @@ class BankScreenTestCase(LispTestCase):
         for target, name, fake in ((lisp_fdic, "fdic_records", fake_fdic_records),
                                    (lisp_sec, "sec_download", fake_sec_download),
                                    (lisp_schwab, "api_get", schwab_answer),
+                                   (lisp_fmp, "fmp_list", fake_fmp_list),
+                                   (lisp_fed_holding, "holding_companies", lambda credentials_path, who: {}),
                                    (lisp_mortgage_delinquency, "delinquency", no_delinquency)):
             patcher = mock.patch.object(target, name, fake)
             patcher.start()
@@ -260,6 +284,123 @@ class TestMatching(BankScreenTestCase):
         groups = {g.certs[0]: g for g in screen.banks_with_tickers("creds.json", self.database, True, "test")[0]}
         self.assertEqual(groups[10].ticker, "ZETA")
 
+    def test_banks_only_fmp_lists_are_found_by_its_name_and_state(self):
+        groups = self.groups_with_tickers()
+        self.assertEqual(groups[11].ticker, "THTA")
+        self.assertIsNone(groups[12].ticker)                # (Theta of Kansas)
+        self.assertNotIn("GONE", [g.ticker for g in groups.values()])
+
+    def test_without_fmp_the_screen_carries_on_and_says_so(self):
+        def refuse(*args, **options):
+            raise LispError("small-bank-screen: no fmp_api_key in creds.json")
+        with mock.patch.object(lisp_fmp, "fmp_list", refuse), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            groups = self.groups_with_tickers()
+        self.assertIn("banks that trade over the counter wasn't read", out.getvalue())
+        self.assertEqual(groups[1].ticker, "ALPH")
+        self.assertIsNone(groups[11].ticker)
+
+    def test_if_fmp_doesnt_give_the_states_the_screen_carries_on_and_says_so(self):
+        def no_profiles(credentials_path, path, parameters, who, cache_hours=24):
+            if path == "/stable/profile":
+                raise LispError("small-bank-screen: FMP says too many requests")
+            return FMP_BANKS
+        with mock.patch.object(lisp_fmp, "fmp_list", no_profiles), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            groups = self.groups_with_tickers()
+        self.assertIn("didn't say which states", out.getvalue())
+        self.assertIsNone(groups[11].ticker)
+        self.assertEqual(groups[1].ticker, "ALPH")
+
+
+class TestTheHoldingCompanysFigures(BankScreenTestCase):
+    """The earnings and book value behind a stock are its holding company's, which are less than its banks'."""
+
+    def group(self, cert, fed_equity=None, fed_income=None):
+        """The group with a bank, matched to its ticker, and given a holding company with that equity and four quarters' income."""
+        found = {c: g for g in screen.banks_with_tickers("creds.json", self.database, False, "test")[0] for c in g.certs}[cert]
+        if fed_equity is not None:
+            june = datetime.date(2026, 6, 30)
+            found.fed = mock.Mock()
+            found.fed.latest_equity.return_value = (fed_equity, 0.0, june)
+            found.fed.four_quarters.return_value = None if fed_income is None else (fed_income, june)
+        return found
+
+    def test_an_sec_filers_earnings_are_the_holding_companys(self):
+        # Alpha's banks earned 8.75 million; the holding company, which pays interest on its debt, 6.
+        alpha = self.group(1, fed_equity=112e6, fed_income=6e6)
+        self.assertEqual(alpha.earnings(), (6e6, "Fed holding company, to 2026-06-30"))
+        self.assertEqual(alpha.tangible_book(), (110e6, "SEC holding company"))
+        row = dict(zip(screen.SCREEN_COLUMNS, screen.screen_row(alpha, screen.Quote(12.0, shares=10e6))))
+        self.assertEqual(row["price/earnings"], 20.0)               # 120 million over 6, not over 8.75
+        self.assertEqual(row["return on tangible equity %"], round(100 * 6 / 110, 2))
+        self.assertEqual(row["earnings from"], "Fed holding company, to 2026-06-30")
+
+    def test_without_the_feds_figures_the_earnings_and_return_are_the_banks(self):
+        alpha = self.group(1)
+        earnings, source = alpha.earnings()
+        self.assertAlmostEqual(earnings, 8.75e6)
+        self.assertEqual(source, "FDIC banks")
+        self.assertAlmostEqual(alpha.return_on_tangible_equity(), 8.75 / 100)       # (over the banks' equity, not the SEC's book)
+
+    def test_a_bank_that_doesnt_file_with_the_sec_has_its_holding_companys_book(self):
+        theta = self.group(11, fed_equity=30e6, fed_income=2e6)
+        self.assertEqual(theta.tangible_book(), (30e6, "Fed holding company"))
+        self.assertEqual(theta.earnings()[0], 2e6)
+
+    def test_a_mutual_holding_companys_own_figures_arent_the_stocks(self):
+        gamma = self.group(5, fed_equity=30e6, fed_income=0.5e6)     # (GAMMA BCORP MHC owns only part of Gamma Bancorp)
+        self.assertEqual(gamma.earnings()[1], "FDIC banks")
+
+    def test_nor_are_those_of_a_company_of_another_size(self):
+        alpha = self.group(1, fed_equity=50e6, fed_income=3e6)       # (the SEC has 110 million of tangible book)
+        self.assertEqual(alpha.earnings()[1], "FDIC banks")
+
+    def test_a_holding_company_that_loses_money_has_the_warning_sign(self):
+        self.assertIn("losing money", self.group(1, fed_equity=110e6, fed_income=-1e6).warnings())
+
+
+class TestBondLosses(BankScreenTestCase):
+    """Losses on bonds held to maturity, which the book value doesn't show."""
+
+    def alpha_row(self, cost, value):
+        reports = [dict(r, SCHA=cost, SCHF=value) if r["CERT"] == 1 else r for r in REPORTS]
+        with mock.patch.dict(globals(), REPORTS=reports):
+            rows = self.screen_rows('(small-bank-screen "creds.json" :database db :quotes #f)')
+        return next(row for row in rows if row["ticker"] == "ALPH")
+
+    def test_the_loss_after_tax_is_taken_from_the_book(self):
+        row = self.alpha_row(100000, 80000)         # a loss of 20 million, 15.8 after tax at 21%, on a tangible book of 110
+        self.assertEqual(row["bond losses/tangible book %"], round(100 * 15.8 / 110, 2))
+        self.assertEqual(row["price/tangible book"], round(99 / 110, 3))
+        self.assertEqual(row["price/book after bond losses"], round(99 / (110 - 15.8), 3))
+        self.assertIn("bond losses", row["warning signs"])
+
+    def test_a_small_loss_isnt_a_warning_sign(self):
+        self.assertNotIn("bond losses", self.alpha_row(100000, 95000)["warning signs"])
+
+    def test_bonds_worth_more_than_they_cost_add_to_the_book(self):
+        row = self.alpha_row(100000, 110000)
+        self.assertLess(row["price/book after bond losses"], row["price/tangible book"])
+
+    def test_a_loss_of_more_than_the_book_leaves_no_ratio(self):
+        self.assertTrue(math.isnan(self.alpha_row(400000, 200000)["price/book after bond losses"]))
+
+
+class TestMarketCapCheck(unittest.TestCase):
+
+    def test_market_values_that_agree_need_no_note(self):
+        self.assertEqual(screen.market_cap_check(100e6, 8e6, 110e6, "Schwab"), "")
+        self.assertEqual(screen.market_cap_check(100e6, 8e6, None, "Schwab"), "")
+
+    def test_what_looks_wrong_is_said(self):
+        self.assertEqual(screen.market_cap_check(100e6, 8e6, 250e6, "Schwab"), "FMP has $250.0M")
+        self.assertEqual(screen.market_cap_check(100e6, 8e6, 100e6, "FMP"), "only FMP's")
+        self.assertEqual(screen.market_cap_check(None, 8e6, 250e6, "Schwab"), "no share count; FMP has $250.0M")
+
+    def test_a_price_under_twice_the_earnings_is_doubted(self):
+        # Bank of Utica: Schwab and FMP agree, but count only the shares that vote
+        self.assertIn("some shares not counted?", screen.market_cap_check(34e6, 50e6, 34e6, "Schwab"))
+        self.assertEqual(screen.market_cap_check(34e6, -50e6, 34e6, "Schwab"), "")
+
 
 class TestHousePricesInTheScreen(BankScreenTestCase):
 
@@ -337,7 +478,7 @@ class TestScreen(BankScreenTestCase):
 
     def test_the_screen_has_the_small_banks_with_tickers_cheapest_first(self):
         rows = self.screen_rows('(small-bank-screen "creds.json" :database db :quotes #f)')
-        self.assertEqual([r["ticker"] for r in rows], ["BETA", "GAMB", "NWNM", "ALPH"])
+        self.assertEqual([r["ticker"] for r in rows], ["BETA", "GAMB", "THTA", "NWNM", "ALPH"])
         alpha = rows[-1]
         # the SEC's tangible book: 120 less 10 of goodwill; the market cap 99 (the database's)
         self.assertEqual(alpha["book from"], "SEC holding company")
@@ -353,6 +494,8 @@ class TestScreen(BankScreenTestCase):
         self.assertAlmostEqual(alpha["price/tangible book"], round(100 / 110, 3))
         self.assertEqual(alpha["dollar volume a day"], 20000)
         self.assertAlmostEqual(alpha["spread %"], 4.0)
+        self.assertEqual(alpha["last trade"], "2026-12-08")
+        self.assertEqual(alpha["market cap check"], "FMP has $250.0M")
         # Epsilon Bank has no SEC filings: its book is the bank's own, from the FDIC
         self.assertEqual(rows["ZETA"]["book from"], "FDIC banks")
         self.assertAlmostEqual(rows["ZETA"]["price/tangible book"], round(31 / 15, 3))
@@ -364,7 +507,7 @@ class TestScreen(BankScreenTestCase):
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out:
             rows = self.screen_rows('(small-bank-screen "creds.json" :database db)')
         self.assertIn("no quotes from Schwab", out.getvalue())
-        self.assertEqual({r["price from"] for r in rows}, {"database"})
+        self.assertEqual({r["ticker"]: r["price from"] for r in rows if r["price from"] != "database"}, {"THTA": "FMP"})
 
     def test_size_and_states_choose_the_banks(self):
         rows = self.screen_rows('(small-bank-screen "creds.json" :database db :quotes #f :states \'("PA" "OH"))')
@@ -372,7 +515,7 @@ class TestScreen(BankScreenTestCase):
         rows = self.screen_rows('(small-bank-screen "creds.json" :database db :quotes #f :most-assets 1e10)')
         self.assertIn("HUGE", [r["ticker"] for r in rows])
         rows = self.screen_rows('(small-bank-screen "creds.json" :database db :quotes #f :all #t)')
-        self.assertEqual(len(rows), 8)         # every group up to $2 billion, ticker or not
+        self.assertEqual(len(rows), 10)        # every group up to $2 billion, ticker or not
 
     def test_the_warning_signs_are_in_the_table(self):
         rows = {r["ticker"]: r for r in self.screen_rows('(small-bank-screen "creds.json" :database db :quotes #f)')}

@@ -106,7 +106,9 @@ class FakeWeb:
                                               ("Some other bank is fined", "Banking Dive", "https://g/2", "Mon, 02 Nov 2026 10:00:00 GMT", "Banking Dive")),
                        "site:fool.com": google_feed(("Westfield Financial: a buy?", "The Motley Fool", "https://g/3", "Mon, 21 Dec 2026 10:00:00 GMT", "The Motley Fool")),
                        "": google_feed(("Westfield Financial raises dividend", "Reuters", "https://g/4", "Tue, 22 Dec 2026 10:00:00 GMT", "Reuters"),
-                                       ("Westfield Financial raises dividend!", "Bloomberg", "https://g/5", "Tue, 22 Dec 2026 11:00:00 GMT", "Bloomberg"))}
+                                       ("Westfield Financial raises dividend!", "Bloomberg", "https://g/5", "Tue, 22 Dec 2026 11:00:00 GMT", "Bloomberg"),
+                                       ("Shares (NYSE:WFC) cross their 200-day average", "Ticker Report", "https://g/6", "Tue, 22 Dec 2026 09:00:00 GMT", "Ticker Report"),
+                                       ("Bank of Gansu seasonal returns chart", "Charts Daily", "https://g/7", "Tue, 22 Dec 2026 09:00:00 GMT", "Charts Daily"))}
         self.down = []
 
     def answer(self, address):
@@ -219,6 +221,22 @@ class TestSources(EventsTestCase):
         fool = [e.url for e in found.news if e.source == "The Motley Fool"]
         self.assertIn("https://www.fool.com/investing/2026/12/22/why-westfield/", fool, "the feed's address without its tracking")
         self.assertNotIn("https://www.fool.com/tech", fool)
+
+    def test_a_story_google_finds_whose_headline_isnt_about_the_company_is_left_out(self):
+        headlines = [e.headline for e in self.found().news]
+        self.assertIn("Shares (NYSE:WFC) cross their 200-day average", headlines, "it gives the ticker")
+        self.assertNotIn("Bank of Gansu seasonal returns chart", headlines)
+
+    def test_which_headlines_are_about_a_company(self):
+        ford = events.CompanyNames("Ford Motor Company")
+        for headline in ("Ford to end vehicle production in Germany", "Ford’s Quality Problems Spur High Stakes Overhaul", "Buy Detroit? (NYSE: F) and others"):
+            self.assertTrue(ford.in_headline_of_found_story(headline, "F"), headline)
+        for headline in ("Car makers cut prices (NYSE:FCX)", "F-150 sales fall", "Affordability worsens", "How to ford a river"):
+            self.assertFalse(ford.in_headline_of_found_story(headline, "F"), headline)
+        citizens = events.CompanyNames("Citizens & Northern Corporation")
+        self.assertTrue(citizens.in_headline_of_found_story("Citizens & Northern raises its dividend", "CZNC"))
+        self.assertFalse(citizens.in_headline_of_found_story("Citizens Financial Group beats estimates", "CZNC"), "many banks are Citizens")
+        self.assertFalse(events.CompanyNames("Juniata Valley Financial Corp.").in_headline_of_found_story("CNB Community Bancorp (CNBB) chart", None))
 
     def test_a_source_that_is_down_is_a_note(self):
         self.web.down = ["federalreserve.gov", "consumerfinance.gov", "occ.gov"]
