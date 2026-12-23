@@ -1,10 +1,10 @@
 """What every test file uses: the interpreter's modules, the paths to its files, and
 LispTestCase, whose tests each get a fresh global environment.
 
-Run the tests from lisp_interp/ with either of:
+Run the tests from lisp_interp/ with:
 
-    python3 -m pytest -q tests                      # add -k name to pick some
-    python3 -m unittest discover -s tests           # add -v for names
+    python3 run_tests.py                            # all of them, at the same time
+    python3 -m pytest -q tests -k name              # those with name in their names, one after another
 
 They use only the standard library (plus numpy, which the interpreter itself needs),
 and never touch the network, the GUI, your credentials, or any file outside a
@@ -197,7 +197,7 @@ class LispTestCase(unittest.TestCase):
 
 
 class OptionChainTestCase(LispTestCase):
-    """For the tests of programs that work on an option chain (the call spreads and the other option spreads):
+    """For the tests of programs that work on an option chain (the option spreads):
     make_chain puts a chain, such as schwab-option-chain makes, in the environment."""
 
     DAY = datetime.date(2026, 11, 20)

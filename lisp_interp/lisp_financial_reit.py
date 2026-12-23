@@ -168,10 +168,7 @@ class REITModel(model.Model):
         inc = self.refs(INCOME, INCOME)
         cf = self.refs(CASH_FLOW, INCOME)
         h = self.h
-
-        def line(key, label, history_values, forecast, label_style=()):
-            return Line(key, label, "money", label_style,
-                        lambda i: history_values[i] if not self.is_forecast(i) else forecast(i))
+        line = self.reported_line
         ffo_lines = [
             None,
             Line("ffo-header", "Funds from operations (FFO)", "money", ("section",), None),

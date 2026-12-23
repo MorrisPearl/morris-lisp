@@ -92,7 +92,10 @@ business. Each is the average of the ranks of three measures (two, if one is mis
   quality rank: the operating return on capital, the operating margin, and the share of its capital that is its own (equity over
       equity and debt).
   For banks, insurers, and other financial companies, value is the earnings yield and the book value over the market value, and quality the returns on equity
-  and on assets.
+  and on assets. A bank's book value here is its tangible book value, which is what banks are priced by: the stockholders' equity less goodwill, other
+  intangible assets, and preferred stock ("price/tangible book" is over it). A bank that has bought others can have a good part of its
+  book value in goodwill, and looks cheaper by its book value than it is. A bank that files with the FDIC or the Federal Reserve, not the SEC, has
+  neither here: small-bank-screen and company-brief have its figures.
 
 A company that is cheap and good, by these, is where to begin to look, not the end: a low price is often low for a reason that isn't
 in last year's numbers, and an industry's companies aren't all alike.
@@ -175,12 +178,16 @@ FOUR_QUARTER_LINES = ("revenue", "operating-income", "net-income", "pretax-incom
 YEAR_LINES = ("operating-cash-flow", "capital-expenditures", "share-repurchases", "depreciation-amortization",
               "interest")
 BALANCE_LINES = ("total-assets", "stockholders-equity", "cash", "short-term-investments", "current-debt", "long-term-debt",
-                 "leases", "leases-noncurrent", "leases-current")
+                 "leases", "leases-noncurrent", "leases-current", "goodwill", "intangible-assets", "all-intangibles",
+                 "preferred-stock")
 DEBT_LINES = ("current-debt", "long-term-debt")
+CARRIED_LINES = ("goodwill", "intangible-assets")       # some companies give these only once a year, and they change little: their latest is used
 # The names of lines that LINE_ITEMS hasn't: what a company owes on its operating leases, in all or in two parts; and its
 # interest, as an expense or, as most companies give it, what it paid.
 OTHER_CONCEPTS = {"leases": ["OperatingLeaseLiability"], "leases-noncurrent": ["OperatingLeaseLiabilityNoncurrent"],
                   "leases-current": ["OperatingLeaseLiabilityCurrent"],
+                  "all-intangibles": ["IntangibleAssetsNetIncludingGoodwill"],
+                  "preferred-stock": ["PreferredStockValue", "PreferredStockValueOutstanding"],
                   "interest": ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt", "InterestAndDebtExpense",
                                "InterestPaidNet", "InterestPaid"]}
 
@@ -343,7 +350,8 @@ def year_line(credentials_path, key, who, as_of):
 def balance_lines(credentials_path, who, as_of):
     """The lines of every company's latest balance sheet: {cik: {key: value, "end": day}}. Each line is at the day of the latest
     total assets, under the first of its concepts that has it then; a line the company hasn't then is left out. But the debt is
-    at the latest day that has long-term debt: some companies, such as Caterpillar, give it only at the end of the year."""
+    at the latest day that has long-term debt: some companies, such as Caterpillar, give it only at the end of the year. Goodwill and
+    other intangible assets are each at the latest day that has them (CARRIED_LINES)."""
     periods = ["CY%dQ%dI" % quarter for quarter in as_of.calendar_quarters(BALANCE_QUARTERS_READ)]
     amounts = {key: [amounts_by_company(credentials_path, concept, periods, who, as_of) for concept in concepts_of(key)]
                for key in BALANCE_LINES}
@@ -352,7 +360,10 @@ def balance_lines(credentials_path, who, as_of):
         sheet = {"end": assets[0].end}
         debt_days = [amount.end for found in amounts["long-term-debt"] for amount in found.get(cik, [])]
         for key in BALANCE_LINES:
-            day = max(debt_days) if key in DEBT_LINES and debt_days else sheet["end"]
+            days = debt_days if key in DEBT_LINES else []
+            if key in CARRIED_LINES:
+                days = [amount.end for found in amounts[key] for amount in found.get(cik, [])]
+            day = max(days) if days else sheet["end"]
             for found in amounts[key]:
                 value = next((amount.value for amount in found.get(cik, []) if amount.end == day), None)
                 if value is not None:
@@ -395,6 +406,12 @@ class SecFigures:
 
     def balance(self, cik, key):
         return self.balances.get(cik, {}).get(key)
+
+    def intangibles(self, cik):
+        """A company's goodwill and other intangible assets. Some give the SEC one amount for them all, some each by itself, and some
+        both but only a part of the second: so it is the larger. 0 for a company that gives none."""
+        parts = (self.balance(cik, "goodwill") or 0.0) + (self.balance(cik, "intangible-assets") or 0.0)
+        return max(parts, self.balance(cik, "all-intangibles") or 0.0)
 
 
 # ---------------------------------------------------------------------------
@@ -481,6 +498,9 @@ class Company:
         self.depreciation = sec.year(self.cik, "depreciation-amortization")
         self.in_sec = self.cik in sec.balances or self.income_to is not None
         self.assets, self.equity = sec.balance(self.cik, "total-assets"), sec.balance(self.cik, "stockholders-equity")
+        self.tangible_book = None               # (a bank's: what its common stockholders own, goodwill and other intangible assets aside)
+        if industry in BANK_INDUSTRIES and self.equity is not None:
+            self.tangible_book = self.equity - sec.intangibles(self.cik) - (sec.balance(self.cik, "preferred-stock") or 0.0)
         self.free_cash_flow = self.buybacks = None
         cash_from_operations, spent = sec.year(self.cik, "operating-cash-flow"), sec.year(self.cik, "capital-expenditures")
         if cash_from_operations is not None:
@@ -566,7 +586,8 @@ class Company:
         """The measures of the value rank: the higher, the cheaper."""
         earnings_yield = over(self.trusted_income, self.market_value)
         if self.financial:
-            return [earnings_yield, over(self.equity, self.market_value)]
+            book = self.equity if self.tangible_book is None else self.tangible_book
+            return [earnings_yield, over(book, self.market_value)]
         return [earnings_yield, over(self.free_cash_flow, self.market_value), over(self.operating_income, self.enterprise_value)]
 
     def quality_measures(self):
@@ -580,7 +601,7 @@ class Company:
 SCREEN_COLUMNS = [
     "ticker", "name", "industry", "statement template", "FMP sector", "FMP industry", "exchange", "market cap ($M)", "price", "dollar volume a day",
     "value rank", "quality rank", "momentum rank",
-    "price/earnings", "price/book", "price/sales", "EV ($M)", "EV/EBITDA", "EV/operating income",
+    "price/earnings", "price/book", "price/tangible book", "price/sales", "EV ($M)", "EV/EBITDA", "EV/operating income",
     "earnings yield %", "free cash flow yield %", "dividend yield %", "buyback yield %",
     "revenue ($M)", "net income ($M)", "revenue growth %", "EPS growth %",
     "gross margin %", "operating margin %", "net margin %", "return on equity %", "return on assets %", "operating return on capital %",
@@ -605,7 +626,8 @@ def screen_row(company, value_rank, quality_rank, usual_analysts):
         c.ticker, c.name, c.industry, c.template, None if f is None else f.sector, None if f is None else f.industry, c.exchange, rounded(over(c.market_value, MILLION), 1), c.price,
         None if volume is None or c.price is None else round(volume * c.price),
         rounded(value_rank, 0), rounded(quality_rank, 0), NAN if c.momentum_rank is None else rounded(c.momentum_rank, 0),
-        rounded(over(c.market_value, c.net_income)), rounded(over(c.market_value, c.equity)), rounded(over(c.market_value, c.revenue)),
+        rounded(over(c.market_value, c.net_income)), rounded(over(c.market_value, c.equity)),
+        NAN if c.tangible_book is None else rounded(over(c.market_value, c.tangible_book)), rounded(over(c.market_value, c.revenue)),
         rounded(None if c.enterprise_value is None else c.enterprise_value / MILLION, 1),
         rounded(over(c.enterprise_value, c.ebitda)), rounded(over(c.enterprise_value, c.operating_income)),
         percent(c.earnings_yield()), percent(over(c.free_cash_flow, c.market_value)),
@@ -720,7 +742,7 @@ def company_screen(credentials_path, *options):
     trades, to choose from with table-filter: a table with a row for each stock of the database's table ticker_industry that Schwab knows,
     the largest company first. Its columns are the stock's name, industry (and FMP's sector and industry), market value, price, and dollars
     traded a day; its value rank and quality rank (its place in its industry, 0 to 100, the best 100: how cheap it is for what it earns, and
-    how good a business), and momentum rank (its place among all stocks, by how much it rose over a year, leaving out the latest month); what it is priced at (price/earnings, price/book, price/sales, EV/EBITDA, EV/operating income, and the yields of
+    how good a business), and momentum rank (its place among all stocks, by how much it rose over a year, leaving out the latest month); what it is priced at (price/earnings, price/book, a bank's price/tangible book, which its value rank goes by, price/sales, EV/EBITDA, EV/operating income, and the yields of
     earnings, free cash flow, dividends, and buybacks); revenue and net income and their growth; margins and returns; debt; beta; volatility; momentum; how far it
     is below its 52-week high; next ex-dividend (the day); options (1 if options on it are listed); analysts (how many estimate its earnings for next year, from FMP, as
     the database has them), usual analysts (for companies of about its size), analysts buying % (the part of the firms that rated it in the

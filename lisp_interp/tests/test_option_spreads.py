@@ -1279,7 +1279,6 @@ class TestFuturesOptions(OptionSpreadsTestCase):
     def setUp(self):
         super().setUp()
         self.run_lisp('(load "option_positions.lsp")')
-        self.run_lisp('(load "call_spreads.lsp")')
 
     def rows(self, future="CLZ6", price=104.0, product="LOZ6", day=None):
         """The calls and puts of TestSpreadsByHand's chain, as options on a future, with the symbols tastytrade writes."""
@@ -1361,8 +1360,7 @@ class TestFuturesOptions(OptionSpreadsTestCase):
                 "Say which one, with :underlying")
         for call in ("(option-spreads-for-chain chain 'bull-call (date 2026 11 20) 100)",
                      "(option-spreads-for-chain chain 'long-stock (date 2026 11 20) 100)",
-                     "(option-positions-for-chain chain (date 2026 11 20) 100)",
-                     "(call-spreads-for-chain chain (date 2026 11 20) 100)"):
+                     "(option-positions-for-chain chain (date 2026 11 20) 100)"):
             with self.subTest(call=call):
                 self.assertLispError(call, said)
         for future, price in (("CLX6", 105.0), ("CLZ6", 96.5)):
@@ -1466,10 +1464,6 @@ class TestFuturesOptions(OptionSpreadsTestCase):
         self.assertIn("Orders are made for a stock's options, and these are not: they are for analysis.", shown)
         self.assertNotIn("To trade the best one", shown)
         self.out.clear()
-        self.run_lisp("(show-call-spreads (call-spreads-for-chain chain (date 2026 11 20) 108))")
-        self.assertIn("Orders are made for a stock's options, and these are not", self.printed())
-        self.assertNotIn("To trade the best one", self.printed())
-        self.out.clear()
         self.run_lisp("(show-option-positions (option-positions-for-chain chain (date 2026 11 20) 108))")
         self.assertIn("For the best few of one kind (orders are made for a stock's options, and these are not):", self.printed())
 
@@ -1510,14 +1504,14 @@ class TestFuturesOptions(OptionSpreadsTestCase):
         self.assertIn("buy 100 shares, sell 1 110.00 call", self.printed())
         self.assertIn("For the best few of one kind, and an order for it:", self.printed())
 
-    def test_the_call_spreads_say_it_too(self):
+    def test_the_call_spreads_say_it_in_barrels(self):
         self.make_chain(self.rows("CLX6", 105.0, "LOX6") + self.rows("CLZ6", 96.5))
-        self.run_lisp('(define search (call-spreads-for-chain chain (date 2026 11 20) 108 :underlying "CLZ6" '
+        self.run_lisp('(define search (option-spreads-for-chain chain \'bull-call (date 2026 11 20) 108 :underlying "CLZ6" '
                       ':contract-size 1000 :unit "barrel"))')
         self.assertShows("(spread-search-contract-size search)", "1000")
         self.assertShows("(spread-search-unit search)", '"barrel"')
         self.out.clear()
-        self.run_lisp("(show-call-spreads search)")
+        self.run_lisp("(show-option-spreads search)")
         shown = self.printed()
         for line in ["CLZ6 is at 96.50. Bull call spreads expiring 2026-11-20, if it is at 108.00 then;",
                      "The best: buy 1 100.00 call at 6.20, sell 1 110.00 call at 1.20.",
@@ -1533,8 +1527,7 @@ class TestFuturesOptions(OptionSpreadsTestCase):
         self.make_chain(self.rows())
         for bad in ("0", "-100", '"1000"', "'()"):
             for call, who in [("(option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108 :contract-size %s)", "option-spreads"),
-                              ("(option-positions-for-chain chain (date 2026 11 20) 108 :contract-size %s)", "option-positions"),
-                              ("(call-spreads-for-chain chain (date 2026 11 20) 108 :contract-size %s)", "option-spreads")]:
+                              ("(option-positions-for-chain chain (date 2026 11 20) 108 :contract-size %s)", "option-positions")]:
                 with self.subTest(bad=bad, who=who):
                     self.assertLispError(call % bad, "%s: :contract-size is how many of the underlying's units a contract covers, "
                                                       "a number above 0" % who)
@@ -1557,8 +1550,6 @@ class TestFuturesOptions(OptionSpreadsTestCase):
                     self.assertLispError(call, "is not a stock's option, whose symbol OCC writes as the stock's, 6 characters, "
                                                "the expiration as YYMMDD, C or P, and the strike in 8 digits; orders are for a "
                                                "stock's options, not a future's")
-        self.run_lisp("(define search (call-spreads-for-chain chain (date 2026 11 20) 108))")
-        self.assertLispError("(call-spread-order search)", "option-spread-order: ./CLZ6 LOZ6")
 
     def test_orders_are_for_contracts_of_a_stocks_size(self):
         self.make_chain(by_hand_rows())                                # (OCC's symbols: the contract is what is wrong)
@@ -1568,8 +1559,6 @@ class TestFuturesOptions(OptionSpreadsTestCase):
                 self.run_lisp('(define search (option-spreads-for-chain chain \'%s (date 2026 11 20) 108 :contract-size 1000 :unit "barrel"))' % kind)
                 self.assertLispError("(option-spread-order search)", "option-spread-order: " + said)
                 self.assertLispError("(option-position-orders search)", "option-position-orders: " + said)
-        self.run_lisp('(define search (call-spreads-for-chain chain (date 2026 11 20) 108 :contract-size 1000 :unit "barrel"))')
-        self.assertLispError("(call-spread-order search)", "option-spread-order: " + said)
         # (a stock's, with the defaults, is orderable, as ever)
         self.run_lisp("(define search (option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108))")
         self.assertShows('(hash-table-ref (option-spread-order search) "orderType")', '"NET_DEBIT"')
@@ -1594,8 +1583,7 @@ def profit_of(kind, strikes, cost, price):
 
 class TestProfitCharts(OptionSpreadsTestCase):
     """The charts of a position's profit on the expiration day, up the side, against the price of the stock then,
-    along the bottom: option-profit-curve, plot-option-profit, option-profit-panel, plot-option-positions, and
-    plot-call-spreads."""
+    along the bottom: option-profit-curve, plot-option-profit, option-profit-panel, and plot-option-positions."""
 
     EXPECTED = "(date 2026 11 20) 108"
 
@@ -1603,7 +1591,7 @@ class TestProfitCharts(OptionSpreadsTestCase):
         super().setUp()
         self.specs = []                                     # the charts that are plotted
         self.env = lisp_builtins.make_global_env(output=self.out.append, plot=self.specs.append)
-        for library in ("option_spreads.lsp", "option_positions.lsp", "call_spreads.lsp"):
+        for library in ("option_spreads.lsp", "option_positions.lsp"):
             self.run_lisp('(load "%s")' % library)
         self.rows = by_hand_rows()
         self.make_chain(self.rows)
@@ -1724,8 +1712,6 @@ class TestProfitCharts(OptionSpreadsTestCase):
                 self.run_lisp("(plot-option-profit (option-spreads-for-chain chain 'iron-condor %s %s))" % (self.EXPECTED, options))
                 self.assertEqual(self.specs[-1]["y_label"], label)
                 self.run_lisp("(plot-option-positions (option-positions-for-chain chain %s %s))" % (self.EXPECTED, options))
-                self.assertEqual(self.specs[-1]["y_label"], label)
-                self.run_lisp("(plot-call-spreads (call-spreads-for-chain chain %s %s))" % (self.EXPECTED, options))
                 self.assertEqual(self.specs[-1]["y_label"], label)
                 self.assertEqual(self.specs[-1]["x_label"], "price of XYZ on 2026-11-20")
 
@@ -1896,23 +1882,10 @@ class TestProfitCharts(OptionSpreadsTestCase):
         self.assertLispError("(plot-option-positions comparison :points 1)", ":points is how many prices to chart")
         self.assertEqual(len(self.specs), 0)
 
-    # -- the call spreads' chart -----------------------------------------------------------------------------------------
-
-    def test_the_call_spreads_chart_is_the_bull_call_charts(self):
-        self.run_lisp("(define classic (call-spreads-for-chain chain %s))" % self.EXPECTED)
-        self.run_lisp("(define engine (option-spreads-for-chain chain 'bull-call %s))" % self.EXPECTED)
-        for options in ("", " :rows (list 0 1 2)", " :low 90 :high 120 :points 30"):
-            with self.subTest(options=options):
-                self.run_lisp("(plot-call-spreads classic%s)" % options)
-                self.run_lisp("(plot-option-profit engine%s)" % options)
-                self.assertEqual(self.specs[-2], self.specs[-1])
-        self.assertEqual(self.specs[-1]["x_lines"][1]["label"], "expected")
-
     def test_a_call_spread_that_costs_more_than_its_width_has_no_breakeven_in_the_chart(self):
         """The 95 and 100 costs 5.3, and is worth 5 at most: this file's breakeven, 100.3, is above the higher strike."""
         self.make_chain([{"strike": 95, "bid": 10.0, "ask": 10.2}, {"strike": 100, "bid": 4.9, "ask": 5.1}])
-        self.run_lisp("(define classic (call-spreads-for-chain chain (date 2026 11 20) 110))")
-        self.run_lisp("(plot-call-spreads classic)")
+        self.run_lisp("(plot-option-profit (option-spreads-for-chain chain 'bull-call (date 2026 11 20) 110))")
         self.assertEqual(self.labels(self.specs[-1]), ["gain", "loss", "profit at expiration", "XYZ at 110.00: loss 0.30"])
 
     # -- saving a chart -------------------------------------------------------------------------------------------------
@@ -1958,19 +1931,3 @@ class TestProfitCharts(OptionSpreadsTestCase):
         self.assertEqual(horizontal, [-2.2, 0.0, 2.8])                           # at 0, and the most it can lose and make
         vertical = sorted(float(line.get_xdata()[0]) for line in dashed if line.get_xdata()[0] == line.get_xdata()[1])
         self.assertEqual(vertical, [104.0, 108.0])                               # now, and expected
-
-
-class TestCallSpreadsAreTheBullCallKind(OptionSpreadsTestCase):
-    """call_spreads.lsp is option_spreads.lsp's bull-call kind, under its own names: the same search, table and numbers."""
-
-    def test_the_same_spreads_and_numbers(self):
-        self.run_lisp('(load "call_spreads.lsp")')
-        rows = TestAgainstAPlainCalculation.random_rows(self, 5)
-        self.make_chain(rows)
-        calls = self.spreads("(call-spreads-for-chain chain (date 2026 11 20) 104 :min-cost 0.5)")
-        general = self.spreads("(option-spreads-for-chain chain 'bull-call (date 2026 11 20) 104 :min-risk 0.5)")
-        self.assertGreater(len(calls["ratio"]), 20)
-        self.assertEqual(list(calls), list(general))
-        for column in calls:
-            self.assertEqual([str(x) for x in calls[column]], [str(x) for x in general[column]], column)
-        self.assertShows("(spread-search-kind (call-spreads-for-chain chain (date 2026 11 20) 104))", "bull-call")

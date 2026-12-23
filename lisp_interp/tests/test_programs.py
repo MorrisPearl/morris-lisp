@@ -2,6 +2,7 @@
 program, and the example scripts.
 support.py says how to run them."""
 
+import concurrent.futures
 import random
 import sqlite3
 
@@ -530,8 +531,8 @@ class TestChessProgram(unittest.TestCase):
         self.run_lisp("(forget-positions!)")
         self.assertEqual(self.show('(remembered-answer "new" -10 10)'), "#f")
 
-    def test_remembering_changes_no_move_or_value_and_saves_searching(self):
-        """Three searches in a row -- the computer's move, a reply, and its next move -- with and without
+    def check_remembering(self, positions):
+        """For each of the positions (its name, the Lisp that makes it, and how deep to search): three searches in a row -- the computer's move, a reply, and its next move -- with and without
         the table: the same moves and values, and fewer positions searched with it."""
         self.addCleanup(self.run_lisp, "(set! use-table #t)")
         self.run_lisp("""
@@ -544,10 +545,6 @@ class TestChessProgram(unittest.TestCase):
                    (c3 (choose-move p2 depth)))
               (list (map (lambda (c) (list (move->squares (first c)) (second c))) (list c1 c2 c3))
                     *positions-searched*)))""")
-        positions = [(name, '(fen->position "%s")' % fen, depth) for name, fen in self.SPARSE_POSITIONS.items()
-                     for depth in (2, 3)]
-        positions += [(name, "(play-moves (initial-position) '(%s))" % " ".join('"%s"' % m for m in moves), 2)
-                      for name, moves in self.MIDDLEGAMES.items()]
         for name, position, depth in positions:
             with self.subTest(position=name, depth=depth):
                 self.run_lisp("(set! use-table #f)")
@@ -557,6 +554,13 @@ class TestChessProgram(unittest.TestCase):
                 with_table = self.run_lisp("(three-searches %s %d)" % (position, depth))
                 self.assertEqual(lisp_core.to_string(with_table.car), lisp_core.to_string(without.car))
                 self.assertLess(with_table.cdr.car, without.cdr.car)
+
+    def test_remembering_changes_no_move_or_value_and_saves_searching_with_few_pieces(self):
+        self.check_remembering([(name, '(fen->position "%s")' % fen, depth) for name, fen in self.SPARSE_POSITIONS.items() for depth in (2, 3)])
+
+    def test_remembering_changes_no_move_or_value_and_saves_searching_in_the_middle_of_a_game(self):
+        self.check_remembering([(name, "(play-moves (initial-position) '(%s))" % " ".join('"%s"' % m for m in moves), 2)
+                                for name, moves in self.MIDDLEGAMES.items()])
 
     # -- variety -------------------------------------------------------------------------------------
 
@@ -1487,6 +1491,7 @@ class TestExampleScripts(unittest.TestCase):
         "chess_example.lsp",
         "kenken_example.lsp",
     ]
+    AT_ONCE = 4                 # how many examples run at the same time
     POOL_DATA = "synthetic_mbs_pools.csv"       # (not in git, so a computer may not have it: then its examples aren't run)
     POOL_DATA_EXAMPLES = ["prepayment_demo.lsp", "sql_example.lsp"]
 
@@ -1499,7 +1504,8 @@ class TestExampleScripts(unittest.TestCase):
         names = cls.FAST_EXAMPLES + (cls.SLOW_EXAMPLES if os.environ.get("LISP_TEST_SLOW") else [])
         if not os.path.exists(os.path.join(EXAMPLES, cls.POOL_DATA)):
             names = [name for name in names if name not in cls.POOL_DATA_EXAMPLES]
-        cls.results = {name: run_cli(os.path.join(cls.tmp, name), cwd=cls.tmp) for name in names}
+        with concurrent.futures.ThreadPoolExecutor(cls.AT_ONCE) as pool:
+            cls.results = dict(zip(names, pool.map(lambda name: run_cli(os.path.join(cls.tmp, name), cwd=cls.tmp), names)))
 
     @classmethod
     def tearDownClass(cls):

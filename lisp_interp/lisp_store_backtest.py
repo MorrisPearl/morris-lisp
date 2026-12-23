@@ -74,7 +74,7 @@ SCHEMA = ("CREATE TABLE IF NOT EXISTS companies (cik INTEGER PRIMARY KEY, ticker
 def universe(credentials_path, who):
     """{cik: (ticker, name, industry, delisted)} of the companies of INDUSTRIES, from the latest saved company screen and the delisted stocks."""
     if not os.path.exists(SCREENS_PATH):
-        raise LispError("%s: there is no %s -- (save-company-screen creds) makes it" % (who, SCREENS_PATH))
+        raise LispError('%s: there is no %s -- (save-monthly-company-screen creds "%s") makes it' % (who, SCREENS_PATH, SCREENS_PATH))
     marks = ", ".join("?" * len(INDUSTRIES))
     screens = sqlite3.connect(SCREENS_PATH)
     latest = screens.execute("SELECT MAX(name) FROM sqlite_master WHERE type = 'table' AND name LIKE 'screen %'").fetchone()[0]

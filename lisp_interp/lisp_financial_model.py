@@ -257,6 +257,13 @@ class Reported:
         return all(v is None for v in self.values[key])
 
 
+def change_as_cash(values, increase_uses_cash):
+    """The change in a balance sheet line from each period to the next, as cash: an increase in an asset uses it, and an increase
+    in a liability supplies it. None for the first period."""
+    sign = -1 if increase_uses_cash else 1
+    return [None] + [sign * (now - before) for before, now in zip(values, values[1:])]
+
+
 def fill_gaps(values):
     """The list with each missing number replaced by the one before it (or, at the start, after it)."""
     filled = list(values)
@@ -366,10 +373,9 @@ class History:
         self.amortization = [min(amort, da) if da >= 0 else 0.0 for amort, da in zip(z("amortization-of-intangibles"), total_da)]
         self.depreciation = [da - amort for da, amort in zip(total_da, self.amortization)]
         self.stock_compensation = z("stock-compensation")
-        self.change_in_receivables = [None] + [-(self.receivables[i] - self.receivables[i - 1]) for i in range(1, count)]
-        self.change_in_inventory = [None] + [-(self.inventory[i] - self.inventory[i - 1]) for i in range(1, count)]
-        self.change_in_payables = [None] + [self.accounts_payable[i] - self.accounts_payable[i - 1]
-                                            for i in range(1, count)]
+        self.change_in_receivables = change_as_cash(self.receivables, True)
+        self.change_in_inventory = change_as_cash(self.inventory, True)
+        self.change_in_payables = change_as_cash(self.accounts_payable, False)
         working_capital = [sum(x or 0.0 for x in group) for group in
                            zip(self.change_in_receivables, self.change_in_inventory, self.change_in_payables)]
         self.other_operating = [cfo - (ni + da + sbc + wc) for cfo, ni, da, sbc, wc in
@@ -854,10 +860,7 @@ class Model:
         inc = self.refs(INCOME, BALANCE)
         bal = self.refs(BALANCE, BALANCE)
         cf = self.refs(CASH_FLOW, BALANCE)
-
-        def line(key, label, history_values, forecast, label_style=()):
-            return Line(key, label, "money", label_style,
-                        lambda i: history_values[i] if not self.is_forecast(i) else forecast(i))
+        line = self.reported_line
 
         def same_as_before(key):
             return lambda i: "=%s" % bal(key, i - 1)
@@ -912,6 +915,48 @@ class Model:
         ]
         return SheetLayout(BALANCE, "Balance Sheet", lines)
 
+    # --- Cash flow statement: the parts that every kind of company's has
+
+    def reported_line(self, key, label, history_values, forecast, label_style=()):
+        """A line of dollars: the amounts reported, and in the forecast, the formula that forecast(i) gives."""
+        return Line(key, label, "money", label_style,
+                    lambda i: history_values[i] if not self.is_forecast(i) else forecast(i))
+
+    def balance_change(self, key, increase_uses_cash):
+        """The cells of the change in a balance sheet line, from last period to this one, as cash: an increase in an
+        asset uses cash; an increase in a liability supplies it."""
+        bal = self.refs(BALANCE, CASH_FLOW)
+
+        def cell(i):
+            if i == 0:
+                return None
+            now, before = bal(key, i), bal(key, i - 1)
+            return "=%s-%s" % ((before, now) if increase_uses_cash else (now, before))
+        return cell
+
+    def payout_lines(self):
+        """What is paid to the owners: the dividends and the shares bought back, in the forecast a share of net income (nothing in a loss)."""
+        a, inc = self.refs(ASSUMPTIONS, CASH_FLOW), self.refs(INCOME, CASH_FLOW)
+        return [
+            self.reported_line("dividends", "Dividends paid", self.h.dividends,
+                               lambda i: "=-%s*MAX(%s,0)" % (a("dividend-payout", i), inc("net-income", i))),
+            self.reported_line("repurchases", "Shares repurchased", self.h.repurchases,
+                               lambda i: "=-%s*MAX(%s,0)" % (a("buyback-payout", i), inc("net-income", i))),
+        ]
+
+    def cash_lines(self):
+        """The end of the statement: the net change in cash, and the cash before and after it in the forecast."""
+        bal, cf = self.refs(BALANCE, CASH_FLOW), self.refs(CASH_FLOW, CASH_FLOW)
+        return [
+            Line("net-change-in-cash", "Net change in cash", "money", ("total",),
+                 lambda i: "=%s+%s+%s" % (cf("operating-cash-flow", i), cf("investing-cash-flow", i),
+                                          cf("financing-cash-flow", i))),
+            Line("cash-begin", "Cash at the start of the period", "money", (),
+                 lambda i: "=%s" % bal("cash", i - 1) if self.is_forecast(i) else None),
+            Line("cash-end", "Cash at the end of the period", "money", ("total",),
+                 lambda i: "=%s+%s" % (cf("cash-begin", i), cf("net-change-in-cash", i)) if self.is_forecast(i) else None),
+        ]
+
     # --- Cash flow statement
 
     def cash_flow_layout(self):
@@ -920,21 +965,8 @@ class Model:
         inc = self.refs(INCOME, CASH_FLOW)
         bal = self.refs(BALANCE, CASH_FLOW)
         cf = self.refs(CASH_FLOW, CASH_FLOW)
-
-        def line(key, label, history_values, forecast, label_style=()):
-            return Line(key, label, "money", label_style,
-                        lambda i: history_values[i] if not self.is_forecast(i) else forecast(i))
-
-        def sign_change(key, increase_uses_cash):
-            """The change in a balance sheet line, from last period to this one, as cash: an increase in an
-            asset uses cash; an increase in a liability supplies it."""
-            def cell(i):
-                if i == 0:
-                    return None
-                now, before = bal(key, i), bal(key, i - 1)
-                return "=%s-%s" % ((before, now) if increase_uses_cash else (now, before))
-            return cell
-
+        line = self.reported_line
+        change = self.balance_change
         lines = [
             Line("net-income", "Net income", "money", (), lambda i: "=%s" % inc("net-income", i)),
             # (never more than there is to depreciate: a company whose depreciation includes amortization it doesn't
@@ -946,9 +978,9 @@ class Model:
                  lambda i: "=%s*%s*%s/365" % (a("amortization-rate", i), bal("intangible-assets", i - 1), a("days", i))),
             line("stock-compensation", "Stock-based compensation", h.stock_compensation,
                  lambda i: "=%s*%s" % (inc("revenue", i), a("stock-compensation-percent", i))),
-            Line("change-in-receivables", "Change in receivables", "money", (), sign_change("receivables", True)),
-            Line("change-in-inventory", "Change in inventory", "money", (), sign_change("inventory", True)),
-            Line("change-in-payables", "Change in payables", "money", (), sign_change("accounts-payable", False)),
+            Line("change-in-receivables", "Change in receivables", "money", (), change("receivables", True)),
+            Line("change-in-inventory", "Change in inventory", "money", (), change("inventory", True)),
+            Line("change-in-payables", "Change in payables", "money", (), change("accounts-payable", False)),
             line("other-operating", "Other operating activities", h.other_operating, lambda i: 0.0),
             Line("operating-cash-flow", "Cash from operations", "money", ("total",),
                  lambda i: "=SUM(%s:%s)" % (cf("net-income", i, True), cf("other-operating", i, True))),
@@ -961,20 +993,11 @@ class Model:
             None,
             line("borrowing", "Debt borrowed (repaid) and other financing", h.borrowing_and_other_financing,
                  lambda i: "=%s" % a("net-borrowing", i)),
-            line("dividends", "Dividends paid", h.dividends,
-                 lambda i: "=-%s*MAX(%s,0)" % (a("dividend-payout", i), inc("net-income", i))),
-            line("repurchases", "Shares repurchased", h.repurchases,
-                 lambda i: "=-%s*MAX(%s,0)" % (a("buyback-payout", i), inc("net-income", i))),
+            *self.payout_lines(),
             Line("financing-cash-flow", "Cash from financing", "money", ("total",),
                  lambda i: "=SUM(%s:%s)" % (cf("borrowing", i, True), cf("repurchases", i, True))),
             None,
-            Line("net-change-in-cash", "Net change in cash", "money", ("total",),
-                 lambda i: "=%s+%s+%s" % (cf("operating-cash-flow", i), cf("investing-cash-flow", i),
-                                          cf("financing-cash-flow", i))),
-            Line("cash-begin", "Cash at the start of the period", "money", (),
-                 lambda i: "=%s" % bal("cash", i - 1) if self.is_forecast(i) else None),
-            Line("cash-end", "Cash at the end of the period", "money", ("total",),
-                 lambda i: "=%s+%s" % (cf("cash-begin", i), cf("net-change-in-cash", i)) if self.is_forecast(i) else None),
+            *self.cash_lines(),
             None,
             Line("free-cash-flow", "Free cash flow (operations less capital expenditures)", "money", ("italic",),
                  lambda i: "=%s+%s" % (cf("operating-cash-flow", i), cf("capital-expenditures", i))),

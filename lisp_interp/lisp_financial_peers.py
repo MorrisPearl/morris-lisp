@@ -25,6 +25,7 @@ The database is the one on Cloudflare that use-cloud-database chose, unless :dat
 or the path of a SQLite file. No file is looked for that was not given. The program only reads it.
 """
 
+import datetime
 import difflib
 import math
 import os
@@ -119,6 +120,37 @@ def read_tables(database, who):
     finally:
         connection.close()
     return industries, returns
+
+
+def read_splits(database, who):
+    """The stocks' splits, from the database's table stock_splits (the updater on Cloudflare keeps it, from Financial Modeling Prep):
+    {ticker: [(day, shares for each one), ...]}. Empty if there is no database, or it hasn't the table."""
+    query = "SELECT ticker, date, numerator, denominator FROM stock_splits"
+    if database is None:
+        return {}
+    if isinstance(database, LispCloudDatabase):
+        try:
+            rows = list(lisp_cloud_database.run(database, query))
+        except LispError as problem:
+            if "no such table" not in str(problem):
+                raise
+            rows = []
+    else:
+        try:
+            connection = sqlite3.connect("file:%s?mode=ro" % database, uri=True)
+        except sqlite3.Error as problem:
+            raise LispError("%s: can't open %s: %s" % (who, database, problem))
+        try:
+            rows = connection.execute(query).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+        finally:
+            connection.close()
+    splits = {}
+    for ticker, day, numerator, denominator in rows:
+        if numerator and denominator:
+            splits.setdefault(str(ticker), []).append((datetime.date.fromisoformat(str(day)), numerator / denominator))
+    return splits
 
 
 def load_stocks(database, who):

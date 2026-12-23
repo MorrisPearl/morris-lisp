@@ -1513,13 +1513,13 @@ class TestOptionCheck(LispTestCase):
             self.assertIn(symbol, shown)
 
 
-class TestCallSpreads(OptionChainTestCase):
-    """lib/call_spreads.lsp: of the calls expiring on one day, the pair to buy (the lower strike) and sell (the
-    higher) with the highest profit, at the price expected on the day, as a share of the most that can be lost."""
+class TestBullCallSpreads(OptionChainTestCase):
+    """lib/option_spreads.lsp's simplest kind, in detail: of the calls expiring on one day, the pair to buy (the lower strike)
+    and sell (the higher) with the highest profit, at the price expected on the day, as a share of the most that can be lost."""
 
     def setUp(self):
         super().setUp()
-        self.run_lisp('(load "call_spreads.lsp")')
+        self.run_lisp('(load "option_spreads.lsp")')
 
     # Calls at 100, 105, 110 (bid, ask: 6.0 6.2; 3.0 3.2; 1.2 1.4), a put, and a December call to leave out
     BASE = [{"strike": 100, "bid": 6.0, "ask": 6.2}, {"strike": 105, "bid": 3.0, "ask": 3.2},
@@ -1527,7 +1527,7 @@ class TestCallSpreads(OptionChainTestCase):
     EXTRAS = [{"strike": 102, "bid": 2.0, "ask": 2.2, "type": "Put"},
               {"strike": 101, "bid": 7.0, "ask": 7.2, "expiration": datetime.date(2026, 12, 18)}]
 
-    def spreads(self, call="(call-spreads-for-chain chain (date 2026 11 20) 108)", rows=None):
+    def spreads(self, call="(option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108)", rows=None):
         """The spread-search's table of spreads, as a dict of columns, from the call."""
         if rows is not None:
             self.make_chain(rows)
@@ -1573,7 +1573,7 @@ class TestCallSpreads(OptionChainTestCase):
                 (102, (100, 105), [(2 - 3.2) / 3.2, (2 - 5.0) / 5.0, -1.0]),
                 (200, (105, 110), [1.5, 1.0, 0.5625])]:                      # above them: the whole width is made
             with self.subTest(expected=expected):
-                table = self.spreads("(call-spreads-for-chain chain (date 2026 11 20) %d)" % expected)
+                table = self.spreads("(option-spreads-for-chain chain 'bull-call (date 2026 11 20) %d)" % expected)
                 self.assertEqual((table["strike-1"][0], table["strike-2"][0]), best)
                 np.testing.assert_allclose(sorted(table["ratio"], reverse=True), sorted(ratios, reverse=True), rtol=1e-5, atol=1e-6)
                 self.assertEqual(table["ratio"], sorted(table["ratio"], reverse=True))
@@ -1582,13 +1582,13 @@ class TestCallSpreads(OptionChainTestCase):
         """Middles of 6.15, 3.05, 1.25: costs of 3.1 (100, 105), 4.9 (100, 110), and 1.8 (105, 110): the ratios are
         1.9/3.1, 3.1/4.9, and 1.2/1.8, and it is the 105/110 that is best, where with bids and asks it is 100/110."""
         self.make_chain([dict(r, mid=m) for r, m in zip(self.BASE, (6.15, 3.05, 1.25))])
-        table = self.spreads("(call-spreads-for-chain chain (date 2026 11 20) 108 :prices 'mid)")
+        table = self.spreads("(option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108 :prices 'mid)")
         self.assertEqual([(a, b) for a, b in zip(table["strike-1"], table["strike-2"])],
                          [(105, 110), (100, 110), (100, 105)])
         np.testing.assert_allclose(table["cost"], [1.8, 4.9, 3.1], rtol=1e-5)
         np.testing.assert_allclose(table["ratio"], [1.2 / 1.8, 3.1 / 4.9, 1.9 / 3.1], rtol=1e-5)
         self.assertShows("(spread-search-prices search)", "mid")
-        self.assertShows("(table-column (spread-search-spreads (call-spreads-for-chain chain (date 2026 11 20) 108)) \"strike-1\")",
+        self.assertShows("(table-column (spread-search-spreads (option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108)) \"strike-1\")",
                          "#(100.0 100.0 105.0)")                                # (the default is bid-ask)
 
     # -- the same, against a plain calculation, on random chains -------------------------------------------
@@ -1640,9 +1640,9 @@ class TestCallSpreads(OptionChainTestCase):
             full = self.make_chain(rows)
             for expected, options, python in [(104, "", {}), (96.5, "", {}), (118, ":prices 'mid", {"prices": "mid"}),
                                               (109, ":min-open-interest 100 :min-volume 10", {"min_oi": 100, "min_volume": 10}),
-                                              (113, ":min-open-interest 0 :min-cost 0.555", {"min_oi": 0, "min_cost": 0.555})]:
+                                              (113, ":min-open-interest 0 :min-risk 0.555", {"min_oi": 0, "min_cost": 0.555})]:
                 with self.subTest(seed=seed, expected=expected, options=options):
-                    table = self.spreads("(call-spreads-for-chain chain (date 2026 11 20) %s %s)" % (expected, options))
+                    table = self.spreads("(option-spreads-for-chain chain 'bull-call (date 2026 11 20) %s %s)" % (expected, options))
                     mine = self.reference(full, expected, **python)
                     self.assertEqual(len(table["ratio"]), len(mine))
                     self.assertGreater(len(mine), 50)
@@ -1670,7 +1670,7 @@ class TestCallSpreads(OptionChainTestCase):
             {"strike": 109, "bid": 1.3, "ask": 1.5, "open_interest": self.NAN},   # open interest not known
             {"strike": 112, "bid": 0.9, "ask": 1.1, "volume": self.NAN}]          # volume not known
         self.make_chain(rows)
-        each = lambda options: self.strikes_in(self.spreads("(call-spreads-for-chain chain (date 2026 11 20) 108 %s)" % options))
+        each = lambda options: self.strikes_in(self.spreads("(option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108 %s)" % options))
         self.assertEqual(each(""), [100, 105, 110])                                # by default, it has traded today
         self.assertEqual(each(":min-volume 1"), [100, 105, 110])
         self.assertEqual(each(":min-volume 0"), [100, 105, 108, 110, 112])         # (an unknown count is taken to be 0)
@@ -1689,11 +1689,11 @@ class TestCallSpreads(OptionChainTestCase):
         table = self.spreads(rows=[{"strike": 100, "bid": 4.8, "ask": 5.0}, {"strike": 105, "bid": 5.0, "ask": 5.2}])
         self.assertEqual(len(table["cost"]), 0)
 
-    def test_min_cost_leaves_out_the_cheap_spreads(self):
+    def test_min_risk_leaves_out_the_cheap_spreads(self):
         self.make_chain(self.BASE)
-        table = self.spreads("(call-spreads-for-chain chain (date 2026 11 20) 108 :min-cost 2.5)")
+        table = self.spreads("(option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108 :min-risk 2.5)")
         np.testing.assert_allclose(table["cost"], [5.0, 3.2], rtol=1e-5)
-        table = self.spreads("(call-spreads-for-chain chain (date 2026 11 20) 108 :min-cost 5.5)")
+        table = self.spreads("(option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108 :min-risk 5.5)")
         self.assertEqual(len(table["cost"]), 0)
 
     def test_options_of_different_roots_never_make_a_spread(self):
@@ -1717,7 +1717,7 @@ class TestCallSpreads(OptionChainTestCase):
         table = self.spreads()
         self.assertEqual(list(table), self.COLUMNS)
         self.assertEqual([len(v) for v in table.values()], [0] * len(self.COLUMNS))
-        self.run_lisp("(show-call-spreads search)")
+        self.run_lisp("(show-option-spreads search)")
         self.assertIn("No such spread can be made", self.printed())
         self.assertIn("volume today", self.printed())
         self.assertIn("give :min-volume 0 then", self.printed())
@@ -1725,29 +1725,29 @@ class TestCallSpreads(OptionChainTestCase):
 
     def test_the_expiration_may_be_text_and_a_day_without_calls_is_an_error(self):
         self.make_chain(self.BASE + self.EXTRAS)
-        self.assertEqual(self.spreads('(call-spreads-for-chain chain "2026-11-20" 108)')["ratio"],
-                         self.spreads("(call-spreads-for-chain chain (date 2026 11 20) 108)")["ratio"])
-        self.assertLispError("(call-spreads-for-chain chain (date 2026 11 27) 108)",
+        self.assertEqual(self.spreads("(option-spreads-for-chain chain 'bull-call \"2026-11-20\" 108)")["ratio"],
+                         self.spreads("(option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108)")["ratio"])
+        self.assertLispError("(option-spreads-for-chain chain 'bull-call (date 2026 11 27) 108)",
                              "no calls expiring on 2026-11-27; its calls expire on 2026-11-20, 2026-12-18")
         self.make_chain([{"strike": 100, "bid": 1.0, "ask": 1.2, "type": "Put"}])
-        self.assertLispError("(call-spreads-for-chain chain (date 2026 11 20) 108)", "its calls expire on no day at all")
+        self.assertLispError("(option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108)", "its calls expire on no day at all")
         self.make_chain(self.BASE)
-        self.assertLispError("(call-spreads-for-chain chain (date 2026 11 20) 108 :prices 'last)", ":prices is 'bid-ask or 'mid")
+        self.assertLispError("(option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108 :prices 'last)", ":prices is 'bid-ask or 'mid")
 
     # -- the order ---------------------------------------------------------------------------------------
 
     def test_the_order_buys_the_lower_strike_and_sells_the_higher_and_sends_nothing(self):
         self.make_chain(self.BASE)
-        self.run_lisp("(define search (call-spreads-for-chain chain (date 2026 11 20) 108))")
+        self.run_lisp("(define search (option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108))")
         import lisp_schwab
         as_json = lambda src: lisp_schwab.lisp_to_json(self.run_lisp(src))
         with mock.patch.object(lisp_schwab, "schwab_request",
                                side_effect=AssertionError("preparing an order must send nothing")):
-            best = as_json("(call-spread-order search)")
-            three = as_json("(call-spread-order search :contracts 3)")
-            second = as_json("(call-spread-order search :row 1 :contracts 2)")
-            third = as_json("(call-spread-order search :row 2)")
-            cheaper = as_json("(call-spread-order search :price 4.85)")
+            best = as_json("(option-spread-order search)")
+            three = as_json("(option-spread-order search :contracts 3)")
+            second = as_json("(option-spread-order search :row 1 :contracts 2)")
+            third = as_json("(option-spread-order search :row 2)")
+            cheaper = as_json("(option-spread-order search :price 4.85)")
         legs = lambda order: [(leg["instruction"], leg["instrument"]["symbol"], leg["quantity"]) for leg in order["orderLegCollection"]]
         self.assertEqual(best, {
             "session": "NORMAL", "duration": "DAY", "orderType": "NET_DEBIT", "complexOrderStrategyType": "VERTICAL",
@@ -1761,20 +1761,20 @@ class TestCallSpreads(OptionChainTestCase):
         self.assertEqual((third["price"], legs(third)),                      # the last: 105/110, at 2.0 (a different call bought)
                          (2.0, [("BUY_TO_OPEN", "XYZ   261120C00105000", 1), ("SELL_TO_OPEN", "XYZ   261120C00110000", 1)]))
         self.assertEqual(cheaper["price"], 4.85)
-        self.assertLispError("(call-spread-order search :row 3)", "there is no row 3: the search found 3 spreads")
-        self.assertLispError("(call-spread-order search :contracts 0)", "whole number of spreads")
+        self.assertLispError("(option-spread-order search :row 3)", "there is no row 3: the search found 3 spreads")
+        self.assertLispError("(option-spread-order search :contracts 0)", "whole number of spreads")
 
     def test_an_order_can_be_read_in_words_before_it_is_sent(self):
         self.make_chain(self.BASE)
-        self.run_lisp("(define search (call-spreads-for-chain chain (date 2026 11 20) 108))")
-        self.run_lisp("(show-spread-order (call-spread-order search :contracts 3))")
+        self.run_lisp("(define search (option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108))")
+        self.run_lisp("(show-spread-order (option-spread-order search :contracts 3))")
         shown = self.printed()
         self.assertIn("This order has not been sent. If it were: a day order to open 3 spreads, with a limit on the net "
                       "debit of 5.00 a share (500.00 for each, 1,500.00 in all, at most):", shown)
         self.assertIn("  BUY_TO_OPEN   3 x XYZ   261120C00100000\n", shown)
         self.assertIn("  SELL_TO_OPEN  3 x XYZ   261120C00110000\n", shown)
         self.out.clear()
-        self.run_lisp("(show-spread-order (call-spread-order search :row 1 :price 3.1))")
+        self.run_lisp("(show-spread-order (option-spread-order search :row 1 :price 3.1))")
         self.assertIn("open 1 spread, with a limit on the net debit of 3.10 a share (310.00 for each, 310.00 in all", self.printed())
         self.out.clear()
         self.run_lisp("(show-spread-order (schwab-spread-order \"XYZ   261120C00100000\" \"XYZ   261120C00105000\" 2 1.5 "
@@ -1789,7 +1789,7 @@ class TestCallSpreads(OptionChainTestCase):
         self.env[lisp_core.Symbol("schwab-option-chain")] = lambda creds, symbol, *options: (
             asked.append((str(creds), str(symbol), [lisp_core.to_string(o) for o in options])) or self.env[lisp_core.Symbol("chain")])
         self.env[lisp_core.Symbol("creds")] = lisp_core.LispString("credentials.json")
-        table = self.spreads('(call-spreads creds "XYZ" "2026-11-20" 108 :prices \'mid :min-cost 0.5)')
+        table = self.spreads("(option-spreads creds \"XYZ\" 'bull-call \"2026-11-20\" 108 :prices 'mid :min-risk 0.5)")
         self.assertEqual(asked, [("credentials.json", "XYZ", [":expiration", "2026-11-20", ":type", '"CALL"'])])
         self.assertEqual(len(table["ratio"]), 3)
         self.assertShows("(spread-search-prices search)", "mid")                  # its options were passed on
@@ -1802,7 +1802,7 @@ class TestCallSpreads(OptionChainTestCase):
         for options, strikes in [("", [100, 105, 110]), (":min-volume 1", [100, 105, 110]),
                                  (":min-volume 0", [100, 105, 108, 110])]:
             with self.subTest(options=options):
-                table = self.spreads('(call-spreads creds "XYZ" (date 2026 11 20) 108 %s)' % options)
+                table = self.spreads("(option-spreads creds \"XYZ\" 'bull-call (date 2026 11 20) 108 %s)" % options)
                 self.assertEqual(self.strikes_in(table), strikes)
 
     def test_it_says_when_the_market_is_closed(self):
@@ -1815,15 +1815,14 @@ class TestCallSpreads(OptionChainTestCase):
             with self.subTest(moment=moment):
                 self.out.clear()
                 with mock.patch.object(lisp_clock, "now", lambda moment=moment: moment):
-                    self.run_lisp('(call-spreads creds "XYZ" (date 2026 11 20) 108)')
+                    self.run_lisp("(option-spreads creds \"XYZ\" 'bull-call (date 2026 11 20) 108)")
                 self.assertEqual("The market is closed now: the bids and asks are from its last close." in self.printed(), closed)
 
-    # -- showing them, and the example ---------------------------------------------------------------------
+    # -- showing them ---------------------------------------------------------------------
 
     def test_showing_the_spreads(self):
-        """show-call-spreads is show-option-spreads."""
         self.make_chain(self.BASE + self.EXTRAS)
-        self.run_lisp("(show-call-spreads (call-spreads-for-chain chain (date 2026 11 20) 108))")
+        self.run_lisp("(show-option-spreads (option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108))")
         shown = self.printed()
         for text in ["XYZ is at 104.00. Bull call spreads expiring 2026-11-20, if it is at 108.00 then; "
                      "bought and sold at the ask and bid prices. 3 spreads.",
@@ -1836,34 +1835,9 @@ class TestCallSpreads(OptionChainTestCase):
                      "(schwab-place-order creds \"your account\" order :confirm #t)"]:
             self.assertIn(text, shown)
         self.out.clear()
-        self.run_lisp("(show-option-spreads (option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108))")
-        self.assertEqual(self.printed(), shown)
-        self.out.clear()
-        self.run_lisp("(show-call-spreads (call-spreads-for-chain chain (date 2026 11 20) 108 :prices 'mid) :count 1)")
+        self.run_lisp("(show-option-spreads (option-spreads-for-chain chain 'bull-call (date 2026 11 20) 108 :prices 'mid) :count 1)")
         self.assertIn("middle prices", self.printed())
         self.assertIn("The best 1, by", self.printed())
-
-    def test_the_example_takes_the_stock_the_day_and_the_price_from_the_command_line(self):
-        self.make_chain(self.BASE)
-        asked = []
-        self.env[lisp_core.Symbol("schwab-option-chain")] = lambda creds, symbol, *options: (
-            asked.append((str(symbol), lisp_core.to_string(options[1]))) or self.env[lisp_core.Symbol("chain")])
-        self.env[lisp_core.Symbol("creds")] = lisp_core.LispString("no-credentials-needed.json")
-        try:
-            lisp_builtins.set_command_line_arguments(["XYZ", "2026-11-20", "108"])
-            with in_a_temporary_folder() as folder:
-                lisp_core.run_file(os.path.join(EXAMPLES, "call_spread_example.lsp"), self.env)
-                self.assertTrue(is_a_png(os.path.join(folder, "call_spread_profit.png")))      # the chart it saves
-            self.assertEqual(asked, [("XYZ", "2026-11-20")])
-            self.assertIn("The best: buy 1 100.00 call at 6.20, sell 1 110.00 call at 1.20.", self.printed())
-            self.assertIn("[chart] Bull call spread on XYZ, expiring 2026-11-20\nbuy 1 100.00 call, sell 1 110.00 call\n", self.printed())
-            self.assertNotIn("schwab-place-order creds \"your account\" order :confirm #f", self.printed())
-            lisp_builtins.set_command_line_arguments(["XYZ"])
-            with self.assertRaises(lisp_core.LispError) as caught:
-                lisp_core.run_file(os.path.join(EXAMPLES, "call_spread_example.lsp"), self.env)
-            self.assertIn("Give the stock, the expiration day, and the price you expect", str(caught.exception))
-        finally:
-            lisp_builtins.set_command_line_arguments([])
 
 
 class TestPortfolio(LispTestCase):

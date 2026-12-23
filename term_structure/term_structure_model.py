@@ -26,9 +26,6 @@ A simple two-factor term structure ("Hull-White style") model:
      prices of real options are nearest the market's: one kind, or both
      together (calibrate_rate_model, the one to use).
 
-  5. price_callable_bond_mc(...)
-     A callable bond, priced on the paths at a given option-adjusted spread.
-
 This module is deliberately free of any network/broker dependency -- it
 only ever sees plain numbers. Real market data (SOFR futures prices,
 option quotes) is fetched separately by sofr_market_data.py, which
@@ -1105,97 +1102,6 @@ def calibrate_rate_model(forward_rates, sofr_options, note_options,
 
 
 # ---------------------------------------------------------------------------
-# Step 3: price a callable bond given an option-adjusted spread (OAS)
-# ---------------------------------------------------------------------------
-
-def price_callable_bond_mc(forward_rates, sigma1, sigma2, term_years,
-                            coupon_rate, call_years, call_price, oas,
-                            n_paths=2000, seed=123, face=100,
-                            a=SHORT_RATE_REVERSION_SPEED, b=MEAN_LEVEL_REVERSION_SPEED):
-    """
-    Monte Carlo price of a callable bond, given an option-adjusted spread.
-    The rates are the short-rate paths of simulate_rate_paths() (so, around
-    forward_rates, the market's curve: use the Treasury's), with the fitted
-    a, b, sigma1 and sigma2.
-
-    term_years   -- bond's total maturity, in years from today
-    coupon_rate  -- annual coupon rate (decimal, e.g. 0.05 for 5%), paid
-                    semiannually
-    call_years   -- the single date (years from today) at which the issuer
-                    may call the bond (see SIMPLIFICATION below)
-    call_price   -- price per 100 face the issuer pays to call the bond
-    oas          -- option-adjusted spread (decimal, e.g. 0.005 for 50bp):
-                    a constant spread added to every simulated short rate
-                    before discounting, meant to capture the bond's
-                    credit/liquidity risk on top of the risk-free curve.
-                    This is an INPUT here -- you supply the OAS, the model
-                    tells you the resulting price. (The reverse direction,
-                    solving for the OAS that reproduces a market price, is
-                    what the deal library's OAS does: lisp_interp/lib/deal_paths.lsp.)
-
-    SIMPLIFICATIONS:
-      - Models a single, one-time call right at call_years (a "European"
-        call) rather than a continuously- or periodically-callable
-        American/Bermudan structure. Real callable bonds are usually
-        callable on any coupon date from the call date to maturity; this
-        keeps the pricing a straightforward two-stage discounting exercise
-        (value the bond as of the call date, compare to the call price,
-        discount back to today) instead of requiring backward induction
-        or Longstaff-Schwartz regression across many exercise dates.
-      - The issuer's call decision uses that path's own realized future
-        rates (perfect foresight along the path). A fully rigorous model
-        would only let the issuer act on information available at the
-        call date. This simplification tends to slightly overstate the
-        value of the call option to the issuer (understate the bond price).
-    """
-    horizon_months = int(round(term_years * MONTHS_PER_YEAR))
-    call_month = int(round(call_years * MONTHS_PER_YEAR))
-    if call_month >= horizon_months:
-        raise ValueError(
-            "call_years must be strictly before term_years -- a bond "
-            "'called' exactly at maturity is just a bond maturing.")
-
-    _, r_paths, _ = simulate_rate_paths(forward_rates, sigma1, sigma2, term_years, n_paths, seed, a=a, b=b)
-    n_paths = r_paths.shape[0]      # (rounded up to an even number)
-
-    # Discount factors from today to every month, per path, using the
-    # simulated short rate PLUS the option-adjusted spread.
-    monthly_factors = 1.0 / (1.0 + (r_paths[:, :-1] + oas) / MONTHS_PER_YEAR)
-    cum_df = np.cumprod(monthly_factors, axis=1)  # cum_df[:, m-1] = DF(0, m)
-
-    coupon = face * coupon_rate / 2
-    coupon_months = np.arange(6, horizon_months + 1, 6)
-
-    df_to_call = cum_df[:, call_month - 1]  # DF(0, call_month), per path
-
-    # Value, AS OF the call date, of all cash flows that would be paid
-    # AFTER the call date if the bond were not called (the "continuation
-    # value" the issuer compares to the call price).
-    coupon_months_after_call = coupon_months[coupon_months > call_month]
-    continuation_value = np.zeros(n_paths)
-    for cm in coupon_months_after_call:
-        payment = coupon + (face if cm == horizon_months else 0.0)
-        df_to_payment = cum_df[:, cm - 1]
-        # discount the payment from its own date back to the call date,
-        # path by path, using the ratio of cumulative discount factors
-        continuation_value += payment * (df_to_payment / df_to_call)
-
-    # The issuer calls whenever continuation value exceeds the call price,
-    # so the bondholder receives whichever is smaller.
-    value_at_call = np.minimum(continuation_value, call_price)
-
-    # Coupons paid before the call date are received regardless of the
-    # call decision.
-    coupon_months_before_call = coupon_months[coupon_months <= call_month]
-    pv_coupons_before_call = np.zeros(n_paths)
-    for cm in coupon_months_before_call:
-        pv_coupons_before_call += coupon * cum_df[:, cm - 1]
-
-    price_per_path = pv_coupons_before_call + value_at_call * df_to_call
-    return float(np.mean(price_per_path))
-
-
-# ---------------------------------------------------------------------------
 # Demo -- illustrative numbers only, NOT live market data
 # ---------------------------------------------------------------------------
 
@@ -1254,13 +1160,3 @@ if __name__ == '__main__':
     low, middle, high = np.percentile(ten_year_paths[:, -1], [10, 50, 90])
     print(f"\nThe 10-year par yield starts at {ten_year_paths[0, 0]:.3%}; after 5 years, "
           f"over 1000 paths: p10 {low:.3%}  median {middle:.3%}  p90 {high:.3%}")
-
-    # A small example of the callable bond pricer, using the just-calibrated
-    # sigmas: a 10-year, 5% coupon bond, callable at par starting in year 3,
-    # priced at a 75bp OAS.
-    bond_price = price_callable_bond_mc(
-        forward_rates, sigma1, sigma2,
-        term_years=10, coupon_rate=0.05,
-        call_years=3, call_price=100.0, oas=0.0075)
-    print(f"\nCallable bond example (10y, 5% coupon, callable at 100 "
-          f"starting year 3, 75bp OAS): price = {bond_price:.3f}")

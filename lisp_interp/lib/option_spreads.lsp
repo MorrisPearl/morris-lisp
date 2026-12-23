@@ -8,9 +8,9 @@
 ; iron condor and the iron butterfly, the long straddle and long strangle;
 ; single options (a long call, a long put, a cash-secured put); positions with
 ; shares (a covered call, a protective put, a collar); and owning the stock
-; alone, which all the others can be compared with. (call_spreads.lsp has a
-; long explanation of the simplest, the bull call spread, with an example
-; worked out by hand: read that first if spreads are new to you.)
+; alone, which all the others can be compared with. (If spreads are new to
+; you, read "The simplest spread, by hand" in doc/lisp_library_reference.md
+; first: the bull call spread, explained and worked out.)
 ;
 ; What a spread is. An option is a right to buy the stock (a call) or to sell
 ; it (a put) at its strike on the expiration day. On that day a call is worth
@@ -889,7 +889,7 @@ option-spread-order.)"
       (option-spreads--legs-in-words order))))
 
 (define (show-spread-order order)
-  "Say in words what an order -- as option-spread-order, call-spread-order, schwab-multi-leg-order, schwab-spread-order,
+  "Say in words what an order -- as option-spread-order, schwab-multi-leg-order, schwab-spread-order,
 or schwab-order makes it -- would do, to read before previewing or placing it: what it buys and sells, and the most
 it would pay, or the least it would get. Or, given a list of orders, as option-position-orders makes, each of them,
 in the order to send them. Nothing is sent."

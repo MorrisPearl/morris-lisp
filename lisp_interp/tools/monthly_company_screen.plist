@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The Mac's job that keeps the first company-screen of each month in morris_lisp/data/company_screens.db: it runs examples/save_company_screen.lsp
+  each day at 10:00 in the morning (StartCalendarInterval), and if the Mac is asleep then, when it wakes. When the month's screen is saved already
+  the script stops in two seconds or so. "Choosing companies, and checking the choice" in lisp_library_reference.md says how to install and
+  remove it. The paths are for /Users/morris; change them if the files are somewhere else.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>local.morris-lisp.monthly-company-screen</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/anaconda3/bin/python3</string>
+        <string>/Users/morris/morris_lisp/lisp_interp/lisp_interpreter.py</string>
+        <string>/Users/morris/morris_lisp/lisp_interp/examples/save_company_screen.lsp</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/morris/morris_lisp/lisp_interp</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+    </dict>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>10</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>/Users/morris/Library/Logs/monthly_company_screen.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/morris/Library/Logs/monthly_company_screen.log</string>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>

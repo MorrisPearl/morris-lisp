@@ -64,6 +64,31 @@ class TestSavedScreens(ScreensTestCase):
         self.define("stocks", stocks_table(*changes))
         return self.run_lisp('(save-company-screen stocks "screens.db" :day "%s")' % day)
 
+    def save_monthly(self, day, options=""):
+        """What save-monthly-company-screen shows on a day when company-screen gives self.stocks."""
+        return self.shown_by('(save-monthly-company-screen "creds" "screens.db" :day (string->date "%s") :fewest-stocks 2 %s)' % (day, options))
+
+    def test_the_first_screen_of_each_month_is_kept(self):
+        self.define("stocks", stocks_table({}, {"ticker": "B"}))
+        self.run_lisp('(define times-made 0)')
+        self.run_lisp('(define (company-screen creds) (set! times-made (+ times-made 1)) stocks)')
+        with in_a_temporary_folder():
+            self.assertIn("2026-11-03: saved the screen of 2 stocks in screens.db.", self.save_monthly("2026-11-03"))
+            self.assertIn("2026-11-30: this month's screen is saved already, of 2026-11-03.", self.save_monthly("2026-11-30"))
+            self.assertEqual(self.run_lisp("times-made"), 1)                                # (it wasn't made again only to be dropped)
+            self.save_monthly("2026-12-01")
+            self.save_monthly("2027-11-05")                                                 # (November of another year)
+            self.assertEqual(self.column('(saved-company-screens "screens.db")', "day"), ["2026-11-03", "2026-12-01", "2027-11-05"])
+
+    def test_a_screen_missing_most_of_its_stocks_is_not_kept(self):
+        self.define("stocks", stocks_table({}))
+        self.run_lisp("(define (company-screen creds) stocks)")
+        with in_a_temporary_folder():
+            self.assertLispError('(save-monthly-company-screen "creds" "screens.db" :day (date 2026 11 3))', "the screen has only 1 stocks")
+            self.assertEqual(self.column('(saved-company-screens "screens.db")', "day"), [])
+            self.define("stocks", stocks_table({}, {"ticker": "B"}))                        # (the next day it is whole)
+            self.assertIn("saved the screen of 2 stocks", self.save_monthly("2026-11-04"))
+
     def test_a_screen_comes_back_as_it_was_saved(self):
         with in_a_temporary_folder():
             self.save("2026-11-16", {}, {"ticker": "EMPTY", "price/earnings": NAN})

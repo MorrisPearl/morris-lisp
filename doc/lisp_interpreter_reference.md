@@ -7110,6 +7110,7 @@ The Python files:
 | `lisp_delisted_stocks.py` | `delisted-stocks-update`: the stocks that no longer trade, their prices, industries, and how each ended, for screens of days in the past |
 | `lisp_company_screen_history.py` | `company-screen-as-of`: the screen as it would have been on a day in the past, from what was known then |
 | `lisp_company_brief.py` | `company-brief`, `company-red-flags`, `company-events`: a brief on a company you don't know (what it does, its numbers, analysts, insiders), its red flags, and what has happened around it, from Financial Modeling Prep, the SEC and other regulators' lists, and news feeds |
+| `lisp_company_brief_bank.py` | what `company-brief` says of a bank, from its Call Reports: its figures, its price to tangible book value, and its warning signs |
 | `lisp_company_events.py` | the regulators' actions, press release headlines, 8-K items and news of `company-brief` |
 | `lisp_fdic_facts.py` | `fdic-company-facts`: a bank's Call Reports laid out as the SEC's facts, so that `three-statement-model` and `compare-companies` work from the FDIC (`:source`) |
 | `lisp_baby_bond_terms.py` | `baby-bond-terms`: a baby bond's calls, maturity, and interest days, read from the words of its prospectus at the SEC |
@@ -7146,7 +7147,8 @@ The Python files:
 | `lisp_kernel.py`, `lisp_jupyter.py` | The Jupyter kernel |
 | `lisp_notebook_files.py` | `file-to-notebook`, `set-slide-types`, `notebook-to-slides`: notebooks as files, and slideshows of them |
 | `lisp_jupyter_debug.py` | The debug REPL in Jupyter, made with ipywidgets |
-| `tests/` | The tests, a file for each part (see "Running the tests"): `python3 -m unittest discover -s tests` |
+| `tests/` | The tests, a file for each part (see "Running the tests") |
+| `run_tests.py` | Runs the tests, all at the same time: `python3 run_tests.py` |
 
 Some Lisp files are loaded into every new environment at startup:
 `macros_init.lsp` and `loop.lsp`, the standard macros (see "Standard
@@ -7161,7 +7163,7 @@ every new environment.
 ## Running the tests
 
 The tests are in `lisp_interp/tests/`, a file for each part of the
-interpreter, about 1,300 of them:
+interpreter, about 4,000 of them. The main ones:
 
 | File | What it tests |
 |---|---|
@@ -7183,27 +7185,32 @@ interpreter, about 1,300 of them:
 
 They need nothing beyond what the interpreter itself needs (numpy). They
 never use the network, your credentials, or any file outside a temporary
-directory, so they're safe to run at any time. All of them take about 75
-seconds. Run them after changing the interpreter, a builtin, a `.lsp`
-library, or a manual.
+directory, so they're safe to run at any time. Run them after changing the
+interpreter, a builtin, a `.lsp` library, or a manual.
 
 **Running them.** From the `lisp_interp` directory:
 
 ```bash
-python3 -m unittest discover -s tests
+python3 run_tests.py
 ```
 
-It prints a dot for each test that passes, then `OK`, or a report of each
-test that failed. Other ways to run them:
+It runs them **at the same time**, each file in a process of its own, on three quarters of the
+computer's cores: about four minutes in all, where one after another they take more than half an
+hour. The few slow files are divided, into their classes or their tests, and started first, so
+that the end isn't spent waiting for one of them (`SLOW_FILES` and `SLOW_CLASSES`, at the top of
+`run_tests.py`: put a file there if it takes more than a minute). It prints a line as each part
+ends, the whole report of any that failed, and at the end how many tests ran and which failed.
+Other ways to run them:
 
 | Command (in `lisp_interp/`) | What it runs |
 |---|---|
-| `python3 -m unittest discover -s tests` | every test |
-| `python3 -m unittest discover -s tests -v` | every test, printing each test's name and result |
-| `python3 tests/test_builtins.py` | one file's tests |
+| `python3 run_tests.py` | every test, at the same time |
+| `python3 run_tests.py test_builtins test_tables` | the tests of some files, at the same time |
+| `python3 run_tests.py --workers 4` | every test, four parts at a time |
+| `python3 tests/test_builtins.py` | one file's tests, printing a dot for each that passes |
 | `python3 tests/test_builtins.py TestFormat` | one group of tests (a test class) |
 | `python3 tests/test_builtins.py TestFormat.test_decimals_and_commas` | one test |
-| `python3 -m pytest -q tests` | every test, using pytest instead, if it's installed; add `-k format` to pick tests (upper/lower case doesn't matter) |
+| `python3 -m pytest -q tests -k format` | the tests whose names have "format" in them, one after another, using pytest, if it's installed |
 
 To see the names of the groups, run `grep -n "^class Test" tests/*.py`.
 Each group's docstring says what it covers.
@@ -7214,7 +7221,7 @@ and KenKen programs), so they're skipped unless you set the
 `LISP_TEST_SLOW` environment variable:
 
 ```bash
-LISP_TEST_SLOW=1 python3 -m unittest discover -s tests
+LISP_TEST_SLOW=1 python3 run_tests.py
 ```
 
 **What isn't tested.** Nothing uses the network or an account: the data

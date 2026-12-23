@@ -39,10 +39,10 @@ def report(cert, name, state, holder, holder_id, holder_state, assets, **amounts
     """One bank's Call Report, as the FDIC's API gives it: amounts in thousands, the rest ordinary for a sound bank
     unless given."""
     record = {"CERT": cert, "NAME": name, "CITY": "Town", "STALP": state, "NAMEHCR": holder, "RSSDHCR": holder_id,
-              "STALPHCR": holder_state, "REPDTE": REPORT_DATE, "ASSET": assets}
+              "STALPHCR": holder_state, "REPDTE": REPORT_DATE, "ASSET": assets, "INTANGW": 0.0, "INTANMSR": 0.0}
     ordinary = {"EQ": 0.10 * assets, "INTAN": 0.0, "LNLSGR": 0.70 * assets, "LNATRES": 0.01 * assets,
                 "NCLNLS": 0.004 * assets, "ORE": 0.0, "NTLNLS": 0.0006 * assets, "NETINC": 0.0075 * assets,
-                "NIM": 0.024 * assets, "NONII": 0.006 * assets, "NONIX": 0.018 * assets, "DEP": 0.85 * assets,
+                "NIM": 0.024 * assets, "NONII": 0.006 * assets, "NONIX": 0.018 * assets, "EDEP": 0.012 * assets, "DEP": 0.85 * assets,
                 "DEPUNINS": 0.25 * assets, "BRO": 0.0, "RBC": 0.11 * assets, "LNRECONS": 0.03 * assets,
                 "LNREMULT": 0.03 * assets, "LNRENROT": 0.10 * assets, "LNCOMRE": 0.0, "SCHA": 0.0, "SCHF": 0.0}
     ordinary.update(amounts)
@@ -75,6 +75,16 @@ def income_share(date):
     return {REPORT_DATE: 1.0, "20251231": 0.5 * 4 / 3, "20250930": 0.5}[date]
 
 
+YEAR_BEFORE_SHARE = 0.9                 # a year before, the banks' equity and deposits were this part of what they are now
+
+
+def report_on(report, date):
+    """A bank's report on another date: its income for the year to that date, and its equity and deposits then."""
+    then = 1.0 if date == REPORT_DATE else YEAR_BEFORE_SHARE
+    return dict(report, REPDTE=date, EQ=report["EQ"] * then, DEP=report["DEP"] * then,
+                **{field: report[field] * income_share(date) for field in ("NETINC", "NTLNLS", "EDEP")})
+
+
 def latest_reports():
     """The banks' latest reports, with their income over the last four quarters."""
     return screen.latest_call_reports("creds.json", "test")
@@ -85,10 +95,12 @@ SEC_COMPANIES = [
     (11, "Alpha Bancorp, Inc.", "ALPH", "OTC", "PA", 1.01e9, 120e6, 10e6, 10e6),
     (12, "BETA FINANCIAL CORP /OH/", "BETA", "Nasdaq", "OH", 0.5e9, 45e6, 0.0, 5e6),
     (13, "Gamma Bancorp, Inc.", "GAMB", "Nasdaq", "NY", 0.2e9, 30e6, 0.0, 2e6),
-    (14, "Newname Financial Corp", "NWNM", "Nasdaq", "VA", 0.805e9, 90e6, 0.0, 6e6),
+    (14, "Newname Financial Corp", "NWNM", "Nasdaq", "VA", 0.805e9, 90e6, None, 6e6),
     (15, "Tokyo Bank Ltd", "TKB", "NYSE", None, None, None, None, None),
     (16, "Huge Bancorp", "HUGE", "NYSE", "NC", 5e9, 500e6, 0.0, 50e6),
 ]
+# What the SEC has for a year before: {cik: (stockholders' equity, goodwill, shares)}. Beta's shares have split 2 for 1 since.
+SEC_YEAR_BEFORE = {11: (100e6, 10e6, 10e6), 12: (44e6, 0.0, 2.5e6), 13: (28e6, 0.0, 2e6), 14: (80e6, None, 6e6)}
 # The database's stocks: (ticker, industry, market cap, last price).
 DATABASE_STOCKS = [("ALPH", "Bank", 99e6, 9.9), ("BETA", "Bank", 30e6, 6.0), ("GAMB", "Thrift", 20e6, 10.0),
                    ("NWNM", "Bank (Regional)", 72e6, 12.0), ("HUGE", "Bank", 600e6, 12.0),
@@ -103,7 +115,17 @@ def frame_answer(index):
     return {"data": data}
 
 
+def frame_a_year_before(index):
+    """The same, of a year before: index into the facts of SEC_YEAR_BEFORE."""
+    return {"data": [{"cik": cik, "entityName": "", "end": "2025-09-30", "val": facts[index]} for cik, facts in SEC_YEAR_BEFORE.items()
+                     if facts[index] is not None]}
+
+
 def fake_sec_download(url, credentials_path, who):
+    if url.endswith("CY2025Q3I.json"):
+        for index, concept in enumerate(("StockholdersEquity", "Goodwill", "CommonStockSharesOutstanding")):
+            if "/%s/" % concept in url:
+                return frame_a_year_before(index)
     if url == lisp_sec.TICKERS_EXCHANGE_URL:
         return {"fields": ["cik", "name", "ticker", "exchange"], "data": [list(c[:4]) for c in SEC_COMPANIES]}
     if "/StockholdersEquity/" in url:
@@ -112,7 +134,7 @@ def fake_sec_download(url, credentials_path, who):
         return frame_answer(5)
     if "/Goodwill/" in url:
         return frame_answer(7)
-    if "/EntityCommonStockSharesOutstanding/" in url:
+    if "/EntityCommonStockSharesOutstanding/" in url or "/CommonStockSharesOutstanding/" in url:
         return frame_answer(8)
     raise LispError("%s: HTTP 404 for %s" % (who, url))
 
@@ -126,8 +148,7 @@ def fake_fdic_records(credentials_path, dataset, params, who):
         return [{"REPDTE": REPORT_DATE}]
     if dataset == "financials":
         date = params["filters"].split(":")[1]
-        return [dict(r, REPDTE=date, NETINC=r["NETINC"] * income_share(date), NTLNLS=r["NTLNLS"] * income_share(date))
-                for r in REPORTS if date == REPORT_DATE or r["CERT"] != NEW_BANK_CERT]
+        return [report_on(r, date) for r in REPORTS if date == REPORT_DATE or r["CERT"] != NEW_BANK_CERT]
     if dataset == "institutions":
         return [{"CERT": c} for c in MUTUAL_CERTS]
     raise AssertionError("unexpected FDIC request: %s %s" % (dataset, params))
@@ -139,17 +160,24 @@ QUOTE_TIME = int(datetime.datetime(2026, 12, 9, 16, 0, tzinfo=datetime.timezone.
 TRADE_TIME = QUOTE_TIME - 24 * 60 * 60 * 1000       # the day before
 
 
+MARKET_VALUES = {}                              # the market values Schwab has, by ticker (none, unless a test gives some)
+
+
 def schwab_answer(credentials_path, path, who, params):
-    """Schwab's quotes: ZETA, a bank the SEC doesn't list, is named Epsilon Bank (so its ticker goes to that bank)."""
+    """Schwab's quotes: ZETA, a bank the SEC doesn't list, is named Epsilon Bank (so its ticker goes to that bank). And its
+    fundamental data, which has the market values."""
+    if path.endswith("/instruments"):
+        return {"instruments": [{"symbol": t, "fundamental": {"symbol": t, "marketCap": MARKET_VALUES[t]}}
+                                for t in params["symbol"].split(",") if t in MARKET_VALUES]}
     quotes = {"ALPH": (10.0, 9.8, 10.2, 10e6, 2000, "Alpha Bancorp Inc"),
               "ZETA": (31.0, 30.0, 32.0, 1e6, 500, "Epsilon Bank")}
     answer = {}
     for symbol in params["symbols"].split(","):
         if symbol in quotes:
             last, bid, ask, shares, volume, description = quotes[symbol]
-            answer[symbol] = {"quote": {"lastPrice": last, "bidPrice": bid, "askPrice": ask, "bidSize": 100,
+            answer[symbol] = {"quote": {"lastPrice": last, "closePrice": last, "bidPrice": bid, "askPrice": ask, "bidSize": 100,
                                         "askSize": 100, "quoteTime": QUOTE_TIME, "tradeTime": TRADE_TIME},
-                              "fundamental": {"sharesOutstanding": shares, "avg10DaysVolume": volume},
+                              "fundamental": {"sharesOutstanding": shares, "avg10DaysVolume": volume, "avg1YearVolume": volume / 2},
                               "reference": {"description": description}}
     return answer
 
@@ -257,6 +285,18 @@ class TestBankGroups(BankScreenTestCase):
         self.assertEqual(groups[4].warnings(), ["CRE", "reserves", "nonperforming", "losing money"])
 
 
+class TestCapital(BankScreenTestCase):
+
+    def test_a_bank_under_the_simpler_rule_has_tier_1_capital_and_the_allowance(self):
+        self.assertEqual(lisp_fdic.risk_based_capital({"RBC": 55.0, "RBCT1": 50.0, "LNATRES": 4.0}), 55.0)
+        self.assertEqual(lisp_fdic.risk_based_capital({"RBC": 0, "RBCT1": 50.0, "LNATRES": 4.0}), 54.0)
+        self.assertIsNone(lisp_fdic.risk_based_capital({"RBC": None}))
+        reports = [dict(r, RBC=0, RBCT1=r["RBC"] - r["LNATRES"]) for r in REPORTS]
+        with mock.patch.dict(globals(), REPORTS=reports):
+            groups = {g.certs[0]: g for g in screen.bank_groups(latest_reports())}
+        self.assertEqual(groups[4].warnings(), ["CRE", "reserves", "nonperforming", "losing money"])        # (as in test_warning_signs)
+
+
 class TestMatching(BankScreenTestCase):
 
     def groups_with_tickers(self):
@@ -358,6 +398,89 @@ class TestTheHoldingCompanysFigures(BankScreenTestCase):
         self.assertIn("losing money", self.group(1, fed_equity=110e6, fed_income=-1e6).warnings())
 
 
+class TestGrowthInBookValue(BankScreenTestCase):
+
+    def growth_of(self, ticker):
+        row = next(r for r in self.screen_rows('(small-bank-screen "creds.json" :database db :quotes #f)') if r["ticker"] == ticker)
+        return row["tangible book growth 1yr %"], row["book growth from"]
+
+    def test_a_shares_book_value_from_the_sec(self):
+        # Alpha: 110 million of tangible book on 10 million shares, from 90 million on as many
+        self.assertEqual(self.growth_of("ALPH"), (22.22, "per share, SEC"))
+
+    def test_a_split_the_database_lists_is_allowed_for(self):
+        connection = sqlite3.connect(self.database)
+        connection.execute("CREATE TABLE stock_splits (ticker TEXT, date TEXT, numerator REAL, denominator REAL)")
+        connection.executemany("INSERT INTO stock_splits VALUES (?, ?, ?, ?)",
+                               [("BETA", "2026-03-02", 2, 1), ("BETA", "2025-03-03", 3, 1), ("BETA", "2026-11-02", 3, 1)])   # (one in the year)
+        connection.commit()
+        connection.close()
+        self.assertEqual(self.growth_of("BETA"), (round(100 * (45 / 44 - 1), 2), "per share, SEC"))
+
+    def test_a_split_it_doesnt_list_is_not_taken_for_a_fall(self):
+        self.assertEqual(self.growth_of("BETA"), (11.11, "all shares, FDIC banks"))        # (its banks' equity: 1 over 0.9)
+
+    def test_goodwill_the_sec_hasnt_is_the_banks(self):
+        """Newname, which bought a bank, has $90 million of equity at the SEC and no goodwill there; its bank's Call Report has 30."""
+        reports = [dict(r, INTAN=36000, INTANGW=30000, INTANMSR=2000) if r["CERT"] == 6 else r for r in REPORTS]
+        with mock.patch.dict(globals(), REPORTS=reports):
+            groups = {g.certs[0]: g for g in screen.banks_with_tickers("creds.json", self.database, False, "test")[0]}
+        self.assertEqual(groups[6].tangible_book(), (56e6, "SEC holding company"))         # 90 less 30, and 4 of other intangible assets
+        self.assertAlmostEqual(groups[6].tangible_book_growth()[0], 56 / 46 - 1)           # (from 80 less the same, on as many shares)
+        self.assertEqual(groups[1].tangible_book(), (110e6, "SEC holding company"))        # Alpha's goodwill, 10, is the SEC's
+
+    def test_one_amount_for_all_the_intangible_assets(self):
+        call_report = {"INTAN": 5e6, "INTANGW": 4e6, "INTANMSR": 0.5e6}
+        self.assertEqual(screen.SecBook(100e6, None, None, 30e6, 1e6).tangible(call_report), 70e6)      # all of it, given as one
+        self.assertEqual(screen.SecBook(100e6, 20e6, 8e6, 30e6, 1e6).tangible(call_report), 72e6)       # goodwill by itself comes first
+        self.assertEqual(screen.SecBook(100e6, 20e6, None, None, 1e6).tangible(call_report), 79.5e6)    # the banks' others: 5 less 4 and 0.5
+        self.assertEqual(screen.SecBook(100e6, None, None, None, 1e6).tangible(call_report), 95.5e6)    # both the banks'
+
+    def test_a_bank_that_doesnt_file_with_the_sec_has_the_growth_of_all_its_shares(self):
+        groups = {g.certs[0]: g for g in screen.banks_with_tickers("creds.json", self.database, False, "test")[0]}
+        theta = groups[11]
+        self.assertAlmostEqual(theta.tangible_book_growth()[0], 1 / 0.9 - 1)
+        theta.fed = lisp_fed_holding.HoldingCompany({datetime.date(2026, 6, 30): (1e6, 33e6, 1e6), datetime.date(2025, 6, 30): (1e6, 26e6, 1e6)})
+        growth, source = theta.tangible_book_growth()
+        self.assertAlmostEqual(growth, 32 / 25 - 1)
+        self.assertEqual(source, "all shares, Fed holding company")
+
+    def test_a_new_bank_has_none(self):
+        groups = {g.certs[0]: g for g in screen.bank_groups(latest_reports())}
+        self.assertEqual(groups[NEW_BANK_CERT].tangible_book_growth(), (None, ""))
+
+    def test_a_sale_or_purchase_of_shares_is_not_a_split(self):
+        self.assertAlmostEqual(screen.growth_per_share(300, 15, 200, 10), 0.0)             # shares sold at their book value
+        self.assertIsNone(screen.growth_per_share(200, 20, 200, 10))                       # as much in all, twice the shares
+        self.assertIsNone(screen.growth_per_share(200, 1, 200, 10))                        # a reverse split
+        self.assertIsNone(screen.growth_per_share(200, 10, 200, None))
+
+
+class TestDepositCost(BankScreenTestCase):
+
+    def test_the_interest_paid_over_the_average_deposits(self):
+        groups = {g.certs[0]: g for g in screen.bank_groups(latest_reports())}
+        # three quarters at 0.4% of assets and the last of 2025 at half that, over deposits that grew from 0.765 to 0.85 of assets
+        self.assertAlmostEqual(groups[1].measures()["deposit-cost"], (0.012 + 0.002) / ((0.85 + 0.765) / 2))
+
+    def test_a_new_banks_is_over_its_deposits_now(self):
+        groups = {g.certs[0]: g for g in screen.bank_groups(latest_reports())}
+        self.assertAlmostEqual(groups[NEW_BANK_CERT].measures()["deposit-cost"], 0.012 * 4 / 3 / 0.85)
+
+
+class TestDaysToBuy(BankScreenTestCase):
+
+    def test_a_fifth_of_what_trades_in_a_day_of_the_last_year(self):
+        rows = {r["ticker"]: r for r in self.screen_rows('(small-bank-screen "creds.json" :database db)')}
+        self.assertEqual(rows["ALPH"]["days to buy"], 50.0)                # 100,000 over a fifth of 1,000 shares a day at 10
+        self.assertTrue(math.isnan(rows["BETA"]["days to buy"]))           # (its price is the database's, which has no volume)
+        rows = {r["ticker"]: r for r in self.screen_rows('(small-bank-screen "creds.json" :database db :to-buy 1e6)')}
+        self.assertEqual(rows["ALPH"]["days to buy"], 500.0)
+
+    def test_without_a_years_volume_it_goes_by_ten_days(self):
+        self.assertAlmostEqual(screen.days_to_buy(screen.Quote(10.0, volume=5000), 1e5), 10.0)
+
+
 class TestBondLosses(BankScreenTestCase):
     """Losses on bonds held to maturity, which the book value doesn't show."""
 
@@ -386,6 +509,15 @@ class TestBondLosses(BankScreenTestCase):
 
 
 class TestMarketCapCheck(unittest.TestCase):
+
+    def test_the_shares_of_every_class_are_counted(self):
+        """Schwab's number of shares is of one class, and its market value of all: Bank of Utica's 50,000 that vote, and 200,000 that don't."""
+        self.assertEqual(screen.all_shares({"sharesOutstanding": 50000, "marketCap": 125e6}, 500.0), 250000)
+        self.assertEqual(screen.all_shares({"sharesOutstanding": 50000, "marketCap": 26e6}, 500.0), 50000)       # (about the same: one class)
+        self.assertEqual(screen.all_shares({"sharesOutstanding": 50000, "marketCap": 20e6}, 500.0), 50000)
+        self.assertEqual(screen.all_shares({"sharesOutstanding": 50000, "marketCap": 0.0}, 500.0), 50000)        # (Schwab hasn't it)
+        self.assertEqual(screen.all_shares({"sharesOutstanding": 0, "marketCap": 125e6}, 500.0), 250000)
+        self.assertIsNone(screen.all_shares({}, 500.0))
 
     def test_market_values_that_agree_need_no_note(self):
         self.assertEqual(screen.market_cap_check(100e6, 8e6, 110e6, "Schwab"), "")
@@ -499,6 +631,13 @@ class TestScreen(BankScreenTestCase):
         # Epsilon Bank has no SEC filings: its book is the bank's own, from the FDIC
         self.assertEqual(rows["ZETA"]["book from"], "FDIC banks")
         self.assertAlmostEqual(rows["ZETA"]["price/tangible book"], round(31 / 15, 3))
+
+    def test_a_second_class_of_shares_is_in_the_market_value(self):
+        """Alpha has 10 million shares at $10 by Schwab's quote, but its market value is of 15 million: another class has 5."""
+        for market_value, millions in ((100.5e6, 100.0), (150e6, 150.0)):
+            with mock.patch.dict(MARKET_VALUES, ALPH=market_value):
+                rows = {r["ticker"]: r for r in self.screen_rows('(small-bank-screen "creds.json" :database db)')}
+            self.assertEqual(rows["ALPH"]["market cap ($M)"], millions)
 
     def test_without_schwab_the_database_is_used_and_it_says_so(self):
         def refuse(*args):

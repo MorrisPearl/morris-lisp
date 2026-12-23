@@ -70,7 +70,7 @@ files in `examples/` and `lib/` from anywhere:
 ```
 
 - **Arguments.** An example that takes some reads them with
-  `(command-line-arguments)`: `python3 ../lisp_interpreter.py call_spread_example.lsp SPY 2026-11-20 765`.
+  `(command-line-arguments)`: `python3 ../lisp_interpreter.py option_positions_example.lsp SPY 2026-11-20 765`.
   (Not as arguments of `load`.)
 - **Credentials.** Examples that fetch data read keys from the credentials file,
   whose path `init.lsp` sets as `creds`; each says which entries it needs. The
@@ -151,7 +151,6 @@ files in `examples/` and `lib/` from anywhere:
 | `option_chain_example.lsp` | an option chain as a table: filtering by column, looking at rows | tastytrade |
 | `vol_smile_example.lsp` | fitting the volatility smile to find options out of line | tastytrade |
 | `option_methods_example.lsp` | a stock's options valued three ways, next to the market | tastytrade, Schwab, Alpha Vantage |
-| `call_spread_example.lsp` | the best call spread for the price you expect, and a chart of its profit against the stock's price | Schwab |
 | `option_spreads_example.lsp` | the best position of one of seventeen kinds (spread, butterfly, iron condor, covered call, ...) for the price you expect, with profit charts | Schwab |
 | `trade_scenario_example.lsp` | for a price on a date (crude oil at 70 on December 1), every position of options of every expiration on or after it, ranked by the return on the money committed | tastytrade |
 | `option_positions_example.lsp` | the best of every kind side by side, with owning the stock among them, and profit charts | Schwab |
@@ -164,6 +163,7 @@ files in `examples/` and `lib/` from anywhere:
 |---|---|---|
 | `fred_example.lsp`, `sec_example.lsp`, `fdic_example.lsp`, `census_bls_example.lsp`, `bea_example.lsp` | one data source each | the source's key |
 | `bank_economy_backtest.lsp` | jobs, unemployment and house prices where banks do business, against their later loan losses and profits | the database on Cloudflare |
+| `save_company_screen.lsp` | keeping the first `company-screen` of each month, as a job the computer runs each day | Schwab, an SEC user agent, the database on Cloudflare |
 | `three_statement_model_example.lsp` | a company's income statement, balance sheet, and cash flow statement from the SEC, five years reported and five forecast, in a Google Sheet whose assumptions you change: by year or quarter, by segment or in total | an SEC user agent, and a Google sign-in |
 | `filing_tone_example.lsp` | how negative, positive, and uncertain a company's 10-K risk factors are, year by year, charted | an SEC user agent, and the Loughran-McDonald word lists |
 | `sofr_and_mortgage_rates.lsp` | whether the 30-year mortgage rate can be told from SOFR (it can't; the 10-year yield tells it) | a FRED key |
@@ -198,7 +198,7 @@ files in `examples/` and `lib/` from anywhere:
 | **Reproducible randomness** with `random-seed` | [ELIZA](#eliza-chapter-5), [Othello](#othello-chapter-18), [regression kinds](#statistics-and-optimization), [stratification](#statistics-and-optimization) |
 | **Testing**: known answers (perft), comparing with another program (sqlite3), random inputs, deliberate breakage | [chess](#a-chess-program), [SQL](#sql-an-interpreter-over-tables), [writing an example](#writing-an-example) |
 | **A one-time tool that writes a data file**, checked by the program | [the chess opening book](#a-chess-program) |
-| **A script as a thin layer over a library** with `(command-line-arguments)` | [option methods, call spreads, other option spreads](#prices-options-and-trades) |
+| **A script as a thin layer over a library** with `(command-line-arguments)` | [option methods, option spreads](#prices-options-and-trades) |
 | **Charting a function that bends**: the grid of prices plus its corners and zero crossings; gain and loss as two filled series; panels to compare shapes | [option payoffs](#prices-options-and-trades) |
 | **Spreadsheet-like models**: a column per formula, ordered by dependence | [the column engine](#models-as-columns-of-formulas) |
 | **Seeing what a program does**: tracing, breakpoints, profiling | [debugging and profiling](#debugging-and-profiling) |
@@ -1390,11 +1390,11 @@ a short script to copy from.
 
 ## Prices, options, and trades
 
-Four of these scripts are **thin**: `option_methods_example.lsp` is 24 lines,
-`call_spread_example.lsp` 38, `option_spreads_example.lsp` 47, and
+Three of these scripts are **thin**: `option_methods_example.lsp` is 24 lines,
+`option_spreads_example.lsp` 47, and
 `option_positions_example.lsp` 46, a few calls of a library, a display of the result, and
 the charts of it. The
-work, and the explanation, are in the library (`lib/option_methods.lsp`, `lib/call_spreads.lsp`,
+work, and the explanation, are in the library (`lib/option_methods.lsp`,
 `lib/option_spreads.lsp`, `lib/option_positions.lsp`), whose header says how it works; the
 script is there to show the call. That is a deliberate convention for this project: put the work in `lib/*.lsp`
 functions that can be called from a notebook, and keep the example to the call. The others
@@ -1406,15 +1406,6 @@ here are longer tours: a series of steps, each with a comment saying what it sho
   and Monte Carlo paths copied from the stock's own history — next to the market's bids and
   asks, and the chance each ends in the money by each method. A table of options, in
   columns, with one valuation per method: the library is `lib/option_methods.lsp`.
-- **`call_spread_example.lsp`** takes a stock, an expiration, and the price you expect, and
-  ranks every pair of calls (buy the lower strike, sell the higher) by the profit at your
-  price as a share of the most you can lose. It shows the best spreads, and a chart of the
-  best one's profit on the expiration day against the price the stock might have then (saved
-  in `call_spread_profit.png`: flat at a loss below the lower strike, rising to a flat gain
-  above the higher), and **sends no order**;
-  the comments show how to go on to prepare one and have Schwab preview it. The library,
-  `lib/call_spreads.lsp`, has tests that check its search against a plain brute force
-  on random chains.
 - **`trade_scenario_example.lsp`** asks the question the other way round: not "which spread of this kind, for this
   expiration?", but "the price will be this on this date: what is the best way to trade on it?". It takes a stock or a
   future's code, a price and a date, gets the options from tastytrade, and ranks every position of nineteen kinds (the
@@ -1422,10 +1413,11 @@ here are longer tours: a series of steps, each with a comment saying what it sho
   valued on the date -- by what it pays, for the options that expire then, and by the Black-Scholes formula at its own
   implied volatility, for those that expire later -- with the profit if you are right, the most it can lose, and the
   profit if nothing happens. `lib/trade_scenario.lsp` builds on `lib/option_spreads.lsp`'s search.
-- **`option_spreads_example.lsp`** is the same for seventeen kinds of position: it takes a stock, a
+- **`option_spreads_example.lsp`** ranks positions of one of seventeen kinds: it takes a stock, a
   kind (`bull-call`, `bear-put`, `iron-condor`, `long-strangle`, `long-call`, `covered-call`,
   `collar`, ...), an expiration, and the price you expect, and ranks every position of the kind
-  by the profit at your price as a share of the most you can lose. It sends no order either,
+  by the profit at your price as a share of the most you can lose. It **sends no order** (its
+  comments show how to prepare one and have Schwab preview it),
   and charts the best position in detail (`option_spreads_profit.png`) and the best three on
   one chart to compare (`option_spreads_compared.png`). The interesting part is in the
   library, `lib/option_spreads.lsp`: it finds the spreads of every kind without a loop over
@@ -1437,7 +1429,7 @@ here are longer tours: a series of steps, each with a comment saying what it sho
   once, by using the fact that a spread's profit is a line that bends only at its strikes.
   The tests check every kind against a plain Python calculation that tries every price from
   0 up in steps of a quarter, on random chains with several roots.
-- **`option_positions_example.lsp`** takes the same three words as `call_spread_example.lsp` --
+- **`option_positions_example.lsp`** takes three words --
   a stock, an expiration, and the price you expect -- and shows the best position of *every*
   kind in one ranking, with simply owning the stock among them. It is a layer over the one
   above: `lib/option_positions.lsp` runs the search of each kind (the same function, with the
@@ -1532,6 +1524,10 @@ shared key and charted, as `map_example.lsp` does.
 
 `bank_economy_backtest.lsp` shows what has happened to jobs and unemployment where one bank lends, then tests, over every bank since 2001, whether
 those and house prices foretold loan losses and profits ("Do they foretell how banks do?" in the [library manual](lisp_library_reference.md#do-they-foretell-how-banks-do)).
+
+`save_company_screen.lsp` is a program for the computer to run by itself: it saves a table of every company whose stock trades, unless this month's is saved already, so
+that in time you can see how the companies chosen from it did ("Choosing companies, and checking the choice" in the
+[library manual](lisp_library_reference.md#choosing-companies-and-checking-the-choice), which says how to have the Mac run it).
 
 `three_statement_model_example.lsp` makes a spreadsheet of a company's three financial statements, with a
 forecast whose every number is a formula that follows a short list of assumptions -- for an ordinary company, a

@@ -230,9 +230,9 @@ def _fresh_env():
 
 class TestReferenceDocExamples(unittest.TestCase):
 
-    MIN_VERIFIED = 150          # guard: the checker must not silently verify nothing
-
-    def test_every_documented_result_is_what_the_interpreter_returns(self):
+    def check(self, doc, fewest_blocks, fewest_verified):
+        """Run a document's examples, and check each result it gives. It must have at least so many blocks of Lisp, and so many
+        results that were checked: a guard, since the checker must not silently check nothing."""
         self.addCleanup(lisp_core.set_verbose_level, 0)     # some doc examples turn tracing on
         self.addCleanup(lisp_core.debug_state.reset)        # ...and set breakpoints and hooks
         # An example that stops the program and opens the debug REPL would wait
@@ -241,21 +241,15 @@ class TestReferenceDocExamples(unittest.TestCase):
             "a doc example opened the debug REPL"))
         patcher.start()
         self.addCleanup(patcher.stop)
-        blocks = []                 # (the document's name, the block, the section whose environment it runs in)
-        defined = {}                # the document's name -> the names its blocks define, and its structs (see _names_defined_in)
-        needs_not_run = {}          # the document's name -> the names that only its blocks that are not run define
-        for doc, fewest in ((REFERENCE_DOC, 50), (LIBRARY_DOC, 50), (EXAMPLES_DOC, 10), (CMO_DOC, 5), (FORECASTING_DOC, 5), (PATHS_DOC, 5),
-                            (REGRESSION_DOC, 10), (BASEBALL_DOC, 5)):
-            with open(doc, encoding="utf-8") as f:
-                text = f.read()
-            name = os.path.basename(doc)
-            sections = _blocks_by_section(text)
-            self.assertGreater(len(sections), fewest, "found few lisp code blocks in " + name)
-            not_run = _blocks_not_run(name, sections) | {number for number, (_, block) in enumerate(sections)
-                                                         if block.rstrip("\n") in {marked.rstrip("\n") for marked in _blocks_marked_not_run(text)}}
-            blocks += [(name, block, (name, section)) for number, (section, block) in enumerate(sections) if number not in not_run]
-            defined[name] = _names_defined_in(text)
-            needs_not_run[name] = _names_only_not_run(sections, not_run)
+        with open(doc, encoding="utf-8") as f:
+            text = f.read()
+        name = os.path.basename(doc)
+        sections = _blocks_by_section(text)
+        self.assertGreater(len(sections), fewest_blocks, "found few lisp code blocks in " + name)
+        marked_not_run = {marked.rstrip("\n") for marked in _blocks_marked_not_run(text)}
+        not_run = _blocks_not_run(name, sections) | {number for number, (_, block) in enumerate(sections) if block.rstrip("\n") in marked_not_run}
+        defined = _names_defined_in(text)                          # the names its blocks define, and its structs
+        needs_not_run = _names_only_not_run(sections, not_run)     # the names that only its blocks that are not run define
 
         use_alarm = hasattr(signal, "SIGALRM")
         verified, failures = 0, []
@@ -272,9 +266,11 @@ class TestReferenceDocExamples(unittest.TestCase):
         if use_alarm:
             signal.signal(signal.SIGALRM, on_alarm)
 
-        shared_envs = {}            # (document, section) -> the environment its blocks run in, one after another
-        for bi, (doc, block, section) in enumerate(blocks):
-            if doc == os.path.basename(EXAMPLES_DOC) and "; =>" not in block and "(load " not in block:
+        shared_envs = {}            # a section -> the environment its blocks run in, one after another
+        for bi, (section, block) in enumerate(sections):
+            if bi in not_run:
+                continue
+            if doc == EXAMPLES_DOC and "; =>" not in block and "(load " not in block:
                 continue                    # an excerpt from a program, shown for reading, not for running
             if section not in shared_envs:
                 shared_envs[section] = _fresh_env()
@@ -284,7 +280,7 @@ class TestReferenceDocExamples(unittest.TestCase):
                 signal.alarm(20)
             try:
                 for text, documented, comment in _split_doc_forms(block):
-                    where = "%s, block %d: %s" % (doc, bi, text.replace("\n", " ")[:80])
+                    where = "%s, block %d: %s" % (name, bi, text.replace("\n", " ")[:80])
                     expects_error = _says_error(documented, comment)
                     try:
                         value = lisp_core.NIL
@@ -296,8 +292,8 @@ class TestReferenceDocExamples(unittest.TestCase):
                         if expects_error:
                             continue                # (the document says that it is an error)
                         unbound = re.match(r"unbound symbol: (\S+)", str(e))
-                        set_up_elsewhere = unbound and _defined_in_document(unbound.group(1), *defined[doc])
-                        needs_what_is_not_run = any(_uses_name(block, name) for name in needs_not_run[doc])
+                        set_up_elsewhere = unbound and _defined_in_document(unbound.group(1), *defined)
+                        needs_what_is_not_run = any(_uses_name(block, needed) for needed in needs_not_run)
                         if not (set_up_elsewhere or needs_what_is_not_run):
                             failures.append("%s  raised %s: %s" % (where, type(e).__name__, e))
                         break                       # (the rest of the block depends on it; an unbound name that the document defines
@@ -315,7 +311,7 @@ class TestReferenceDocExamples(unittest.TestCase):
                     else:
                         failures.append("%s\n      doc says: %s\n      got:      %s" % (where, documented, lisp_core.to_string(value)))
             except TimeoutError:
-                failures.append("%s, block %d timed out" % (doc, bi))
+                failures.append("%s, block %d timed out" % (name, bi))
             finally:
                 if use_alarm:
                     signal.alarm(0)
@@ -324,8 +320,33 @@ class TestReferenceDocExamples(unittest.TestCase):
         shutil.rmtree(scratch, ignore_errors=True)
 
         self.assertEqual(failures, [], "documented examples that no longer hold:\n" + "\n".join(failures))
-        self.assertGreaterEqual(verified, self.MIN_VERIFIED,
-                                "only %d doc examples were verified" % verified)
+        self.assertGreaterEqual(verified, fewest_verified, "only %d examples of %s were verified" % (verified, name))
+
+    # (a test for each document, so that run_tests.py can run them at the same time)
+
+    def test_the_language_reference(self):
+        self.check(REFERENCE_DOC, 300, 500)
+
+    def test_the_library_reference(self):
+        self.check(LIBRARY_DOC, 150, 120)
+
+    def test_the_example_programs(self):
+        self.check(EXAMPLES_DOC, 20, 30)
+
+    def test_the_cmo_manual(self):
+        self.check(CMO_DOC, 25, 90)
+
+    def test_the_forecasting_manual(self):
+        self.check(FORECASTING_DOC, 10, 15)
+
+    def test_the_paths_manual(self):
+        self.check(PATHS_DOC, 60, 40)
+
+    def test_the_regression_manual(self):
+        self.check(REGRESSION_DOC, 25, 35)
+
+    def test_the_baseball_manual(self):
+        self.check(BASEBALL_DOC, 5, 1)
 
 
 DOCUMENTS = [REFERENCE_DOC, LIBRARY_DOC, EXAMPLES_DOC, CMO_DOC, FORECASTING_DOC, PATHS_DOC, REGRESSION_DOC, BASEBALL_DOC,

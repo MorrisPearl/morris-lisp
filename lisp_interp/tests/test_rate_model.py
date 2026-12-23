@@ -1183,16 +1183,6 @@ class TestForwardCurvesAndTheNewPathBuiltins(NoteOptionsLispTestCase):
         for y, m in zip(lisp_core.pairs_to_list(yields), lisp_core.pairs_to_list(mortgage)):
             np.testing.assert_allclose(m.items, y.items + 0.0175, rtol=1e-12)
 
-    def test_a_callable_bond_is_the_models_price(self):
-        price = self.run_lisp("(price-callable-bond forwards 0.01 0.012 10 0.05 3 100 0.0075 :n-paths 500 :seed 7)")
-        expected = model.price_callable_bond_mc(FORWARDS, 0.01, 0.012, 10, 0.05, 3, 100.0, 0.0075, n_paths=500, seed=7)
-        self.assertAlmostEqual(price, expected, places=10)
-        # with no volatility, and a call price no one would pay, it is the bond itself, on the curve
-        straight = self.run_lisp("(price-callable-bond forwards 0 0 5 0.05 2 1000 0.0 :n-paths 2)")
-        discount = np.cumprod(1 / (1 + FORWARDS / 12))
-        self.assertAlmostEqual(straight, sum(2.5 * discount[m - 1] for m in range(6, 61, 6)) + 100 * discount[59], places=8)
-        self.assertLispError("(price-callable-bond forwards 0.01 0.01 5 0.05 5 100 0.0)", "call_years must be strictly before")
-
 
 class TestTheBuiltinForBothKinds(NoteOptionsLispTestCase):
 

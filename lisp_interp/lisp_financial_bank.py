@@ -250,12 +250,12 @@ class BankHistory:
         self.dividends = [-x for x in z("dividends-paid")]
         self.repurchases = [-x for x in z("share-repurchases")]
         self.other_operating = [cfo - ni for cfo, ni in zip(z("operating-cash-flow"), self.net_income)]
-        self.change_in_loans = [None] + [-(self.net_loans[i] - self.net_loans[i - 1]) for i in range(1, count)]
-        self.change_in_securities = [None] + [-(self.securities[i] - self.securities[i - 1]) for i in range(1, count)]
+        self.change_in_loans = model.change_as_cash(self.net_loans, True)
+        self.change_in_securities = model.change_as_cash(self.securities, True)
         self.other_investing = [cfi - (a or 0.0) - (b or 0.0) for cfi, a, b in
                                 zip(z("investing-cash-flow"), self.change_in_loans, self.change_in_securities)]
-        self.change_in_deposits = [None] + [self.deposits[i] - self.deposits[i - 1] for i in range(1, count)]
-        self.change_in_borrowings = [None] + [self.borrowings[i] - self.borrowings[i - 1] for i in range(1, count)]
+        self.change_in_deposits = model.change_as_cash(self.deposits, False)
+        self.change_in_borrowings = model.change_as_cash(self.borrowings, False)
         self.other_financing = [cff - (a or 0.0) - (b or 0.0) - div - rep for cff, a, b, div, rep in
                                 zip(z("financing-cash-flow"), self.change_in_deposits, self.change_in_borrowings,
                                     self.dividends, self.repurchases)]
@@ -499,10 +499,7 @@ class BankModel(model.Model):
         a = self.refs(ASSUMPTIONS, INCOME)
         inc = self.refs(INCOME, INCOME)
         bal = self.refs(BALANCE, INCOME)
-
-        def line(key, label, history_values, forecast, label_style=()):
-            return Line(key, label, "money", label_style,
-                        lambda i: history_values[i] if not self.is_forecast(i) else forecast(i))
+        line = self.reported_line
 
         def interest(rate, balances):
             """A forecast amount of interest: the rate, times the balances at the end of the period before."""
@@ -587,10 +584,7 @@ class BankModel(model.Model):
         bal = self.refs(BALANCE, BALANCE)
         cf = self.refs(CASH_FLOW, BALANCE)
         inc = self.refs(INCOME, BALANCE)
-
-        def line(key, label, history_values, forecast, label_style=()):
-            return Line(key, label, "money", label_style,
-                        lambda i: history_values[i] if not self.is_forecast(i) else forecast(i))
+        line = self.reported_line
 
         def grown(key, assumption):
             """The balance of the period before, grown at a year's rate for the period's share of a year."""
@@ -684,23 +678,10 @@ class BankModel(model.Model):
 
     def cash_flow_layout(self):
         h = self.h
-        a = self.refs(ASSUMPTIONS, CASH_FLOW)
         inc = self.refs(INCOME, CASH_FLOW)
-        bal = self.refs(BALANCE, CASH_FLOW)
         cf = self.refs(CASH_FLOW, CASH_FLOW)
-
-        def line(key, label, history_values, forecast, label_style=()):
-            return Line(key, label, "money", label_style,
-                        lambda i: history_values[i] if not self.is_forecast(i) else forecast(i))
-
-        def change(key, increase_uses_cash):
-            """The change in a balance sheet line from the period before, as cash: more loans use it, more deposits supply it."""
-            def cell(i):
-                if i == 0:
-                    return None
-                now, before = bal(key, i), bal(key, i - 1)
-                return "=%s-%s" % ((before, now) if increase_uses_cash else (now, before))
-            return cell
+        line = self.reported_line
+        change = self.balance_change
 
         lines = [
             Line("net-income", "Net income", "money", (), lambda i: "=%s" % inc("net-income", i)),
@@ -716,21 +697,12 @@ class BankModel(model.Model):
             None,
             Line("change-in-deposits", "Increase in deposits", "money", (), change("deposits", False)),
             Line("change-in-borrowings", "Increase in borrowings", "money", (), change("borrowings", False)),
-            line("dividends", "Dividends paid", h.dividends,
-                 lambda i: "=-%s*MAX(%s,0)" % (a("dividend-payout", i), inc("net-income", i))),
-            line("repurchases", "Shares repurchased", h.repurchases,
-                 lambda i: "=-%s*MAX(%s,0)" % (a("buyback-payout", i), inc("net-income", i))),
+            *self.payout_lines(),
             line("other-financing", "Other financing activities", h.other_financing, lambda i: 0.0),
             Line("financing-cash-flow", "Cash from financing", "money", ("total",),
                  lambda i: "=SUM(%s:%s)" % (cf("change-in-deposits", i, True), cf("other-financing", i, True))),
             None,
-            Line("net-change-in-cash", "Net change in cash", "money", ("total",),
-                 lambda i: "=%s+%s+%s" % (cf("operating-cash-flow", i), cf("investing-cash-flow", i),
-                                          cf("financing-cash-flow", i))),
-            Line("cash-begin", "Cash at the start of the period", "money", (),
-                 lambda i: "=%s" % bal("cash", i - 1) if self.is_forecast(i) else None),
-            Line("cash-end", "Cash at the end of the period", "money", ("total",),
-                 lambda i: "=%s+%s" % (cf("cash-begin", i), cf("net-change-in-cash", i)) if self.is_forecast(i) else None),
+            *self.cash_lines(),
         ]
         return SheetLayout(CASH_FLOW, "Cash Flow Statement", lines)
 

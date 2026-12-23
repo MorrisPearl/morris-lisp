@@ -1,7 +1,7 @@
 """Small banks whose stock trades, for the Lisp interpreter: the FDIC's Call Reports put beside the stocks' prices, to
 find banks that are cheap for how sound they are.
 
-  (small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states '("PA" "OH") :all #f :quotes #t :database path])
+  (small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states '("PA" "OH") :all #f :quotes #t :to-buy 1e5 :database path])
   (mutual-banks creds [:least-assets 0 :states '("MA")])
 
 There are about 4,400 banks in the United States, and most are small: about 3,800 of them have less than $3 billion of
@@ -21,7 +21,8 @@ small-bank-screen works it out in four steps:
      with the SEC), by the names FMP and Schwab give them, and the state FMP gives. A name that two holding companies
      share, in the same state, isn't used.
   3. Tangible book value: the holding company's, from the SEC's financial data (stockholders' equity less goodwill,
-     other intangible assets, and preferred stock), for the same quarter, if the company files with the SEC; or else
+     other intangible assets, and preferred stock), for the same quarter, if the company files with the SEC (its banks' goodwill and
+     other intangible assets, from their Call Reports, where the SEC's data for the quarter hasn't the company's: see SecBook); or else
      the holding company's from its reports to the Federal Reserve (lisp_fed_holding.py); or else the banks' own, from
      the Call Reports (equity less intangible assets). A holding company that has borrowed has less than its banks have:
      the column "book from" says which was used. Its earnings are less than its banks' too, by the interest on what it
@@ -31,15 +32,28 @@ small-bank-screen works it out in four steps:
      creds)), which also gives the average volume and, while the market is open, the bid and ask; or else the last price in the database
      of market history (the one on Cloudflare, unless :database gives another) and the shares the SEC has, or else FMP's
      price and market value. The number of shares of a stock that hardly trades is sometimes wrong at Schwab or at FMP, and
-     a bank with too few shares looks cheap: where their market values are far apart, "market cap check" says so. It says
-     so too where the price/earnings is under 2: a bank may have two classes of shares, and both sources count only the
-     one (Bank of Utica has 50,000 shares that vote, BKUT, and 200,000 that don't, BKUTK). And its price may be an old
-     one: "last trade" is the day of it.
+     a bank with too few shares looks cheap: where their market values are far apart, "market cap check" says so. A bank may
+     have two classes of shares (Bank of Utica has 50,000 that vote, BKUT, and 200,000 that don't, BKUTK). FMP counts only the
+     one; Schwab's number of shares does too, but its market value is of both, and is used where it comes to many more
+     shares (see all_shares). The check says so too where the price/earnings is under 2, which is more likely shares
+     that nobody counted than a bargain. And its price may be an old one: "last trade" is the day of it.
 
 A bank's bonds that it means to hold to maturity are in its books at what they cost, not at what they would sell for. When
 interest rates have risen since it bought them, the difference is a loss that its book value doesn't show. The column "bond
 losses/tangible book %" is that loss, less the tax it would save, and "price/book after bond losses" is the price to what is
 left. (The losses on its other bonds, those available for sale, are taken out of its equity already.)
+
+Three columns say more of what the bank is worth, and whether its stock can be bought:
+
+  "deposit cost %": the interest it paid on its deposits over the last four quarters, over the average of its deposits now and a
+      year before. Cheap deposits that stay are most of what a small bank is worth to a buyer.
+  "tangible book growth 1yr %": how much tangible book value grew in a year -- a share's, if the SEC has the company's shares at
+      both ends of the year ("book growth from" is then "per share, SEC"), allowing for the splits that the database lists. A split it
+      doesn't list looks like a fall by half, so where the shares and a share's book value moved far in opposite directions
+      (SHARES_CHANGE_AT_MOST), and for a bank that doesn't file with the SEC, it is the growth of the whole book value ("all shares, ..."),
+      which is more than a share's if the company sold shares in the year, and less if it bought some back.
+  "days to buy": how many days it would take to buy :to-buy dollars of the stock (100,000 unless you say) by buying a fifth of what
+      trades (SHARE_OF_VOLUME). It goes by a year's average volume: in ten days a stock like these may trade once, or not at all.
 
 The table has a row for each holding company with a ticker (with :all #t, for every one, ticker or not), cheapest
 first by price to tangible book. Its measures of soundness are those the regulators watch (lisp_financial_credit.py's
@@ -47,7 +61,8 @@ WARNING_SIGNS), and "warnings" counts those past the regulators' guide or a rule
 
   CRE: commercial real estate more than 300% of total risk-based capital (the concentration guidance's measure:
        construction, multifamily, nonfarm nonresidential not occupied by its owner, and loans for real estate not
-       secured by it)
+       secured by it). Nearly half of all banks don't report that capital, under the simpler rule for community banks:
+       theirs is tier 1 capital and the allowance for loan losses, as examiners have it (lisp_fdic.risk_based_capital)
   construction: construction and land loans more than 100% of total risk-based capital
   reserves: an allowance for credit losses less than the loans that are noncurrent
   nonperforming: noncurrent loans and foreclosed real estate more than 3% of loans and foreclosed real estate
@@ -79,6 +94,7 @@ table gives a ticker where one is found: such a bank has converted already.
 import datetime
 import re
 
+import lisp_company_screen
 import lisp_fdic
 import lisp_fed_holding
 import lisp_financial_peers
@@ -106,25 +122,34 @@ SCHWAB_WORDS = {"CNTY": "COUNTY", "CMNTY": "COMMUNITY", "CMTY": "COMMUNITY"}
 FMP_BANKS = {"exchange": "OTC", "industry": "Banks - Regional", "country": "US", "isActivelyTrading": "true", "limit": 5000}
 ADDRESS_CACHE_HOURS = 24 * 30
 MARKET_CAPS_AGREE = 1.25                # Schwab's market value and FMP's within this factor of each other agree
+ANOTHER_CLASS = 1.1                     # Schwab's market value is of this many times its number of shares, or more, if there is another class
 LEAST_PRICE_TO_EARNINGS = 2             # a price/earnings under this is more likely a wrong number of shares than a bargain
 FED_BOOK_AGREES = 1.25                  # the Fed's and the SEC's book values within this factor are of the same company
 MILLISECONDS = 1000                     # Schwab gives times in milliseconds since 1970
+DEFAULT_TO_BUY = 1e5                    # "days to buy" is for this many dollars of the stock, unless :to-buy gives another amount,
+SHARE_OF_VOLUME = 0.2                   # buying this part of what trades in a day: more would move the price
+SHARES_CHANGE_AT_MOST = 1.25            # shares up by more than this factor while a share's book value fell as much: a split
 
 # The FDIC's fields that are used, from each bank's latest Call Report (amounts in thousands of dollars).
 IDENTIFYING_FIELDS = ["CERT", "NAME", "CITY", "STALP", "NAMEHCR", "RSSDHCR", "STALPHCR", "REPDTE"]
 SUMMED_FIELDS = [
-    "ASSET", "EQ", "INTAN",                    # total assets, equity capital, intangible assets (goodwill too)
+    "ASSET", "EQ", "INTAN",                    # total assets, equity capital, intangible assets (goodwill too),
+    "INTANGW", "INTANMSR",                     # and those of them that are goodwill, and rights to service mortgages
     "LNLSGR", "LNATRES", "NCLNLS", "ORE",      # loans, their allowance, noncurrent loans, foreclosed real estate
     "NTLNLS", "NETINC", "NIM", "NONII", "NONIX",   # for the year to date: net charge-offs, net income, net interest
                                                # income, noninterest income and expense
+    "EDEP",                                    # and interest paid on deposits
     "DEP", "DEPUNINS", "BRO",                  # deposits, uninsured deposits (estimated), brokered deposits
-    "RBC",                                     # total risk-based capital
+    "RBC",                                     # total risk-based capital (see lisp_fdic.risk_based_capital)
     "LNRECONS", "LNREMULT", "LNRENROT", "LNCOMRE",  # the commercial real estate of the concentration guidance
 ]
 BONDS_COST, BONDS_VALUE = "SCHA", "SCHF"     # bonds held to maturity: what they cost, and what they would sell for
-CALL_REPORT_FIELDS = IDENTIFYING_FIELDS + SUMMED_FIELDS + [BONDS_COST, BONDS_VALUE]
-INCOME_FIELDS = ["NTLNLS", "NETINC", "NIM", "NONII", "NONIX"]      # those for the year to date
-FOUR_QUARTERS = "four quarters"         # (where a report keeps its income fields' amounts over the last four quarters)
+TIER_1_CAPITAL = "RBCT1"
+CALL_REPORT_FIELDS = IDENTIFYING_FIELDS + SUMMED_FIELDS + [BONDS_COST, BONDS_VALUE, TIER_1_CAPITAL]
+INCOME_FIELDS = ["NTLNLS", "NETINC", "NIM", "NONII", "NONIX", "EDEP"]      # those for the year to date
+YEAR_BEFORE_FIELDS = ["EQ", "INTAN", "INTANGW", "INTANMSR", "DEP"]     # those compared with a year before
+FOUR_QUARTERS = "four quarters"         # (where a report keeps its income fields' amounts over the last four quarters,
+YEAR_BEFORE = "year before"             # and the bank's report of a year before, or None if it made none)
 
 STATES = {"AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY",
           "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH",
@@ -136,10 +161,14 @@ BANK_INDUSTRIES = ("Bank", "Bank (Regional)", "Thrift")
 # The SEC's figures for a holding company's tangible book value, and its shares.
 ASSETS_CONCEPT = ("us-gaap", "Assets", "USD")
 EQUITY_CONCEPT = ("us-gaap", "StockholdersEquity", "USD")
-SUBTRACTED_CONCEPTS = [("us-gaap", "Goodwill", "USD"),
-                       ("us-gaap", "IntangibleAssetsNetExcludingGoodwill", "USD"),
-                       ("us-gaap", "PreferredStockValue", "USD")]
+PREFERRED_CONCEPT = ("us-gaap", "PreferredStockValue", "USD")
+PREFERRED_OUTSTANDING_CONCEPT = ("us-gaap", "PreferredStockValueOutstanding", "USD")        # (what a few give instead)
+GOODWILL_CONCEPT = ("us-gaap", "Goodwill", "USD")
+OTHER_INTANGIBLES_CONCEPT = ("us-gaap", "IntangibleAssetsNetExcludingGoodwill", "USD")
+ALL_INTANGIBLES_CONCEPT = ("us-gaap", "IntangibleAssetsNetIncludingGoodwill", "USD")       # (some banks give only this, the two together)
 SHARES_CONCEPT = ("dei", "EntityCommonStockSharesOutstanding", "shares")
+# (the shares on the day of the balance sheet; those of SHARES_CONCEPT are of the weeks after, when more may have been sold)
+BALANCE_SHARES_CONCEPT = ("us-gaap", "CommonStockSharesOutstanding", "shares")
 
 # The warning signs: (name, what it says, test on a holding company's measures). The guides are the regulators'
 # (commercial real estate, construction) or rules of thumb, as lisp_financial_credit.WARNING_SIGNS has them.
@@ -156,8 +185,8 @@ HOUSE_PRICE_GUIDE = 0.0                 # the change (percent) over a year of ho
 
 
 def ratio(part, whole):
-    """part / whole, or None if whole is nothing."""
-    return part / whole if whole else None
+    """part / whole, or None if whole is nothing, or less (a return on an equity below 0 would look like a profit)."""
+    return part / whole if whole > 0 else None
 
 
 def within(factor, amount, other):
@@ -207,6 +236,8 @@ class BankGroup:
         self.report_date = lisp_fdic.report_date(str(largest["REPDTE"])).date
         self.amounts = {field: THOUSAND * sum(r.get(field) or 0 for r in self.reports) for field in SUMMED_FIELDS}
         self.year_amounts = {field: THOUSAND * sum(r[FOUR_QUARTERS][field] for r in self.reports) for field in INCOME_FIELDS}
+        self.amounts_before = {field: THOUSAND * sum((r[YEAR_BEFORE] or {}).get(field) or 0 for r in self.reports)
+                               for field in YEAR_BEFORE_FIELDS}         # (a year before)
         self.bond_losses = THOUSAND * (1 - TAX_RATE) * sum(r[BONDS_COST] - r[BONDS_VALUE] for r in self.reports
                                                            if r.get(BONDS_COST) and r.get(BONDS_VALUE))
         self.ticker = self.exchange = None
@@ -233,6 +264,12 @@ class BankGroup:
     def tangible_equity(self):
         return self.amount("EQ") - self.amount("INTAN")
 
+    def sec_book(self):
+        """The holding company's tangible book value from the SEC, in dollars, or None."""
+        if self.filer is None or self.filer.book is None:
+            return None
+        return self.filer.book.tangible(self.amounts)
+
     def fed_figures(self):
         """The Fed's figures of its holding company, if they are of the company whose stock trades; or else None. The Fed's are
         of the highest holding company. If that is a mutual holding company, or another that owns only part of the one whose
@@ -240,9 +277,8 @@ class BankGroup:
         value isn't near the one the SEC has for the stock (FED_BOOK_AGREES)."""
         if self.fed is None or is_mutual_holder(self.holder):
             return None
-        fed_book = self.fed_book()
-        if self.filer is not None and self.filer.book is not None and (
-                fed_book is None or not within(FED_BOOK_AGREES, fed_book, self.filer.book)):
+        fed_book, sec_book = self.fed_book(), self.sec_book()
+        if sec_book is not None and (fed_book is None or not within(FED_BOOK_AGREES, fed_book, sec_book)):
             return None
         return self.fed
 
@@ -256,8 +292,8 @@ class BankGroup:
 
     def tangible_book(self):
         """The tangible book value behind the stock, in dollars, and where it is from."""
-        if self.filer is not None and self.filer.book is not None:
-            return self.filer.book, "SEC holding company"
+        if self.sec_book() is not None:
+            return self.sec_book(), "SEC holding company"
         if self.fed_figures() is not None and self.fed_book() is not None:
             return self.fed_book(), "Fed holding company"
         return self.tangible_equity, "FDIC banks"
@@ -271,6 +307,37 @@ class BankGroup:
             return self.annual("NETINC"), "FDIC banks"
         income, end = four_quarters
         return income, "Fed holding company, to %s" % end.isoformat()
+
+    def tangible_book_growth(self):
+        """The growth of the tangible book value over a year, as a fraction, and what of: a share's, from the SEC, if it can be known; or
+        else all the shares', from the holding company's reports to the Fed, or its banks'. (None, "") if there is nothing to compare, or
+        nothing is left of it."""
+        if self.tangible_book()[0] <= 0:
+            return None, ""
+        if self.sec_book() is not None and self.filer.book_before is not None:
+            growth = growth_per_share(self.sec_book(), self.filer.book.shares, self.filer.book_before.tangible(self.amounts_before),
+                                      self.filer.book_before.shares)
+            if growth is not None:
+                return growth, "per share, SEC"
+        fed = self.fed_figures()
+        latest = None if fed is None else fed.latest_equity(self.report_date)
+        if latest is not None:
+            equity, preferred, day = latest
+            before = fed.equity_at(day.replace(year=day.year - 1))
+            if before is not None:
+                book_before = before[0] - before[1] - self.amounts_before["INTAN"]
+                if book_before > 0:
+                    return (equity - preferred - self.amount("INTAN")) / book_before - 1, "all shares, Fed holding company"
+        book_before = self.amounts_before["EQ"] - self.amounts_before["INTAN"]
+        if book_before > 0:
+            return self.tangible_equity / book_before - 1, "all shares, FDIC banks"
+        return None, ""
+
+    def deposit_cost(self):
+        """The interest paid on deposits over four quarters, over the average of the deposits now and a year before (or those now,
+        for a bank that had none then)."""
+        now, before = self.amount("DEP"), self.amounts_before["DEP"]
+        return ratio(self.annual("EDEP"), (now + before) / 2 if before else now)
 
     def return_on_tangible_equity(self):
         """The earnings over the tangible book value, both of the holding company if its earnings are known, or else both of its banks."""
@@ -304,6 +371,7 @@ class BankGroup:
             "brokered": ratio(self.amount("BRO"), self.amount("DEP")),
             "loans-to-deposits": ratio(self.amount("LNLSGR"), self.amount("DEP")),
             "efficiency": ratio(self.annual("NONIX"), self.annual("NIM") + self.annual("NONII")),
+            "deposit-cost": self.deposit_cost(),
         }
 
     def warnings(self):
@@ -348,7 +416,7 @@ def bank_groups(reports):
 
 def latest_call_reports(credentials_path, who):
     """Every bank's latest Call Report: a list of dicts of CALL_REPORT_FIELDS, each with its income over the last four
-    quarters as well, under FOUR_QUARTERS."""
+    quarters as well, under FOUR_QUARTERS, and its report of a year before, under YEAR_BEFORE."""
     newest = lisp_fdic.fdic_records(credentials_path, "financials",
                                     {"fields": "REPDTE", "sort_by": "REPDTE", "sort_order": "DESC", "limit": 1}, who)
     if not newest:
@@ -359,14 +427,16 @@ def latest_call_reports(credentials_path, who):
         return lisp_fdic.fdic_records(credentials_path, "financials",
                                       {"filters": "REPDTE:%s" % date, "fields": ",".join(fields)}, who)
 
-    def income_by_bank(date):
-        return {report["CERT"]: report for report in reports_of(date, ["CERT", "REPDTE"] + INCOME_FIELDS)}
+    def by_bank(date):
+        return {report["CERT"]: report for report in reports_of(date, ["CERT", "REPDTE"] + INCOME_FIELDS + YEAR_BEFORE_FIELDS)}
 
     reports = reports_of(date, CALL_REPORT_FIELDS)
     a_year_before = int(date[:4]) - 1
-    last_year = income_by_bank("%d1231" % a_year_before)
-    year_before = income_by_bank("%d%s" % (a_year_before, date[4:]))
+    last_year = by_bank("%d1231" % a_year_before)
+    year_before = by_bank("%d%s" % (a_year_before, date[4:]))
     for report in reports:
+        report["RBC"] = lisp_fdic.risk_based_capital(report)
+        report[YEAR_BEFORE] = year_before.get(report["CERT"])
         report[FOUR_QUARTERS] = four_quarters_income(report, last_year.get(report["CERT"]), year_before.get(report["CERT"]))
     return reports
 
@@ -382,38 +452,98 @@ def frame(credentials_path, concept, date, who):
     return lisp_sec.frame(credentials_path, name, "CY%dQ%dI" % (date.year, quarter), who, unit, taxonomy)
 
 
+class SecBook:
+    """What the SEC has of a company's book value on a day: its common stock's (stockholders' equity less preferred stock), its
+    goodwill, its other intangible assets, and the two as one amount (None for one it hasn't), and its shares (or None), counted
+    as they would be now."""
+
+    def __init__(self, common_equity, goodwill, other_intangibles, all_intangibles, shares):
+        self.common_equity, self.shares = common_equity, shares
+        self.goodwill, self.other_intangibles, self.all_intangibles = goodwill, other_intangibles, all_intangibles
+
+    def tangible(self, amounts):
+        """The tangible book value. Many banks give their goodwill by itself only once a year, and without it a bank that has bought
+        others would look very cheap. So it is the one amount for all the intangible assets, if the company gives that instead; and an
+        amount the SEC hasn't is the banks', from their Call Reports of the day (amounts, by the FDIC's fields, in dollars). Rights
+        to service mortgages aren't taken off: they can be sold."""
+        if self.goodwill is None and self.all_intangibles is not None:
+            return self.common_equity - self.all_intangibles
+        goodwill, others = self.goodwill, self.other_intangibles
+        if goodwill is None:
+            goodwill = amounts["INTANGW"]
+        if others is None:
+            others = max(0, amounts["INTAN"] - amounts["INTANGW"] - amounts["INTANMSR"])
+        return self.common_equity - goodwill - others
+
+
 class Filer:
     """What the SEC has for a company with a ticker: its CIK (None for a company named some other way, such as by
-    Schwab), name, ticker, exchange, state (from the SEC's loc, such as "US-PA"), total assets, tangible book value
-    for common stock, and shares (None for those it hasn't, for the quarter)."""
+    Schwab), name, ticker, exchange, state (from the SEC's loc, such as "US-PA"), total assets, shares, and its book value now and
+    a year before (a SecBook) (None for those it hasn't, for the quarter)."""
 
-    def __init__(self, cik, name, ticker, exchange="", state=None, assets=None, book=None, shares=None):
+    def __init__(self, cik, name, ticker, exchange="", state=None, assets=None, shares=None, book=None, book_before=None):
         self.cik, self.name, self.ticker, self.exchange = cik, name, ticker, exchange
-        self.state, self.assets, self.book, self.shares = state, assets, book, shares
+        self.state, self.assets, self.shares, self.book, self.book_before = state, assets, shares, book, book_before
 
 
-def sec_filers(credentials_path, date, who):
-    """The SEC's companies with tickers, with what its financial data has for each at the end of date's quarter: a
-    list of Filer. The tangible book value is stockholders' equity less goodwill, other intangible assets, and
-    preferred stock."""
+def growth_per_share(book, shares, book_before, shares_before):
+    """How much a share's book value grew, as a fraction, from (book value, shares) before to now, the shares before counted as they
+    would be after any split since. None if one of them is missing, or if it looks as if there was a split that isn't known: many
+    more shares, each with that much less book value, or many fewer with more."""
+    if not shares or not shares_before or book is None or book_before is None or book_before <= 0:
+        return None
+    more_shares = shares / shares_before
+    growth = (book / shares) / (book_before / shares_before)
+    if more_shares > SHARES_CHANGE_AT_MOST and growth < 1 / SHARES_CHANGE_AT_MOST:
+        return None
+    if more_shares < 1 / SHARES_CHANGE_AT_MOST and growth > SHARES_CHANGE_AT_MOST:
+        return None
+    return growth - 1
+
+
+def shares_after_splits(shares, splits, start, end):
+    """A number of shares on the day `start`, as they would be counted on the day `end`: splits are [(day, shares for each one)]."""
+    for day, new_for_one in splits:
+        if start < day <= end:
+            shares *= new_for_one
+    return shares
+
+
+def sec_books(credentials_path, date, who):
+    """Every company's book value at the end of date's quarter, from the SEC: {cik: SecBook}."""
+    def values(concept):
+        return {cik: record["val"] for cik, record in frame(credentials_path, concept, date, who).items()}
+
+    equity, preferred = values(EQUITY_CONCEPT), {**values(PREFERRED_OUTSTANDING_CONCEPT), **values(PREFERRED_CONCEPT)}
+    goodwill, others, both = values(GOODWILL_CONCEPT), values(OTHER_INTANGIBLES_CONCEPT), values(ALL_INTANGIBLES_CONCEPT)
+    shares = values(BALANCE_SHARES_CONCEPT)
+    return {cik: SecBook(equity[cik] - preferred.get(cik, 0.0), goodwill.get(cik), others.get(cik), both.get(cik), shares.get(cik))
+            for cik in equity}
+
+
+def sec_filers(credentials_path, date, who, splits=None):
+    """The SEC's companies with tickers, with what its financial data has for each at the end of date's quarter, and a year
+    before: a list of Filer. splits, to count the shares of a year before as they would be now, are {ticker, as the database
+    writes it: [(day, shares for each one)]}."""
+    a_year_before = date.replace(year=date.year - 1)
     answer = lisp_sec.sec_download(lisp_sec.TICKERS_EXCHANGE_URL, credentials_path, who)
     listed = [dict(zip(answer["fields"], row)) for row in answer["data"]]
     assets = frame(credentials_path, ASSETS_CONCEPT, date, who)
-    equity = frame(credentials_path, EQUITY_CONCEPT, date, who)
-    subtracted = [frame(credentials_path, concept, date, who) for concept in SUBTRACTED_CONCEPTS]
     shares = frame(credentials_path, SHARES_CONCEPT, date, who)
+    equity = frame(credentials_path, EQUITY_CONCEPT, date, who)             # (for where a company is, if its assets don't say)
+    books, books_before = sec_books(credentials_path, date, who), sec_books(credentials_path, a_year_before, who)
     filers = []
     for row in listed:
-        cik = int(row["cik"])
-        record = equity.get(cik) or assets.get(cik) or {}
-        location = str(record.get("loc") or "")
-        book = None
-        if cik in equity:
-            book = equity[cik]["val"] - sum(values[cik]["val"] for values in subtracted if cik in values)
-        filers.append(Filer(cik, str(row["name"]), str(row["ticker"]), row.get("exchange") or "",
+        cik, ticker = int(row["cik"]), str(row["ticker"])
+        location = str((equity.get(cik) or assets.get(cik) or {}).get("loc") or "")
+        before = books_before.get(cik)
+        if before is not None and before.shares:
+            shares_then = shares_after_splits(before.shares, (splits or {}).get(database_ticker(ticker), []), a_year_before, date)
+            before = SecBook(before.common_equity, before.goodwill, before.other_intangibles, before.all_intangibles, shares_then)
+        filers.append(Filer(cik, str(row["name"]), ticker, row.get("exchange") or "",
                             location[len("US-"):] if location.startswith("US-") else None,
-                            assets[cik]["val"] if cik in assets else None, book,
-                            shares[cik]["val"] if cik in shares else None))
+                            assets[cik]["val"] if cik in assets else None, shares[cik]["val"] if cik in shares else None,
+                            books.get(cik), before))
     return filers
 
 
@@ -529,10 +659,10 @@ def match_by_size(groups, filers):
 
 class Quote:
     """A stock's price, from Schwab, the database, or FMP: the price, bid, ask, shares outstanding, average shares traded a
-    day, and the day it last traded, YYYY-MM-DD (None for those not known)."""
+    day, over ten days and over a year, and the day it last traded, YYYY-MM-DD (None for those not known)."""
 
-    def __init__(self, price, bid=None, ask=None, shares=None, volume=None, description="", source="", last_trade=None):
-        self.price, self.bid, self.ask, self.shares, self.volume = price, bid, ask, shares, volume
+    def __init__(self, price, bid=None, ask=None, shares=None, volume=None, description="", source="", last_trade=None, year_volume=None):
+        self.price, self.bid, self.ask, self.shares, self.volume, self.year_volume = price, bid, ask, shares, volume, year_volume
         self.description, self.source, self.last_trade = description, source, last_trade
 
 
@@ -548,8 +678,19 @@ def day_of_trade(milliseconds):
     return datetime.datetime.fromtimestamp(milliseconds / MILLISECONDS).date().isoformat()
 
 
+def all_shares(fundamental, close):
+    """How many shares a company has, of every class, from Schwab's fundamental data (lisp_company_screen.schwab_fundamentals: a
+    quote's has no market value) and the last closing price, or None if Schwab doesn't say. Schwab's sharesOutstanding is the number of the one class; its marketCap, at the last close, is of them all."""
+    one_class, market_cap = positive(fundamental.get("sharesOutstanding")), positive(fundamental.get("marketCap"))
+    if market_cap is None or close is None:
+        return one_class
+    in_market_cap = market_cap / close
+    return in_market_cap if one_class is None or in_market_cap >= ANOTHER_CLASS * one_class else one_class
+
+
 def schwab_quotes(credentials_path, tickers, who):
     """Schwab's quotes for the tickers: {ticker: Quote}, for those Schwab knows."""
+    fundamentals = lisp_company_screen.schwab_fundamentals(credentials_path, tickers, who)
     quotes = {}
     for start in range(0, len(tickers), QUOTES_AT_ONCE):
         asked = tickers[start:start + QUOTES_AT_ONCE]
@@ -564,10 +705,10 @@ def schwab_quotes(credentials_path, tickers, who):
                 live = lisp_schwab.quoted_in_market_hours(quote)
                 quotes[ticker] = Quote(price, positive(quote.get("bidPrice")) if live else None,
                                        positive(quote.get("askPrice")) if live else None,
-                                       positive(fundamental.get("sharesOutstanding")),
+                                       all_shares({**fundamental, **fundamentals.get(ticker, {})}, positive(quote.get("closePrice"))),
                                        positive(fundamental.get("avg10DaysVolume")),
                                        str((found.get("reference") or {}).get("description") or ""), "Schwab",
-                                       day_of_trade(quote.get("tradeTime")))
+                                       day_of_trade(quote.get("tradeTime")), positive(fundamental.get("avg1YearVolume")))
     return quotes
 
 
@@ -651,23 +792,31 @@ def market_cap_check(market_cap, earnings, fmp_market_cap, source):
 
 SCREEN_COLUMNS = ["ticker", "name", "state", "assets ($M)", "market cap ($M)", "price", "price/tangible book",
                   "price/book after bond losses", "bond losses/tangible book %",
-                  "price/earnings", "return on assets %", "return on tangible equity %", "tangible equity/assets %",
+                  "price/earnings", "tangible book growth 1yr %", "return on assets %", "return on tangible equity %", "tangible equity/assets %",
                   "nonperforming %", "reserves/noncurrent %", "net charge-offs %", "CRE/capital %",
-                  "construction/capital %", "uninsured deposits %", "brokered deposits %", "loans/deposits %",
+                  "construction/capital %", "deposit cost %", "uninsured deposits %", "brokered deposits %", "loans/deposits %",
                   "efficiency %", "house prices 1yr %", "house prices 2yr %", "house prices 3yr %", "house price forecast %", "house prices weighted by",
                   "mortgages 30-89 days late %", "mortgages 90+ days late %", "mortgages 90+ change 1yr",
-                  "warnings", "warning signs", "book from", "earnings from", "SEC",
-                  "dollar volume a day", "spread %", "price from", "last trade", "market cap check", "exchange", "report date", "certs"]
+                  "warnings", "warning signs", "book from", "earnings from", "book growth from", "SEC",
+                  "dollar volume a day", "days to buy", "spread %", "price from", "last trade", "market cap check", "exchange", "report date", "certs"]
 
 
-def screen_row(group, quote):
-    """A row of the screen for one group, with its quote (or None)."""
+def days_to_buy(quote, dollars):
+    """How many days it takes to buy this many dollars of a stock, by buying SHARE_OF_VOLUME of the shares that trade in a day of the
+    last year (or of the last ten days, if that is all that is known). None if no trades are known."""
+    volume = quote.year_volume or quote.volume
+    return None if not volume else dollars / (SHARE_OF_VOLUME * volume * quote.price)
+
+
+def screen_row(group, quote, to_buy=DEFAULT_TO_BUY):
+    """A row of the screen for one group, with its quote (or None), and the days it takes to buy to_buy dollars of its stock."""
     m = group.measures()
     filer = group.filer
     book, book_from = group.tangible_book()
     earnings, earnings_from = group.earnings()
     bond_loss_share = group.bond_loss_share()
-    market_cap = price_to_book = price_after_losses = price_to_earnings = dollar_volume = spread = None
+    growth, growth_from = group.tangible_book_growth()
+    market_cap = price_to_book = price_after_losses = price_to_earnings = dollar_volume = days = spread = None
     if quote is not None:
         shares = quote.shares or (filer.shares if filer is not None else None)
         if shares:
@@ -677,23 +826,25 @@ def screen_row(group, quote):
             price_to_earnings = round(market_cap / earnings, 2) if earnings > 0 else None
         if quote.volume:
             dollar_volume = round(quote.volume * quote.price)
+        if days_to_buy(quote, to_buy) is not None:
+            days = round(days_to_buy(quote, to_buy), 1)
         if quote.bid and quote.ask:
             spread = percent((quote.ask - quote.bid) / ((quote.ask + quote.bid) / 2))
     signs = group.warnings()
     return (group.ticker or "", group.name, group.state, round(group.assets / MILLION, 1),
             None if market_cap is None else round(market_cap / MILLION, 1), None if quote is None else quote.price,
             price_to_book, price_after_losses, percent(bond_loss_share),
-            price_to_earnings, percent(m["return-on-assets"]), percent(m["return-on-tangible-equity"]),
+            price_to_earnings, percent(growth), percent(m["return-on-assets"]), percent(m["return-on-tangible-equity"]),
             percent(m["tangible-equity-ratio"]), percent(m["nonperforming"]), percent(m["reserves-to-noncurrent"]),
             percent(m["net-charge-offs"]), percent(m["cre-to-capital"]), percent(m["construction-to-capital"]),
-            percent(m["uninsured"]), percent(m["brokered"]), percent(m["loans-to-deposits"]), percent(m["efficiency"]),
+            percent(m["deposit-cost"]), percent(m["uninsured"]), percent(m["brokered"]), percent(m["loans-to-deposits"]), percent(m["efficiency"]),
             lisp_house_prices.rounded(group.house_price_change(1)), lisp_house_prices.rounded(group.house_price_change(2)),
             lisp_house_prices.rounded(group.house_price_change(3)),
             None if group.house_prices is None else lisp_house_prices.rounded(group.house_prices.forecast),
             "" if group.house_prices is None else group.house_prices.source,
             *mortgage_delinquency_cells(group.delinquency),
-            len(signs), ", ".join(signs), book_from, earnings_from, 1 if filer is not None and filer.cik is not None else 0,
-            dollar_volume, spread, "" if quote is None else quote.source, "" if quote is None else quote.last_trade or "",
+            len(signs), ", ".join(signs), book_from, earnings_from, growth_from, 1 if filer is not None and filer.cik is not None else 0,
+            dollar_volume, days, spread, "" if quote is None else quote.source, "" if quote is None else quote.last_trade or "",
             "" if quote is None else market_cap_check(market_cap, earnings, group.fmp_market_cap, quote.source),
             group.exchange or "", group.report_date.isoformat(),
             " ".join(str(c) for c in group.certs))
@@ -736,10 +887,10 @@ def match_tickers(groups, filers, bank_tickers, others=()):
     match_by_schwab_name(domestic, others)
 
 
-def screen_rows(groups, quotes, all_groups=False):
+def screen_rows(groups, quotes, all_groups=False, to_buy=DEFAULT_TO_BUY):
     """The screen's rows for the groups (with their tickers matched), with {ticker: Quote}: cheapest first by price
     to tangible book (those with none last, largest first). Those without a ticker only if all_groups."""
-    rows = [screen_row(group, quotes.get(group.ticker) if group.ticker else None)
+    rows = [screen_row(group, quotes.get(group.ticker) if group.ticker else None, to_buy)
             for group in groups if group.ticker is not None or all_groups]
     price_to_book = SCREEN_COLUMNS.index("price/tangible book")
     assets = SCREEN_COLUMNS.index("assets ($M)")
@@ -752,8 +903,8 @@ def banks_with_tickers(credentials_path, database_given, use_schwab, who):
     quotes: (groups, {ticker: Quote}). The quotes are Schwab's if use_schwab and Schwab answers, or else the database's last
     prices, or else FMP's."""
     groups = bank_groups(latest_call_reports(credentials_path, who))
-    filers = sec_filers(credentials_path, groups[0].report_date, who)
     database = lisp_financial_peers.locate_database(database_given, credentials_path)
+    filers = sec_filers(credentials_path, groups[0].report_date, who, lisp_financial_peers.read_splits(database, who))
     quotes, industries = database_quotes(database, who)
     bank_tickers = {t for t, industry in industries.items() if industry in BANK_INDUSTRIES}
     match_tickers(groups, filers, bank_tickers)
@@ -821,27 +972,29 @@ def give_local_figures(credentials_path, groups, house_database, who):
 
 
 def small_bank_screen(credentials_path, *options):
-    """(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states '("PA") :all #f :quotes #t :database path])
+    """(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states '("PA") :all #f :quotes #t :to-buy 1e5 :database path])
     -- the holding companies of small banks whose stock trades, beside the measures of their banks' soundness from
     the FDIC's latest Call Reports, cheapest first by price to tangible book: a table of ticker, name, state, assets
     and market cap ($ millions), price, price/tangible book, the same after the losses on bonds held to maturity and those
-    losses as a percent of the tangible book, price/earnings, return on assets and on tangible equity,
+    losses as a percent of the tangible book, price/earnings, the growth of tangible book value over a year (a share's, where the SEC has
+    the shares; book growth from says), return on assets and on tangible equity,
     tangible equity/assets, nonperforming loans, reserves/noncurrent loans, net charge-offs, commercial real estate
-    and construction loans as a percent of capital, uninsured and brokered deposits, loans/deposits, the efficiency
+    and construction loans as a percent of capital, deposit cost (interest paid over deposits), uninsured and brokered deposits, loans/deposits, the efficiency
     ratio (percents), what house prices where it lends (or has branches) have done over 1, 2 and 3 years and are forecast
     to do in the next (percents, weighted by deposits; see bank-house-prices), the percent of all mortgages there 30-89 and 90+ days late in the
     CFPB's latest month and the change in the 90+ percent over the year before (points, weighted the same way; see bank-mortgage-delinquency),
     the number of warning signs and their names, where the book value and the earnings are from, SEC (1 if the company
     files with the SEC, so that compare-companies and three-statement-model can read its statements; 0 for a bank
     that doesn't, found by the name Financial Modeling Prep or Schwab gives it), the dollars traded
-    a day and the bid-ask spread (from Schwab), where the price is from and the day of the last trade, a note if the market
+    a day, the days it would take to buy :to-buy dollars of the stock ($100,000 unless you say) by buying a fifth of what trades,
+    and the bid-ask spread (from Schwab), where the price is from and the day of the last trade, a note if the market
     value looks wrong (FMP's is far from it, or it is under twice the earnings), and the FDIC certificate numbers of the banks. :most-assets and
     :least-assets are the holding company's banks' assets in dollars; :states a state or list of them; :all #t keeps
     those with no ticker too. :quotes #f uses only the database's last prices (no Schwab). :database is the database
     (the one on Cloudflare, unless you give another) whose ticker_industry and stock_returns are used.
     :house-database is a house price database of your own, in place of the one on Cloudflare."""
     who = "small-bank-screen"
-    given = keyword_options(options, ("most-assets", "least-assets", "states", "all", "quotes", "database",
+    given = keyword_options(options, ("most-assets", "least-assets", "states", "all", "quotes", "to-buy", "database",
                                       "house-database"), who)
     most = float(given.get("most-assets", DEFAULT_MOST_ASSETS))
     least = float(given.get("least-assets", 0))
@@ -850,7 +1003,8 @@ def small_bank_screen(credentials_path, *options):
                                         given.get("quotes", True) not in (False, NIL), who)
     chosen = [g for g in groups if in_size(g, least, most, states)]
     give_local_figures(credentials_path, chosen, given.get("house-database"), who)
-    return table_from_tuples(screen_rows(chosen, quotes, given.get("all") not in (None, False, NIL)), SCREEN_COLUMNS)
+    rows = screen_rows(chosen, quotes, given.get("all") not in (None, False, NIL), float(given.get("to-buy", DEFAULT_TO_BUY)))
+    return table_from_tuples(rows, SCREEN_COLUMNS)
 
 
 # ---------------------------------------------------------------------------

@@ -24,12 +24,15 @@ each draws (the names below):
       relied on), or a change of auditor (item 4.01), in the last FILINGS_YEARS; or no 10-K or 10-Q in over STALE_REPORT_DAYS days
   A stock that no longer trades
 
-Banks, insurers and other financial companies are not judged by their debt (it is their raw material) or their cash flow.
+Banks, insurers and other financial companies are not judged by their debt (it is their raw material) or their cash flow. A bank is judged
+by the Call Reports its banks send the FDIC, and its holding company's reports to the Federal Reserve (lisp_company_brief_bank.py), whether or not
+it files with the SEC: the brief has a section on them, and the red flags have small-bank-screen's warning signs.
 """
 
 import datetime
 import textwrap
 
+import lisp_company_brief_bank
 import lisp_company_events
 import lisp_company_screen_fmp as screen_fmp
 import lisp_fmp
@@ -62,6 +65,7 @@ PENNY = 1.0                             # a price under this can be delisted by 
 RECENT_LISTING_YEARS = 2
 FILINGS_YEARS = 3
 STALE_REPORT_DAYS = 200                 # a company that files 10-Qs files one every quarter
+STALE_STATEMENTS = datetime.timedelta(days=400)     # FMP's statements of a company are not used if its latest are older than this
 
 FINANCIAL_SECTOR = "Financial Services"
 DOLLARS = "USD"
@@ -152,9 +156,20 @@ class Company:
         if not profiles:
             raise LispError("%s: FMP has no company %s" % (who, ticker))
         self.profile = profiles[0]
-        self.income = Quarters(ask("/stable/income-statement", period="quarter", limit=QUARTERS_READ))
-        self.cash_flow = Quarters(ask("/stable/cash-flow-statement", period="quarter", limit=QUARTERS_READ))
-        sheets = ask("/stable/balance-sheet-statement", period="quarter", limit=1)
+        self.old_statements = None                  # the day of the latest statements FMP has, if they are too old to use
+
+        def recent_statements(path, count):
+            """The latest quarterly statements, newest first; none if they stopped long ago (a company that left the SEC in 2009, say)."""
+            statements = ask(path, period="quarter", limit=count)
+            latest = day(statements[0].get("date")) if statements else None
+            if latest is not None and today - latest > STALE_STATEMENTS:
+                self.old_statements = latest
+                return []
+            return statements
+
+        self.income = Quarters(recent_statements("/stable/income-statement", QUARTERS_READ))
+        self.cash_flow = Quarters(recent_statements("/stable/cash-flow-statement", QUARTERS_READ))
+        sheets = recent_statements("/stable/balance-sheet-statement", 1)
         self.balance = sheets[0] if sheets else {}
         self.estimates = ask("/stable/analyst-estimates", period="annual", page=0, limit=10)
         self.grades = ask("/stable/grades")
@@ -166,6 +181,11 @@ class Company:
         self.insider_trades = ask("/stable/insider-trading/search", page=0, limit=INSIDER_TRADES_READ)
         self.splits = ask("/stable/splits")
         self.filings, self.filings_problem = self.read_filings(credentials_path, who)
+        self.bank = self.bank_problem = None        # (see read_bank)
+
+    def read_bank(self, credentials_path, who):
+        """If the company is a bank, find its banks' reports: a lisp_company_brief_bank.Bank, or a note of why they weren't found."""
+        self.bank, self.bank_problem = lisp_company_brief_bank.find_bank(credentials_path, self.ticker, self.profile, who)
 
     def read_filings(self, credentials_path, who):
         """The SEC's list of the company's recent filings (form, filing date, 8-K items), or a note of why there isn't one."""
@@ -254,6 +274,15 @@ class Company:
                 sellers.add(trade.get("reportingName"))
         return bought, len(buyers), sold, len(sellers)
 
+    def regular_report_days(self):
+        """The days it filed its annual and quarterly reports with the SEC."""
+        return [day(f["filing-date"]) for f in (self.filings or []) if f["form"] in REGULAR_REPORTS and day(f["filing-date"])]
+
+    @property
+    def reports_to_bank_regulators_only(self):
+        """Whether it is a bank with no annual or quarterly reports at the SEC."""
+        return self.bank is not None and not self.regular_report_days()
+
     def recent_filings(self, years):
         since = self.today - datetime.timedelta(days=round(years * 365.25))
         return [f for f in (self.filings or []) if day(f["filing-date"]) and day(f["filing-date"]) >= since]
@@ -341,10 +370,12 @@ def red_flags(company):
         if filing["form"].startswith("8-K") and AUDITOR_ITEM in items:
             flags.append("It changed its auditor (an 8-K, item 4.01, on %s): read the 8-K, since a change sometimes follows a "
                          "disagreement." % filing["filing-date"])
-    if c.filings is not None:
-        reports = [day(f["filing-date"]) for f in c.filings if f["form"] in REGULAR_REPORTS and day(f["filing-date"])]
+    if c.filings is not None and not c.reports_to_bank_regulators_only:
+        reports = c.regular_report_days()
         if not reports or c.today - max(reports) > datetime.timedelta(days=STALE_REPORT_DAYS):
             flags.append("It hasn't filed a 10-K or 10-Q with the SEC since %s." % (max(reports).isoformat() if reports else "its list began"))
+    if c.bank is not None:
+        flags += lisp_company_brief_bank.bank_red_flags(c.bank, loss_told=net_income is not None and net_income < 0)
     return flags
 
 
@@ -409,6 +440,14 @@ def brief_lines(c, flags, found=None):
                                % (money(c.cash), money(c.debt), money(number(c.balance, "totalStockholdersEquity")))))
         lines.append("")
 
+    if c.old_statements is not None and not income.last_four:
+        lines += [paragraph("(The latest statements FMP has of it are of %s, so they aren't used.)" % c.old_statements.isoformat()), ""]
+    if c.bank is not None:
+        title, paragraphs = lisp_company_brief_bank.bank_lines(c.bank)
+        lines += [title, *(paragraph(text) for text in paragraphs), ""]
+    elif c.bank_problem:
+        lines += ["Its banks", paragraph("(Their Call Reports weren't found: %s.)" % c.bank_problem), ""]
+
     lines.append("What it is priced at")
     parts = []
     net_income = income.total("netIncome")
@@ -424,7 +463,12 @@ def brief_lines(c, flags, found=None):
     dividend = number(p, "lastDividend")
     if dividend and c.price:
         parts.append("a dividend of %s a year" % percent(dividend / c.price, 1))
-    lines += [paragraph(("; ".join(parts) + ".") if parts else "Nothing to price it by: it has no earnings, or they aren't in dollars."), ""]
+    if c.bank is not None:
+        parts = lisp_company_brief_bank.price_parts(c.bank, net_income is not None) + parts
+    lines.append(paragraph(("; ".join(parts) + ".") if parts else "Nothing to price it by: it has no earnings, or they aren't in dollars."))
+    if c.bank is not None and lisp_company_brief_bank.price_doubt(c.bank):
+        lines.append(paragraph("(Careful: %s.)" % lisp_company_brief_bank.price_doubt(c.bank)))
+    lines.append("")
 
     lines.append("Analysts")
     ratings = lisp_fmp.rating_counts(c.grades, c.today)
@@ -468,10 +512,15 @@ def brief_lines(c, flags, found=None):
     lines.append("Red flags" if flags else "Red flags: none found")
     for flag in flags:
         lines.append(textwrap.fill(flag, WRAP_WIDTH, initial_indent="  - ", subsequent_indent="    "))
-    if c.filings_problem:
+    if c.reports_to_bank_regulators_only:
+        lines.append(paragraph("(It files no annual or quarterly reports with the SEC, so there were none to check: it reports to its bank regulators.)"))
+    elif c.filings_problem:
         lines.append(paragraph("(The SEC's filings weren't checked: %s.)" % c.filings_problem))
-    lines.append(paragraph("A red flag is a reason to look harder, not a verdict. Read the latest 10-K's risk factors (sec-filing-text) "
-                           "before buying."))
+    if c.reports_to_bank_regulators_only:
+        to_read = "Read its banks' Call Reports (fdic-financials) and the annual report it sends its stockholders"
+    else:
+        to_read = "Read the latest 10-K's risk factors (sec-filing-text)"
+    lines.append(paragraph("A red flag is a reason to look harder, not a verdict. %s before buying." % to_read))
     return lines
 
 
@@ -481,9 +530,12 @@ def company_brief(credentials_path, ticker):
     quarters (revenue and its growth, margins, net income, cash flow, pay in stock, dividends and buybacks, cash and debt), what it is
     priced at (on its earnings, next year's estimate, and EBITDA), what analysts say (how many follow it, their ratings and price target,
     its next earnings report, and how often it beat the estimate), what its insiders bought and sold, and the red flags found, each with
-    why it matters (company-red-flags lists them). It also lists what has happened around the company: actions by its regulators, the headlines of its press releases, its 8-Ks by item, and the news (company-events gives these as a table). From Financial Modeling Prep (an "fmp_api_key") and the SEC's list of filings, and the free lists and feeds of the regulators and news sources."""
+    why it matters (company-red-flags lists them). For a bank there is a section from its Call Reports to the FDIC and its holding company's
+    reports to the Federal Reserve, with its price to tangible book value and the warning signs of small-bank-screen, whether or not it files
+    with the SEC. It also lists what has happened around the company: actions by its regulators, the headlines of its press releases, its 8-Ks by item, and the news (company-events gives these as a table). From Financial Modeling Prep (an "fmp_api_key") and the SEC's list of filings, and the free lists and feeds of the regulators and news sources."""
     who = "company-brief"
     company = Company(credentials_path, ticker, who, today())
+    company.read_bank(credentials_path, who)
     print("\n".join(brief_lines(company, red_flags(company), events_of(company, credentials_path, who))))
     return NIL
 
@@ -506,9 +558,10 @@ def company_events(credentials_path, ticker):
 
 def company_red_flags(credentials_path, ticker):
     """(company-red-flags creds ticker) -- the red flags company-brief finds, a list of text, each saying what was found and why it may
-    matter; '() if none. To check several stocks: (map (lambda (t) (cons t (company-red-flags creds t))) '("HFFG" "SFM"))."""
+    matter; '() if none. A bank's have the warning signs of its Call Reports too. To check several stocks: (map (lambda (t) (cons t (company-red-flags creds t))) '("HFFG" "SFM"))."""
     who = "company-red-flags"
     company = Company(credentials_path, ticker, who, today())
+    company.read_bank(credentials_path, who)
     return list_to_pairs([LispString(flag) for flag in red_flags(company)])
 
 

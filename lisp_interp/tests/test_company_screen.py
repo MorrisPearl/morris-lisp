@@ -148,6 +148,26 @@ class TestTheNumbers(ScreenTestCase):
             self.assertTrue(math.isnan(row[column]), column)
         self.assertAlmostEqual(row["return on equity %"], 10.0)
 
+    def test_a_banks_tangible_book_value(self):
+        """The bank has $400 million of equity, and is priced at $1 billion. It gives its goodwill only at the end of the year."""
+        bank = COMPANIES["BNK"][0]
+        self.assertAlmostEqual(self.rows()["BNK"]["price/tangible book"], 2.5)                  # (no goodwill at the SEC: as its book value)
+        balance_frame("Goodwill", 90 * M, bank, self.frames, "CY2025Q4I", "2025-12-31")
+        balance_frame("IntangibleAssetsNetExcludingGoodwill", 10 * M, bank, self.frames)
+        balance_frame("PreferredStockValue", 50 * M, bank, self.frames)
+        row = self.rows()["BNK"]
+        self.assertAlmostEqual(row["price/tangible book"], 1000 / (400 - 90 - 10 - 50))
+        self.assertAlmostEqual(row["price/book"], 2.5)
+        balance_frame("IntangibleAssetsNetIncludingGoodwill", 150 * M, bank, self.frames)       # (all of them as one amount, a larger one)
+        self.assertAlmostEqual(self.rows()["BNK"]["price/tangible book"], 1000 / (400 - 150 - 50))
+        self.assertTrue(math.isnan(self.rows()["W1"]["price/tangible book"]))                   # (only for banks)
+
+    def test_a_banks_value_is_by_its_tangible_book_value(self):
+        company = types.SimpleNamespace(trusted_income=40 * M, market_value=1000 * M, financial=True, equity=400 * M, tangible_book=250 * M)
+        self.assertEqual(screen.Company.value_measures(company), [0.04, 0.25])
+        company.tangible_book = None                                                            # (an insurer)
+        self.assertEqual(screen.Company.value_measures(company), [0.04, 0.4])
+
     def test_a_stock_schwab_doesnt_know_is_left_out(self):
         self.assertNotIn("GONE", self.rows())
 

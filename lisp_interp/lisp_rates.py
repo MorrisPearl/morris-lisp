@@ -20,7 +20,7 @@ Treasury's is the one to use):
   simulate-rate-factors,                      what they are made of: the model's
   rate-curve-on-date, curve-par-yield         two random factors, the curve they
                                               bend on a date, a curve's par yields
-  path-present-values, price-callable-bond    values on the paths
+  path-present-values                         values on the paths
 
 Bonds the company may call on many dates, on a tree of rates:
   callable-bond-value, callable-bond-oas      what one is worth at a spread, and the
@@ -59,7 +59,6 @@ try:
     from term_structure_model import calibrate_to_note_options as _calibrate_to_note_options
     from term_structure_model import calibrate_rate_model as _calibrate_rate_model
     from term_structure_model import simulate_mortgage_rate_paths as _simulate_mortgage_rate_paths
-    from term_structure_model import price_callable_bond_mc as _price_callable_bond
     from term_structure_model import note_option_comparison as _note_option_comparison
     from term_structure_model import simulate_rate_paths as _simulate_rate_paths
     from callable_bond import callable_bond_value as _callable_bond_value
@@ -445,34 +444,6 @@ def simulate_mortgage_rate_paths_fn(forward_rates, sigma1, sigma2, horizon_years
                           _lisp_paths(yield_paths), _lisp_paths(mortgage_paths)])
 
 
-def price_callable_bond_fn(forward_rates, sigma1, sigma2, years, coupon, call_years, call_price, oas, *options):
-    """(price-callable-bond forward-rates sigma1 sigma2 years coupon call-years call-price oas
-      [:a :b :n-paths :seed]) -> number
-
-    The price, per 100 of face, of a bond of `years` paying `coupon` (a decimal,
-    every six months) that its issuer may call at call-price at call-years, on
-    the short-rate paths of simulate-rate-paths with an option-adjusted spread
-    of oas (a decimal) added to every rate. On each path the issuer calls if the
-    bond's remaining payments are worth more than call-price then, so the
-    holder gets the smaller of the two. :n-paths (2000), :seed (123).
-
-    SIMPLIFICATIONS: one call date, not every coupon date after it; and the
-    issuer decides on each path knowing that path's later rates, which makes
-    the call worth a little more than it is. See
-    term_structure_model.price_callable_bond_mc(). No network access."""
-    who = "price-callable-bond"
-    _check_term_structure(who)
-    chosen = keyword_options(options, ["a", "b", "n-paths", "seed"], who)
-    conversions = {"a": float, "b": float, "n-paths": int, "seed": int}
-    keywords = {name.replace("-", "_"): conversions[name](value) for name, value in chosen.items()}
-    try:
-        return float(_price_callable_bond(_forward_rates_list(forward_rates, who), float(sigma1), float(sigma2),
-                                          float(years), float(coupon), float(call_years), float(call_price), float(oas),
-                                          **keywords))
-    except ValueError as e:
-        raise LispError("%s: %s" % (who, e))
-
-
 def _callable_bond(model_function, forward_rates, flows, call_years, call_price, spread_or_price, options, who):
     """The model's callable_bond_value or callable_bond_oas, for a builtin's arguments."""
     _check_term_structure(who)
@@ -638,7 +609,6 @@ BUILTINS = {
     "simulate-rate-paths": simulate_rate_paths_fn,
     "simulate-rate-factors": simulate_rate_factors_fn,
     "simulate-mortgage-rate-paths": simulate_mortgage_rate_paths_fn,
-    "price-callable-bond": price_callable_bond_fn,
     "callable-bond-value": callable_bond_value_fn,
     "callable-bond-oas": callable_bond_oas_fn,
     "rate-curve-on-date": rate_curve_on_date_fn,

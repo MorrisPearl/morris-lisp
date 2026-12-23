@@ -413,7 +413,8 @@ def fdic_fields(credentials_path, dataset, search=NIL):
 SAME_WORDS = {"BANCORP": "BCORP", "BANCORPORATION": "BCORP", "FINANCIAL": "FINL", "SERVICES": "SVC", "SVCS": "SVC",
               "BANCSHARES": "BSHRS", "BANKSHARES": "BKSHRS", "NATIONAL": "NATL", "HOLDINGS": "HLDGS",
               "HOLDING": "HLDG", "BANK": "BK", "BANKING": "BKG", "CORPORATION": "CORP", "COMPANY": "CO",
-              "SYSTEMS": "SYS", "SYSTEM": "SYS", "GROUP": "GRP", "INCORPORATED": "INC"}
+              "SYSTEMS": "SYS", "SYSTEM": "SYS", "GROUP": "GRP", "INCORPORATED": "INC",
+              "SAVINGS": "SVG", "SVGS": "SVG", "INSTITUTION": "INST", "INSTN": "INST"}
 EMPTY_WORDS = {"THE", "INC", "CORP", "CO", "LTD", "PLC", "AND", "OF", "NEW", "NA"}
 STATE_SUFFIX = re.compile(r"\s*[/\\][A-Z]{2,3}[/\\]?\s*$")           # (the SEC's /DE/, \DE\, /MN at the end of a name)
 
@@ -621,6 +622,16 @@ class LoanBook:
         return "; ".join("%s (%d)" % (name, cert) for cert, name in self.banks)
 
 
+def risk_based_capital(report):
+    """A bank's total risk-based capital in a Call Report, in thousands of dollars, or None. A bank with under $10 billion of assets may
+    choose a simpler rule (the community bank leverage ratio) and not work it out: nearly half of all banks do, and their reports have 0.
+    For them it is tier 1 capital and the whole allowance for loan losses, which is what bank examiners use in its place, and within
+    a few percent of it for the banks that report both."""
+    if report.get("RBC") or not report.get("RBCT1"):
+        return report.get("RBC")
+    return report["RBCT1"] + (report.get("LNATRES") or 0)
+
+
 def loan_book(credentials_path, banks, who):
     """The LoanBook of these banks [(certificate number, name)]: every one of their Call Reports, added up date by date."""
     fields = sorted({f for t in LOAN_TYPES for f in t[2:5]} | set(TOTAL_FIELDS.values()) | set(CAPITAL_FIELDS.values())
@@ -638,6 +649,7 @@ def loan_book(credentials_path, banks, who):
             date = str(record["REPDTE"])
             if int(date[:4]) < FIRST_YEAR - 2:
                 continue
+            record = dict(record, RBC=risk_based_capital(record))
             added = reports.setdefault(date, {})
             for field in fields:
                 if record.get(field) is not None:

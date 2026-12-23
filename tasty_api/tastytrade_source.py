@@ -285,20 +285,35 @@ def _option_type_label(option_type) -> str:
     return "Call" if str(val).upper().startswith("C") else "Put"
 
 
-class TastytradeOptionsFetchWorker(QThread):
+SDK_CHANGED_NOTE = (
+    "\n\nIf this looks like a missing/renamed attribute, the 'tastytrade' SDK may have changed its "
+    "data model since this app was written."
+)
+SYMBOLS_PER_REQUEST = 100               # how many symbols are asked for in one market-data request
+
+
+def nearest_strikes(options, price, strikes):
+    """The options at the `strikes` strikes nearest the underlying's price (a call and a put at each); the first of
+    them if the price isn't known."""
+    count = 2 * strikes
+    if price is None:
+        return options[:count]
+    return sorted(options, key=lambda o: abs(float(o.strike_price or 0) - price))[:count]
+
+
+class FetchWorker(QThread):
+    """What every fetch from tastytrade has in common: it runs off the GUI thread, says how it is getting on (progress),
+    and ends with a DataFrame (finished_ok) or what went wrong (failed). A kind of fetch defines _fetch_async."""
+
     progress = pyqtSignal(str)
     finished_ok = pyqtSignal(object)
     failed = pyqtSignal(str)
+    greeks_timeout = 25.0               # seconds to wait for the Greeks to be streamed
+    failure_note = SDK_CHANGED_NOTE     # said after an error that isn't about the credentials
 
-    def __init__(self, credentials_path: str, product: str = "CL", n_months: int = 12,
-                 max_strikes_per_expiration: int = 15, greeks_timeout: float = 25.0, parent=None):
+    def __init__(self, credentials_path: str, parent=None):
         super().__init__(parent)
-        assert product in PRODUCTS, f"Unknown product {product!r}"
         self.credentials_path = credentials_path
-        self.product = product
-        self.n_months = n_months
-        self.max_strikes_per_expiration = max_strikes_per_expiration
-        self.greeks_timeout = greeks_timeout
         self._cancel = False
 
     def cancel(self):
@@ -312,21 +327,82 @@ class TastytradeOptionsFetchWorker(QThread):
             )
             return
         try:
-            df = asyncio.run(self._fetch_async())
-            self.finished_ok.emit(df)
+            self.finished_ok.emit(asyncio.run(self._fetch_async()))
         except CredentialsError as e:
             self.failed.emit(str(e))
         except Exception as e:
-            self.failed.emit(
-                f"tastytrade fetch failed: {e}\n\n"
-                "If this looks like a missing/renamed attribute, the "
-                "'tastytrade' SDK may have changed its data model since "
-                "this app was written."
-            )
+            self.failed.emit(f"tastytrade fetch failed: {e}{self.failure_note}")
 
     async def _fetch_async(self) -> pd.DataFrame:
+        raise NotImplementedError
+
+    def _connect(self):
         self.progress.emit("Authenticating with tastytrade...")
-        session = make_session(self.credentials_path)
+        return make_session(self.credentials_path)
+
+    async def _market_data(self, session, kind: str, symbols: list) -> dict:
+        """The market data of the symbols, {symbol: data}, asked for some at a time. kind is get_market_data_by_type's
+        name for them: options, future_options."""
+        found = []
+        for i in range(0, len(symbols), SYMBOLS_PER_REQUEST):
+            found.extend(await _maybe_await(get_market_data_by_type(session, **{kind: symbols[i:i + SYMBOLS_PER_REQUEST]})))
+        return {md.symbol: md for md in found}
+
+    async def _greeks(self, session, options: list) -> dict:
+        """The Greeks (which have the implied volatility) of the options, {streamer symbol: Greeks}: those that arrive
+        in greeks_timeout seconds. Only the streamer has them, not the REST market data."""
+        symbols = [o.streamer_symbol for o in options if o.streamer_symbol]
+        self.progress.emit(
+            f"Streaming implied volatility for {len(symbols)} contract(s) (up to {self.greeks_timeout:.0f}s)..."
+        )
+        collected: dict = {}
+        if not symbols:
+            return collected
+
+        async def _listen():
+            async with DXLinkStreamer(session) as streamer:
+                await _maybe_await(streamer.subscribe(Greeks, symbols))
+                async for event in streamer.listen(Greeks):
+                    collected[event.event_symbol] = event
+                    if self._cancel or len(collected) >= len(symbols):
+                        break
+
+        try:
+            await asyncio.wait_for(_listen(), timeout=self.greeks_timeout)
+        except asyncio.TimeoutError:
+            self.progress.emit(
+                f"Implied volatility stream timed out — got {len(collected)}/{len(symbols)} "
+                "(illiquid strikes may not publish greeks, and outside market hours the stream may not "
+                "publish at all; the prices are from the REST snapshot)."
+            )
+        except Exception as e:
+            self.progress.emit(
+                f"Implied volatility stream error ({e}). Continuing without IV for "
+                "this refresh — the installed tastytrade SDK's streaming API may not "
+                "match what this app expects."
+            )
+        return collected
+
+    def _done(self, rows: list, columns: list) -> pd.DataFrame:
+        """The table of the options' rows, having said how many there are."""
+        df = pd.DataFrame(rows, columns=columns)
+        n_with_iv = int(df["Implied Volatility"].notna().sum()) if not df.empty else 0
+        self.progress.emit(f"Done. {len(df)} option contract(s), {n_with_iv} with implied volatility.")
+        return df
+
+
+class TastytradeOptionsFetchWorker(FetchWorker):
+    def __init__(self, credentials_path: str, product: str = "CL", n_months: int = 12,
+                 max_strikes_per_expiration: int = 15, greeks_timeout: float = 25.0, parent=None):
+        super().__init__(credentials_path, parent)
+        assert product in PRODUCTS, f"Unknown product {product!r}"
+        self.product = product
+        self.n_months = n_months
+        self.max_strikes_per_expiration = max_strikes_per_expiration
+        self.greeks_timeout = greeks_timeout
+
+    async def _fetch_async(self) -> pd.DataFrame:
+        session = self._connect()
 
         root = PRODUCTS[self.product]["root"]
         self.progress.emit(f"Fetching {root} futures-option chain...")
@@ -368,40 +444,20 @@ class TastytradeOptionsFetchWorker(QThread):
 
         filtered_options = []
         for (underlying, _exp), opts in grouped.items():
-            ref_price = future_price.get(underlying)
-            if ref_price is not None:
-                opts_sorted = sorted(
-                    opts,
-                    key=lambda o: abs(float(getattr(o, "strike_price", 0) or 0) - ref_price),
-                )
-                filtered_options.extend(opts_sorted[: self.max_strikes_per_expiration * 2])
-            else:
-                filtered_options.extend(opts[: self.max_strikes_per_expiration * 2])
+            filtered_options.extend(nearest_strikes(opts, future_price.get(underlying), self.max_strikes_per_expiration))
 
         if self._cancel:
             return pd.DataFrame(columns=COLUMNS)
 
-        # --- option last/close prices (chunked REST calls) ---
-        option_symbols = [s for s in (getattr(o, "symbol", None) for o in filtered_options) if s]
+        # --- option last/close prices ---
+        option_symbols = [o.symbol for o in filtered_options if o.symbol]
         self.progress.emit(f"Fetching prices for {len(option_symbols)} option contract(s)...")
-        option_md = []
-        for i in range(0, len(option_symbols), 100):
-            chunk = option_symbols[i:i + 100]
-            option_md.extend(await _maybe_await(get_market_data_by_type(session, future_options=chunk)))
-        option_price = {md.symbol: _pick_price(md) for md in option_md}
-        option_volume = {md.symbol: getattr(md, "volume", None) for md in option_md}
-        option_oi = {md.symbol: getattr(md, "open_interest", None) for md in option_md}
+        md_by_symbol = await self._market_data(session, "future_options", option_symbols)
 
         if self._cancel:
             return pd.DataFrame(columns=COLUMNS)
 
-        # --- implied volatility via streamed Greeks ---
-        streamer_symbols = [s for s in (getattr(o, "streamer_symbol", None) for o in filtered_options) if s]
-        self.progress.emit(
-            f"Streaming implied volatility for {len(streamer_symbols)} contract(s) "
-            f"(up to {self.greeks_timeout:.0f}s)..."
-        )
-        greeks_by_symbol = await self._collect_greeks(session, streamer_symbols)
+        greeks_by_symbol = await self._greeks(session, filtered_options)
 
         # --- assemble rows ---
         rows = []
@@ -416,6 +472,7 @@ class TastytradeOptionsFetchWorker(QThread):
             delivery = parse_delivery_month(underlying)
             greeks = greeks_by_symbol.get(streamer_symbol)
             iv = getattr(greeks, "volatility", None) if greeks is not None else None
+            md = md_by_symbol.get(symbol)
 
             rows.append({
                 "Symbol": symbol,
@@ -425,47 +482,16 @@ class TastytradeOptionsFetchWorker(QThread):
                 "Expiration Date": exp_date.isoformat() if hasattr(exp_date, "isoformat") else exp_date,
                 "Delivery Month": delivery.strftime("%b %Y") if delivery else None,
                 "Underlying Future": underlying.lstrip("/"),
-                "Last Price": option_price.get(symbol),
+                "Last Price": _pick_price(md) if md is not None else None,
                 "Implied Volatility": float(iv) if iv is not None else None,
-                "Volume": option_volume.get(symbol),
-                "Open Interest": option_oi.get(symbol),
+                "Volume": getattr(md, "volume", None),
+                "Open Interest": getattr(md, "open_interest", None),
             })
 
-        df = pd.DataFrame(rows, columns=COLUMNS)
-        n_with_iv = int(df["Implied Volatility"].notna().sum()) if not df.empty else 0
-        self.progress.emit(f"Done. {len(df)} option contract(s), {n_with_iv} with implied volatility.")
-        return df
-
-    async def _collect_greeks(self, session, streamer_symbols: list) -> dict:
-        collected: dict = {}
-        if not streamer_symbols:
-            return collected
-
-        async def _listen():
-            async with DXLinkStreamer(session) as streamer:
-                await _maybe_await(streamer.subscribe(Greeks, streamer_symbols))
-                async for event in streamer.listen(Greeks):
-                    collected[event.event_symbol] = event
-                    if self._cancel or len(collected) >= len(streamer_symbols):
-                        break
-
-        try:
-            await asyncio.wait_for(_listen(), timeout=self.greeks_timeout)
-        except asyncio.TimeoutError:
-            self.progress.emit(
-                f"Implied volatility stream timed out — got {len(collected)}/"
-                f"{len(streamer_symbols)} (illiquid strikes may not publish greeks)."
-            )
-        except Exception as e:
-            self.progress.emit(
-                f"Implied volatility stream error ({e}). Continuing without IV for "
-                "this refresh — the installed tastytrade SDK's streaming API may not "
-                "match what this app expects."
-            )
-        return collected
+        return self._done(rows, COLUMNS)
 
 
-class TastytradeFuturesCurveWorker(QThread):
+class TastytradeFuturesCurveWorker(FetchWorker):
     """Fetches last price for each upcoming contract month of the
     selected product directly from tastytrade (used by the Relative
     Value tab). Guessed contract-month symbols that don't actually exist
@@ -474,39 +500,16 @@ class TastytradeFuturesCurveWorker(QThread):
     skipped — this is a single bulk REST call, so guessing extra months
     costs effectively nothing."""
 
-    progress = pyqtSignal(str)
-    finished_ok = pyqtSignal(object)
-    failed = pyqtSignal(str)
+    failure_note = ""
 
     def __init__(self, credentials_path: str, product: str = "CL", n_months: int = 18, parent=None):
-        super().__init__(parent)
+        super().__init__(credentials_path, parent)
         assert product in PRODUCTS, f"Unknown product {product!r}"
-        self.credentials_path = credentials_path
         self.product = product
         self.n_months = n_months
-        self._cancel = False
-
-    def cancel(self):
-        self._cancel = True
-
-    def run(self):
-        if not TASTYTRADE_AVAILABLE:
-            self.failed.emit(
-                "The 'tastytrade' package is not installed.\n"
-                "Install dependencies with:  pip install -r requirements.txt"
-            )
-            return
-        try:
-            df = asyncio.run(self._fetch_async())
-            self.finished_ok.emit(df)
-        except CredentialsError as e:
-            self.failed.emit(str(e))
-        except Exception as e:
-            self.failed.emit(f"tastytrade fetch failed: {e}")
 
     async def _fetch_async(self) -> pd.DataFrame:
-        self.progress.emit("Authenticating with tastytrade...")
-        session = make_session(self.credentials_path)
+        session = self._connect()
 
         root = PRODUCTS[self.product]["root"]
         today = dt.date.today()

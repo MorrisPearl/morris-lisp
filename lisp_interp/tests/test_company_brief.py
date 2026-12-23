@@ -2,6 +2,7 @@
 
 It is December 15, 2026. GOOD is a steady company with nothing wrong; BAD has every red flag the checks look for; LOSS loses money and is
 running out of cash; and RICH earns money that doesn't come in as cash. Each company's answers are made from a few numbers (see company).
+BANK, a small bank that doesn't file with the SEC, has no statements at FMP, only a profile; its Call Report is report_of_the_bank's.
 """
 
 import datetime
@@ -9,8 +10,12 @@ import io
 
 from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
 
+import lisp_bank_screen
 import lisp_company_brief as brief
+import lisp_company_brief_bank as brief_bank
 import lisp_company_events
+import lisp_fdic_facts
+import lisp_fed_holding
 import lisp_fmp
 import lisp_sec_filings
 from lisp_core import LispError
@@ -75,6 +80,22 @@ COMPANIES["BAD"]["/stable/insider-trading/search"] = [
     {"transactionDate": "2026-10-01", "transactionType": "S-Sale", "securitiesTransacted": 1_000_000, "price": 0.6, "reportingName": "Officer"},
     {"transactionDate": "2025-01-01", "transactionType": "P-Purchase", "securitiesTransacted": 1000, "price": 1.0, "reportingName": "Old"}]
 COMPANIES["BAD"]["/stable/splits"] = [{"date": "2026-03-01", "numerator": 1, "denominator": 20}]
+
+COMPANIES["BANK"] = {"/stable/profile": [{"companyName": "Small Town Bancorp, Inc.", "price": 20.0, "marketCap": 60 * M, "averageVolume": 100,
+                                          "sector": "Financial Services", "industry": "Banks - Regional", "country": "US", "state": "PA", "cik": None}]}
+
+
+def report_of_the_bank(**amounts):
+    """The Call Report of BANK's one bank, in thousands of dollars: $500 million of assets, and nothing wrong with it unless amounts say."""
+    report = {"CERT": 77, "NAME": "Small Town Bank", "CITY": "Town", "STALP": "PA", "NAMEHCR": "SMALL TOWN BCORP INC", "RSSDHCR": "900",
+              "STALPHCR": "PA", "REPDTE": "20260930", "ASSET": 500000, "EQ": 50000, "INTAN": 0, "INTANGW": 0, "INTANMSR": 0, "LNLSGR": 300000, "LNATRES": 3000, "NCLNLS": 1500,
+              "ORE": 0, "DEP": 400000, "DEPUNINS": 80000, "BRO": 0, "RBC": 55000, "LNRECONS": 10000, "LNREMULT": 20000, "LNRENROT": 50000,
+              "LNCOMRE": 0, "SCHA": 0, "SCHF": 0,
+              lisp_bank_screen.FOUR_QUARTERS: {"NTLNLS": 300, "NETINC": 5000, "NIM": 16000, "NONII": 4000, "NONIX": 12000, "EDEP": 6000},
+              lisp_bank_screen.YEAR_BEFORE: {"EQ": 46000, "INTAN": 0, "DEP": 380000}}
+    report.update(amounts)
+    return report
+
 
 FILINGS = {
     "GOOD": [("10-Q", "2026-11-05", ""), ("8-K", "2026-11-05", "2.02,9.01"), ("10-K", "2026-02-20", "")],
@@ -186,6 +207,152 @@ class TestTheBrief(BriefTestCase):
             with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
                 self.run_lisp('(company-brief "creds.json" "GOOD")')
             self.assertIn("no price target was set in the last year; the consensus of all their targets", " ".join(out.getvalue().split()))
+
+
+class BankBriefTestCase(BriefTestCase):
+    """BANK, with its bank's Call Report as each test wants it."""
+
+    def setUp(self):
+        super().setUp()
+        self.schwab_shares = 3 * M
+        self.groups = []
+        for target, name, fake in (
+                (lisp_fdic_facts, "bank_groups_with_tickers", lambda credentials_path, who: self.groups),
+                (lisp_fdic_facts, "banks_of", self.no_bank),
+                (lisp_bank_screen, "give_local_figures", lambda credentials_path, groups, house_database, who: None),
+                (lisp_bank_screen, "schwab_quotes", lambda credentials_path, tickers, who:
+                 {ticker: lisp_bank_screen.Quote(20.0, shares=self.schwab_shares) for ticker in tickers})):
+            patcher = mock.patch.object(target, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def no_bank(self, credentials_path, company, who):
+        raise LispError("%s: the FDIC has no one bank for %s" % (who, company))
+
+    def bank(self, ticker="BANK", **amounts):
+        """The bank's group, the only one there is."""
+        group = lisp_bank_screen.BankGroup([report_of_the_bank(**amounts)])
+        group.ticker = ticker
+        self.groups[:] = [group]
+        return group
+
+    def brief(self, ticker="BANK"):
+        """What company-brief prints, as one line."""
+        self.asking = ticker
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.run_lisp('(company-brief "creds.json" "%s")' % ticker)
+        return " ".join(out.getvalue().split())
+
+
+class TestABanksBrief(BankBriefTestCase):
+
+    def test_a_bank_that_doesnt_file_with_the_sec_has_its_call_reports_figures(self):
+        self.bank()
+        text = self.brief()
+        self.assertIn("SMALL TOWN BCORP INC, PA: 1 bank (FDIC certificate 77), with $500 million of assets, $300 million of loans, and $400 million "
+                      "of deposits.", text)
+        self.assertIn("Earnings: $5.0 million over four quarters (FDIC banks), 10.0% of its tangible equity. The banking alone: a return of 1.00% on "
+                      "assets, costs of 60% of revenue, and 1.54% paid on deposits.", text)
+        self.assertIn("Capital: tangible equity is 10.0% of tangible assets. Tangible book value grew 8.7% in a year (all shares, FDIC banks).", text)
+        self.assertIn("The allowance for losses is 200% of the noncurrent loans. Commercial real estate is 145% of capital, and construction 18%.", text)
+        self.assertIn("Deposits: loans are 75% of them; 20% are uninsured (an estimate), and 0.0% are brokered.", text)
+        self.assertIn("What it is priced at 1.20 times its tangible book value (FDIC banks: $50 million); 12.0 times the earnings of four quarters (FDIC "
+                      "banks: $5.0 million).", text)
+        self.assertIn("It files no annual or quarterly reports with the SEC", text)
+        self.assertIn("Read its banks' Call Reports", text)
+        self.assertNotIn("Careful", text)
+        self.assertNotIn("Losses on bonds", text)
+
+    def test_the_holding_companys_figures_where_the_fed_has_them(self):
+        june = datetime.date(2026, 6, 30)
+        self.bank().fed = lisp_fed_holding.HoldingCompany({
+            june: (2 * M, 40 * M, 0.0), datetime.date(2025, 12, 31): (3.5 * M, 38 * M, 0.0), datetime.date(2025, 6, 30): (1.5 * M, 36 * M, 0.0)})
+        text = self.brief()
+        self.assertIn("1.50 times its tangible book value (Fed holding company: $40 million); 15.0 times the earnings of four quarters (Fed holding "
+                      "company, to 2026-06-30: $4.0 million)", text)
+
+    def test_losses_on_bonds_and_where_it_lends(self):
+        group = self.bank(SCHA=100000, SCHF=90000)              # a loss of 10 million, 7.9 after tax, on a book of 50
+        group.house_prices = mock.Mock(changes={1: -2.5, 2: 0.0, 3: 0.0})
+        group.delinquency = mock.Mock(late_90=1.25)
+        text = self.brief()
+        self.assertIn("Losses on bonds held to maturity, after tax, are 15.8% of it", text)
+        self.assertIn("1.43 times what is left of it after the losses on bonds held to maturity", text)
+        self.assertIn("Where it lends: house prices fell 2.5% in a year, and 1.2% of all mortgages are 90 or more days late.", text)
+
+    def test_a_wrong_number_of_shares_is_doubted(self):
+        self.schwab_shares = 1 * M
+        self.bank()
+        self.assertIn("Careful: FMP has its market value as $60 million, but Schwab's price and shares make it $20 million", self.brief())
+        self.schwab_shares = 3 * M
+        self.bank(**{lisp_bank_screen.FOUR_QUARTERS: {"NTLNLS": 0, "NETINC": 40000, "NIM": 60000, "NONII": 0, "NONIX": 10000, "EDEP": 0}})
+        self.assertIn("Careful: at under 2 times its earnings, it may have another class of shares that isn't counted", self.brief())
+
+    def test_the_bank_is_found_by_the_name_and_state_fmp_has(self):
+        self.bank(ticker=None)
+        self.assertIn("FDIC certificate 77", self.brief())
+        self.bank(ticker=None, STALPHCR="OH")                   # (another of the name, in another state)
+        self.assertIn("(Their Call Reports weren't found: the FDIC has no one bank for BANK.)", self.brief())
+
+    def test_statements_of_years_ago_arent_used(self):
+        self.bank()
+        old = [dict(quarter, date=str(int(quarter["date"][:4]) - 17) + quarter["date"][4:]) for quarter in COMPANIES["LOSS"]["/stable/income-statement"]]
+        with mock.patch.dict(COMPANIES["BANK"], {"/stable/income-statement": old}):
+            text = self.brief()
+            self.assertFalse([flag for flag in self.flags("BANK") if "It lost" in flag])
+        self.assertIn("The latest statements FMP has of it are of 2009-09-30, so they aren't used.", text)
+        self.assertIn("12.0 times the earnings of four quarters (FDIC banks", text)
+
+    def test_other_companies_have_no_such_section(self):
+        self.bank(ticker="GOOD")
+        self.assertNotIn("FDIC certificate", self.brief("GOOD"))
+
+    def test_which_companies_are_banks(self):
+        def profile(industry, cik="1", sector="Financial Services"):
+            return {"sector": sector, "industry": industry, "cik": cik}
+        self.assertTrue(brief_bank.is_bank(profile("Banks - Diversified")))
+        self.assertTrue(brief_bank.is_bank(profile("Financial - Mortgages", cik=None)))
+        self.assertFalse(brief_bank.is_bank(profile("Financial - Credit Services")))          # (American Express has a bank, but isn't one)
+        self.assertFalse(brief_bank.is_bank(profile("Widgets", cik=None, sector="Industrials")))
+
+
+class TestABanksRedFlags(BankBriefTestCase):
+
+    def test_a_sound_bank_has_none_of_its_own(self):
+        self.bank()
+        self.assertFalse([flag for flag in self.flags("BANK") if "market value" not in flag and "trades a day" not in flag])
+
+    def test_every_warning_sign_has_its_flag(self):
+        group = self.bank(LNRENROT=150000, LNRECONS=60000, NCLNLS=16000, DEPUNINS=250000, BRO=60000, LNLSGR=410000, EQ=30000, SCHA=100000,
+                          SCHF=90000, **{lisp_bank_screen.FOUR_QUARTERS: {"NTLNLS": 9000, "NETINC": -4000, "NIM": 16000, "NONII": 4000,
+                                                                          "NONIX": 15000, "EDEP": 6000}})
+        group.house_prices = mock.Mock(changes={1: -2.5, 2: 0.0, 3: 0.0})
+        signs = ["CRE", "construction", "reserves", "nonperforming", "uninsured", "brokered", "loans/deposits", "thin capital", "bond losses",
+                 "losing money", "house prices"]
+        self.assertEqual(group.warnings(), signs)               # (all there are)
+        said = brief_bank.bank_red_flags(brief_bank.Bank(group, 60 * M))
+        self.assertEqual(len(said), len(signs))
+        for text, words in zip(said, ("commercial real estate loans are 418% of its capital. Above 300%", "construction and land loans are 109%",
+                                      "allowance for loan losses ($3.0 million) is less than its loans that are already noncurrent ($16 million)",
+                                      "of its loans and foreclosed property is nonperforming",
+                                      "62% of its deposits are above", "15% of its deposits came through brokers",
+                                      "lent more than its deposits (102% of them)", "only 6.0% of its tangible assets", "26.3% of its tangible book value",
+                                      "lost $4.0 million over four quarters (FDIC banks)", "fell 2.5% in the last year")):
+            self.assertIn(words, text)
+        flags = self.flags("BANK")
+        self.assertTrue(all(text in flags for text in said))
+
+    def test_a_loss_told_already_isnt_told_again(self):
+        group = self.bank(**{lisp_bank_screen.FOUR_QUARTERS: {"NTLNLS": 0, "NETINC": -4000, "NIM": 1, "NONII": 0, "NONIX": 0, "EDEP": 0}})
+        self.assertEqual(brief_bank.bank_red_flags(brief_bank.Bank(group, 60 * M), loss_told=True), [])
+
+    def test_a_book_value_below_zero(self):
+        group = self.bank()
+        group.fed = lisp_fed_holding.HoldingCompany({datetime.date(2026, 6, 30): (1 * M, 30 * M, 35 * M), datetime.date(2025, 6, 30): (1 * M, 30 * M, 0.0),
+                                                     datetime.date(2025, 12, 31): (2 * M, 30 * M, 0.0)})
+        self.assertIsNone(group.return_on_tangible_equity())
+        self.assertEqual(group.tangible_book_growth(), (None, ""))
+        self.assertIn("Nothing is left of its common stockholders' tangible book value (-$5.0 million, Fed holding company)", " ".join(self.flags("BANK")))
 
 
 class TestRatings(unittest.TestCase):

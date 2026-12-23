@@ -46,7 +46,7 @@ deals, which are priced on these paths, in [lisp_cmo_manual.md](lisp_cmo_manual.
 - [Part 3. Using the paths](#part-3-using-the-paths)
   - [How many paths](#how-many-paths)
   - [Pricing on the paths: a bond, its OAS and its duration](#pricing-on-the-paths-a-bond-its-oas-and-its-duration)
-  - [Mortgage rates and callable bonds](#mortgage-rates-and-callable-bonds)
+  - [Mortgage rates](#mortgage-rates)
 - [Part 4. Paths from history: investment prices](#part-4-paths-from-history-investment-prices)
   - [Simulating investment prices](#simulating-investment-prices)
   - [Starting paths from today's volatility](#starting-paths-from-todays-volatility)
@@ -656,7 +656,7 @@ paths is the securities whose cash flows do: a callable bond, below, and the tra
 structured deal, whose prepayments depend on each path's mortgage rates
 ([lisp_cmo_manual.md](lisp_cmo_manual.md) does all of this for them).
 
-### Mortgage rates and callable bonds
+### Mortgage rates
 
 **Mortgage rates.** A mortgage rate moves with the 10-year yield (see
 `examples/sofr_and_mortgage_rates.lsp`: from week to week it follows the 10-year, and not SOFR).
@@ -676,15 +676,7 @@ that the paths start at today's rate:
 The spread is the same on every path and every month, which is the model's simplification: the
 real one widens when rates move a lot, and narrows when banks want mortgages.
 
-**Callable bonds.** `price-callable-bond` prices a bond that its issuer may call: on each path,
-the issuer calls if the bond is worth more than the call price then, so the holder gets the
-smaller of the two. A 10-year 5% bond callable at 100 in three years, at an OAS of 0, was worth
-97.45 on 2026-10-30, against 100.75 for the same bond with no call: the call was worth 3.3
-points to the issuer.
-
-```lisp
-(price-callable-bond curve 0.031 0.0117 10 0.05 3 100 0.0 :a 2.75 :seed 1)        ; 97.45
-```
+(A bond that its issuer may call is valued on a tree of rates, not on paths: see "A callable bond", in Part 5.)
 
 ## Part 4. Paths from history: investment prices
 
@@ -1528,41 +1520,46 @@ can't: the issuer calls when rates have fallen, which is just when the bond is w
 the Federal Home Loan Banks, and companies do.) Take a 10-year bond with a 5¼% coupon, callable at
 100 in three years.
 
-**1. Its price, and its call's.** `price-callable-bond` values it on the paths: on each, at the call
-date, the issuer calls if what is left to pay is worth more than 100, so the holder gets the smaller
-of the two:
+Paths are the wrong tool for it: whether to call depends on what the bond would be worth later, and a path shows only
+one future. So `callable-bond-value` works backward from the maturity on a **tree** of rates, which starts on the same
+curve; it doesn't use the volatilities fitted for the paths, but one of its own (`:volatility`; see its entry in Part 6).
+
+**1. Its price, and its call's.** Here the curve is 4.5% everywhere, and the bond matures on November 15, 2036. Its first
+call is on November 15, 2029, 2.95 years away; the 2.9 says it may be called on every payment date from then on:
 
 ```lisp
-(define (callable forwards oas)
-  (price-callable-bond forwards sigma1 sigma2 10 0.0525 3 100 oas :a a :seed 1 :n-paths 4000))
-(define (bullet forwards oas)                      ; the same bond, with a call price no one would pay
-  (price-callable-bond forwards sigma1 sigma2 10 0.0525 3 1000000 oas :a a :seed 1 :n-paths 4000))
-(callable curve 0.0)                               ; 98.78
-(bullet curve 0.0)                                 ; 102.70: the call is worth 3.9 points to the issuer
+(define curve (curve-forward-rates (make-table "years" (vector 1 30) "zero" (vector 0.045 0.045))))
+(define flows (bond-cash-flows (date 2036 11 15) 0.0525 :settlement (date 2026 12 3)))
+(format "{:.2f}" (callable-bond-value curve flows 2.9 100 0.0))      ; => "99.14"
+(format "{:.2f}" (callable-bond-value curve flows 2.9 100000 0.0))   ; => "105.80"
 ```
 
-**2. Its OAS.** If it trades at 99, the spread over the paths that gives 99 is its OAS: what it
-pays over the Treasury curve, after the call is paid for:
+The second has a call price no one would pay, so it is the same bond with no call: the call is worth 6.7 points to the
+issuer. (Both are full prices, with the accrued interest.)
+
+**2. Its OAS.** If it trades at 97, the spread over the curve that gives 97 is its OAS: what it pays over the curve
+after the call is paid for. Without counting the call, it would seem to pay much more:
 
 ```lisp
-(define oas (ridders (lambda (spread) (- (callable curve spread) 99.0)) -0.05 0.05))    ; -0.00045: -4.5 basis points
+(define oas (callable-bond-oas curve flows 2.9 100 97))
+(define z-spread (callable-bond-oas curve flows 2.9 100000 97))
+(format "{:.2%} {:.2%}" oas z-spread)                                ; => "0.44% 1.10%"
 ```
 
-**3. Its effective duration**, against the same bond without the call:
+**3. Its effective duration**, against the same bond without the call: the curve moved up and down by 25 basis points,
+with the spread held where it is:
 
 ```lisp
-(define (effective-duration pricer price)
-  (/ (- (pricer (+ (table-column curve "forward") -0.0025) oas)
-        (pricer (+ (table-column curve "forward") 0.0025) oas))
-     (* 2 price 0.0025)))
-(effective-duration callable 99.0)                 ; 4.97 years
-(effective-duration bullet (bullet curve oas))     ; 7.90 years
+(define (effective-duration call-price spread)
+  (define (value-at shift)
+    (callable-bond-value (+ (table-column curve "forward") shift) flows 2.9 call-price spread))
+  (/ (- (value-at -0.0025) (value-at 0.0025)) (* 2 (value-at 0.0) 0.0025)))
+(format "{:.2f}" (effective-duration 100 oas))                       ; => "5.13"
+(format "{:.2f}" (effective-duration 100000 z-spread))               ; => "7.79"
 ```
 
 The call makes the bond shorter: when rates fall it is called, and gains little; when they rise
-it isn't, and falls like a 10-year bond. `price-callable-bond` is simple: one call date, where a
-real callable can usually be called on any coupon date after the first, and payments every six
-months from today; see its entry in Part 6.
+it isn't, and falls like a 10-year bond.
 
 ### A mortgage
 
@@ -2188,7 +2185,7 @@ they are the curve itself.
 Pure function — no networking. The paths of `simulate-rate-paths` (the same arguments give the same
 paths), and with them a mortgage rate on each: the par yield of the note of `:tenor-years` (10) plus
 `mortgage-spread`, a decimal (0.0226 is 226 basis points). Returns `(list years short-rate-paths
-yield-paths mortgage-rate-paths)`. See "Mortgage rates and callable bonds".
+yield-paths mortgage-rate-paths)`. See "Mortgage rates".
 
 ```lisp
 (define spread (- 0.0724 (curve-par-yield curve 10)))
@@ -2258,25 +2255,6 @@ duration" in [lisp_cmo_manual.md](lisp_cmo_manual.md)).
 (path-present-values (vector 1.0 1.0) (list (vector 0.0 0.0) (vector 0.12 0.12)) 0.0)    ; => #(2.0 1.970395059307911)
 (path-present-values (list (vector 100.0 100.0) (vector 50.0 150.0)) (list (vector 0.03 0.03) (vector 0.06 0.06)) 0.01)    ; => #(199.00442599971302 197.9752191201696)
 ```
-
-#### `(price-callable-bond forward-rates sigma1 sigma2 years coupon call-years call-price oas [:a :b :n-paths :seed])`
-Pure function — no networking. The price, per 100 of face, of a bond of `years` paying `coupon` (a
-decimal, every six months) that its issuer may call at `call-price` at `call-years`, on the short-rate
-paths of `simulate-rate-paths` with `oas` (a decimal) added to every rate. On each path the issuer
-calls if the bond's remaining payments are worth more than `call-price` then, so the holder gets the
-smaller of the two. `:n-paths` (2000), `:seed` (123), `:a` (1.0), `:b` (0.15).
-
-Two simplifications: one call date, where a real callable bond can usually be called on any coupon
-date after the first; and the issuer decides on each path knowing that path's later rates, which
-makes the call worth a little more than it is. A call price no one would pay (`100000`) gives the
-bond with no call.
-
-```lisp
-(price-callable-bond curve 0.031 0.0117 10 0.05 3 100 0.0 :a 2.75 :seed 1)        ; 97.45
-(price-callable-bond curve 0.031 0.0117 10 0.05 3 100000 0.0 :a 2.75 :seed 1)     ; 100.75: no call
-```
-
-For a bond that may be called on many dates, use `callable-bond-value`, next.
 
 #### `(callable-bond-value forward-rates flows call-years call-price spread [:volatility :reversion :call-cost])`
 Pure function — no networking. What a bond is worth today if its company may call it, at `call-price`, on

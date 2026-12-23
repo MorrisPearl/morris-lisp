@@ -69,8 +69,8 @@ they say the interpreter does is what it does.
 - `doc/economic_data_guide.md` -- which agency publishes what data, and
   which function gets it.
 
-The tests, in `lisp_interp/tests/`: `cd lisp_interp; python3 -m unittest discover -s tests`
-(or `python3 -m pytest -q tests`).
+The tests, in `lisp_interp/tests/`, all at the same time: `cd lisp_interp; python3 run_tests.py`
+(about four minutes).
 
 ## The rest of this repository
 

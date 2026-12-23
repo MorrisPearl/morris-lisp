@@ -76,10 +76,6 @@
 ; Options on the 10-year note future (ZN), as the rows the rate model is fitted to
 (lazy-load "note_options.lsp" note-option-rows note-option-volatilities note-option-rate-volatility)
 
-; Call spreads: the best pair of calls to buy and sell (the bull-call kind of the above), and the order for it
-(lazy-load "call_spreads.lsp"
-  call-spreads call-spreads-for-chain show-call-spreads call-spread-order plot-call-spreads)
-
 ; Root finding and minimizing
 (lazy-load "solver.lsp" ridders nelder-mead)
 
@@ -421,7 +417,7 @@
 ; Choosing companies from company-screen's table, keeping copies of it, and seeing how the choice did (see "Choosing companies, and
 ; checking the choice" in lisp_library_reference.md)
 (lazy-load "company_screens.lsp"
-  company-screen-candidates save-company-screen saved-company-screens saved-company-screen company-screen-results
+  company-screen-candidates save-company-screen save-monthly-company-screen saved-company-screens saved-company-screen company-screen-results
   show-company-screen-results company-screen-backtest add-benchmark-returns)
 
 ; Which stocks have calls worth selling against their shares (see "Covered calls" in lisp_library_reference.md)

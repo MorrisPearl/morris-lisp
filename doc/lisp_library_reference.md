@@ -90,7 +90,6 @@ that use all this are described in
   - [Simulating investment prices](#simulating-investment-prices)
   - [Checking option prices against simulated paths](#checking-option-prices-against-simulated-paths)
   - [Valuing options three ways](#valuing-options-three-ways)
-  - [Call spreads](#call-spreads)
   - [Option spreads](#option-spreads)
   - [Covered calls](#covered-calls)
   - [A scenario: every position, every expiration](#a-scenario-every-position-every-expiration)
@@ -143,10 +142,9 @@ The functions for investment analysis, in the order an analysis uses them.
    "Checking option prices against simulated paths": options out of line
    with the underlying's history. "Valuing options three ways": a stock's
    options by Black-Scholes, a binomial tree, and simulated paths, next to
-   their bids and asks. "Call spreads": the best pair of a stock's calls to buy
-   and sell, if you expect it at a price on the day they expire, with the
-   order to trade it. "Option spreads": the same for seventeen kinds of position
-   (the other vertical spreads, butterflies, iron condors, straddles, strangles,
+   their bids and asks. "Option spreads": the best position to take, if you expect
+   the stock at a price on the day its options expire, with the order to trade it, for
+   seventeen kinds of position (vertical spreads, butterflies, iron condors, straddles, strangles,
    single options, covered calls, protective puts, collars, and owning the stock),
    and the best of each side by side. "A scenario: every position, every expiration": for a
    price on any date, every position of every expiration on or after it, ranked by the return on
@@ -814,7 +812,8 @@ FDIC's bank for such a ticker the same way, and say so if no one bank has Schwab
 like the ticker; give the certificate number then. (The first run in a month takes a minute more, to ask FMP where each bank is.) A bank owned
 abroad (Mizuho's, the Royal Bank of Canada's) is never matched: its owner's stock isn't a small bank's. (3) Tangible book value:
 the holding company's from the SEC's financial data for the same quarter (stockholders' equity less goodwill, other intangible
-assets, and preferred stock), or the banks' own (equity less intangible assets) for a company that doesn't file with the SEC.
+assets, and preferred stock; many companies give the SEC their goodwill by itself only once a year, so where it isn't there it is the banks', from
+their Call Reports), or the banks' own (equity less intangible assets) for a company that doesn't file with the SEC.
 A holding company that has borrowed has less than its banks; the column `book from` says which was used. For a company that
 doesn't file with the SEC but whose reports to the Federal Reserve are in the database on Cloudflare, the book value is from
 them (`book from` is `Fed holding company`: its equity, less preferred stock and the banks' intangible assets; see "Holding companies'
@@ -838,13 +837,30 @@ available for sale are taken out of equity already. Loans at old, low rates have
 **Wrong share counts.** Schwab and FMP sometimes have the wrong number of shares for a stock that hardly trades, and a bank with too few
 looks very cheap. So look at `market cap check` before believing a bargain: it says what FMP's market value is where the two are more than a
 quarter apart, `only FMP's` where Schwab has no price, `no share count` where Schwab hasn't one (there is no price to book then), and
-`some shares not counted?` where the price is under twice the earnings. Bank of Utica is one: it has 50,000 shares that vote (`BKUT`) and
-200,000 that don't (`BKUTK`), and both sources count only the first, so it looks almost five times as cheap as it is. And look at `last trade`: the
-price of some is months old.
+`some shares not counted?` where the price is under twice the earnings. A bank with two classes of shares is the usual case. Bank of Utica has
+50,000 shares that vote (`BKUT`) and 200,000 that don't (`BKUTK`): FMP counts only the first, and so does Schwab's number of shares, which makes
+it look almost five times as cheap as it is. Schwab's market value is of both, so the screen uses that where it comes to at least 10% more shares
+(in December 2026 it mattered for nine banks). And look at `last trade`: the price of some is months old.
+
+**Has it been growing?** `tangible book growth 1yr %` is how much the tangible book value of a share has grown in a year, after the dividends were
+paid: with those, it is what the owners of a bank have gained, whatever its price did. It falls when a bank loses money, pays too much for another
+bank, or sells shares for less than their book value, and rises when interest rates fall and its bonds are worth more. `book growth from` says what
+it is of. `per share, SEC` is what you want: the shares on the day of each balance sheet, with those of a year before counted as they would be after
+any split. The rest are the growth of the whole company's book value, `all shares, Fed holding company` or `all shares, FDIC banks`, since nobody gives the number
+of shares: there a bank that sold new shares seems to have grown, and one that bought its own back to have shrunk.
+
+**What it pays for its money.** `deposit cost %` is the interest it paid on deposits over the last four quarters, as a percent of its deposits (the
+average of now and a year before). A bank that pays little has customers who keep their money there out of habit or convenience, which is most
+of what makes one bank worth more than another. In December 2026 the middle one of these banks paid 1.8%, a quarter of them under 1.4%, and a quarter over 2.2%.
+
+**Can you buy any?** `days to buy` is how many trading days it would take to buy `:to-buy` dollars of the stock (100,000 unless you say) while being no more
+than a fifth of the shares that trade, by the average volume of a year. Buying faster than that tends to push the price up, and selling is as slow. The middle one
+takes 5 days; some take years.
 
 **Warning signs** are those the regulators watch, as the bank model's Credit Losses tab has them: `CRE` (commercial real estate
 -- construction, multifamily, nonfarm nonresidential not occupied by its owner, and loans for real estate not secured by it --
-more than 300% of total risk-based capital), `construction` (more than 100%), `reserves` (an allowance smaller than the
+more than 300% of total risk-based capital; nearly half of the banks use the simpler community bank leverage ratio and don't report that, so for them it is
+their tier 1 capital and their allowance for loan losses), `construction` (more than 100%), `reserves` (an allowance smaller than the
 noncurrent loans), `nonperforming` (noncurrent loans and foreclosed real estate more than 3% of loans and foreclosed real
 estate), `uninsured` (more than half of deposits), `brokered` (more than 10% of deposits), `loans/deposits` (more loans than
 deposits), `thin capital` (tangible equity less than 7% of tangible assets), `bond losses` (losses on bonds held to maturity, after tax, of
@@ -854,21 +870,21 @@ Income and net charge-offs are of **the last four quarters reported**: a Call Re
 year's, plus this year's to date, less last year's to the same date. (A bank that has opened since then has its income put at a
 year's rate.)
 
-#### `(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states s :all #f :quotes #t :database d :house-database h])`
+#### `(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states s :all #f :to-buy 1e5 :quotes #t :database d :house-database h])`
 The holding companies with banks of from `:least-assets` to `:most-assets` dollars in all whose stock trades, cheapest first by
 price to tangible book: a table of `ticker`, `name`, `state`, `assets ($M)`, `market cap ($M)`, `price`,
 `price/tangible book`, `price/book after bond losses`, `bond losses/tangible book %`, `price/earnings` (on the holding company's net income
-over four quarters, or its banks'), `return on assets %` (the banks'), `return on tangible equity %`, `tangible equity/assets %`, `nonperforming %`, `reserves/noncurrent %`, `net charge-offs
-%`, `CRE/capital %`, `construction/capital %`, `uninsured deposits %`, `brokered deposits %`, `loans/deposits %`, `efficiency
+over four quarters, or its banks'), `tangible book growth 1yr %`, `return on assets %` (the banks'), `return on tangible equity %`, `tangible equity/assets %`, `nonperforming %`, `reserves/noncurrent %`, `net charge-offs
+%`, `CRE/capital %`, `construction/capital %`, `deposit cost %`, `uninsured deposits %`, `brokered deposits %`, `loans/deposits %`, `efficiency
 %` (noninterest expense over revenue), `house prices 1yr %`, `house prices 2yr %`,
 `house prices 3yr %`, `house price forecast %` and
 `house prices weighted by` (where the banks lend; see "House prices"), `mortgages 30-89 days late %`, `mortgages 90+ days late %` and
 `mortgages 90+ change 1yr` (points: the CFPB's percents of all mortgages late where the banks lend, weighted the same way, in its latest month,
-about six months back; see "Mortgage delinquency"), `warnings` (how many signs) and `warning signs` (which), `book from`, `earnings from`, `SEC` (1 if the
+about six months back; see "Mortgage delinquency"), `warnings` (how many signs) and `warning signs` (which), `book from`, `earnings from`, `book growth from`, `SEC` (1 if the
 company files with the SEC, so that `compare-companies` and `three-statement-model` can read its statements; 0 for a bank that
 doesn't, found by the name FMP or Schwab gives it -- look at those with `fdic-financials` and the certificate numbers),
 `dollar volume a
-day` and `spread %` (the bid and ask, as a percent of their middle; both from Schwab, the spread only while the market is open -- outside its hours Schwab's bid and ask are placeholders), `price from` (`"Schwab"`,
+day`, `days to buy` and `spread %` (the bid and ask, as a percent of their middle; all three from Schwab, the spread only while the market is open -- outside its hours Schwab's bid and ask are placeholders), `price from` (`"Schwab"`,
 `"database"`, or `"FMP"`), `last trade`, `market cap check`, `exchange`, `report date`, and `certs` (the banks' FDIC certificate numbers, for `fdic-financials` and
 `fdic-loan-losses`). `:states` is a state or a list of them; `:all #t` keeps the holding companies with no ticker too;
 `:quotes #f` uses only the database's prices. `:house-database` is a house price database of your own.
@@ -4552,7 +4568,7 @@ error lists them if one isn't there); `:least-market-cap` and `:most-market-cap`
 | `ticker`, `name`, `industry`, `statement template`, `FMP sector`, `FMP industry`, `exchange`, `market cap ($M)`, `price`, `dollar volume a day` | `industry` is the database's (`ticker_industry`), which the ranks are within; `statement template` is the kind of model `three-statement-model` uses: `"bank"` (banks and thrifts), `"insurer"` (property and casualty insurers and reinsurers), `"reit"` (a REIT that owns buildings), `"consumer-lender"` (a lender the SEC puts in an industry of lenders: FMP's "Financial - Credit Services" also has payment networks, so the SEC's industry code is looked up for them) or `"general"` (all others: life insurers, mortgage REITs, asset managers), by the database's industry, so a company the SEC classes differently may be modeled otherwise, and the model itself falls back to `"general"` for a company whose filings lack the lines its template needs; `FMP sector` and `FMP industry` are as Financial Modeling Prep names them. The rest are from Schwab: the market value is the whole company's, all its classes of shares; the volume is an average of 10 days |
 | `value rank`, `quality rank` | Its place in its industry, 0 to 100, the best 100: see below |
 | `momentum rank`, `momentum %`, `volatility %` | How much the price rose over a year, leaving out the latest month, and its place among **all** stocks, 0 to 100; and how much the price moves from week to week (the last 26 weeks, as a year's). See "How the price has moved" below |
-| `price/earnings`, `price/book`, `price/sales`, `EV ($M)`, `EV/EBITDA`, `EV/operating income` | Multiples (EV is enterprise value: the market value plus debt, less cash and short-term investments). Empty where what they are of isn't above 0 |
+| `price/earnings`, `price/book`, `price/tangible book`, `price/sales`, `EV ($M)`, `EV/EBITDA`, `EV/operating income` | Multiples (EV is enterprise value: the market value plus debt, less cash and short-term investments). Empty where what they are of isn't above 0. `price/tangible book` is only for banks and thrifts: see "The ranks" |
 | `earnings yield %`, `free cash flow yield %`, `dividend yield %`, `buyback yield %` | Percentages of the market value. A yield isn't empty for a company that lost money: it is below 0 |
 | `revenue ($M)`, `net income ($M)`, `revenue growth %`, `EPS growth %` | Income over the last four quarters; the growth is Schwab's, over the four before (that of earnings is empty after a loss) |
 | `gross margin %`, `operating margin %`, `net margin %`, `return on equity %`, `return on assets %`, `operating return on capital %` | The last is operating income, before taxes, over equity and debt less cash |
@@ -4617,8 +4633,14 @@ low margin depends on the business. Each is the average of the company's ranks b
 
 | | An ordinary company | A financial company |
 |---|---|---|
-| `value rank`: the highest is the cheapest | Earnings yield, free cash flow yield, operating income over enterprise value | Earnings yield, book value over market value |
+| `value rank`: the highest is the cheapest | Earnings yield, free cash flow yield, operating income over enterprise value | Earnings yield, book value over market value (a bank's or thrift's **tangible** book value) |
 | `quality rank`: the highest is the best | Operating return on capital, operating margin, equity over equity and debt | Return on equity, return on assets |
+
+A bank's tangible book value is its stockholders' equity less goodwill, other intangible assets, and preferred stock. Goodwill is what a bank paid for
+other banks above what their books showed; it can't be sold, or lent, and a bank that has bought many others looks cheap by its book value and isn't. Prosperity
+Bancshares, at 0.76 times its book value and 1.55 times its tangible book value, falls from the 56th place in a hundred to the 20th. A company that gives its
+goodwill only at the end of the year has that amount taken off, and one that never gives it to the SEC as a number of its own (Cullen/Frost) has none taken
+off, so look at a bank that interests you in `small-bank-screen`, which has the Call Reports too. (Screens saved before December 23, 2026 ranked banks by their whole book value.)
 
 A net income that fails the income check is left out of them, and an industry with fewer than 5 companies has none.
 A rank says nothing of the industry: where most companies lose money, one at 400 times its earnings ranks high for value, so look at the
@@ -4655,6 +4677,7 @@ of it, so that in time you can see whether the choice was any good.
 (company-red-flags creds "SFM")                              ; then look into each one that interests you
 
 (save-company-screen stocks "screens.db")                    ; once a month, say
+(save-monthly-company-screen creds "screens.db")             ; or this: it makes the screen, unless this month's is there
 (show-company-screen-results (company-screen-results "screens.db"))
 ```
 
@@ -4678,6 +4701,34 @@ check, so an empty cell doesn't leave a company out.
 Keeps the table in a SQLite file, as the screen of today (or `:day`); a second one on a day replaces the first. Save the whole screen, not just the
 candidates, since the rest are what they are compared with. `(saved-company-screens path)` is a table of the days saved, and
 `(saved-company-screen path day)` is the screen of a day, as it was. The file isn't the database on Cloudflare, which only its own updater writes.
+
+#### `(save-monthly-company-screen creds path [:day d :fewest-stocks n])`
+Makes the screen of every company and saves it, unless the file has one of this month already, so it can be run every day and keeps the first screen of each
+month. It says what it did, and returns the table of days saved. A screen of fewer than `:fewest-stocks` (3,000) stocks is missing something, and isn't saved:
+it is an error, and the next day can try again.
+
+**Having the Mac do it.** `examples/save_company_screen.lsp` saves the month's screen in `morris_lisp/data/company_screens.db`, and
+`lisp_interp/tools/monthly_company_screen.plist` is a job (a launchd *LaunchAgent*) that runs it each day at 10:00, or when the Mac next wakes. On most days
+it finds the month's screen there and stops, in two seconds or so. It needs the Schwab sign-in, and if that has run out it tries again the next day. The paths in
+it are for `/Users/morris`; change them if the files are somewhere else. To install it, copy it to where the Mac looks for such jobs, and start it:
+
+```bash
+cp ~/morris_lisp/lisp_interp/tools/monthly_company_screen.plist ~/Library/LaunchAgents/local.morris-lisp.monthly-company-screen.plist
+```
+
+```bash
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.morris-lisp.monthly-company-screen.plist
+```
+
+What it did each time is in `~/Library/Logs/monthly_company_screen.log`. To run it now, and to remove it (then delete the copy of the file):
+
+```bash
+launchctl kickstart gui/$(id -u)/local.morris-lisp.monthly-company-screen
+```
+
+```bash
+launchctl bootout gui/$(id -u)/local.morris-lisp.monthly-company-screen
+```
 
 #### `(company-screen-results path [:choose f :among g])`
 For each saved screen but the last, how the stocks chosen from it had done by the next one: a table of `from`, `to`, `chosen` (how many), `gone` (how
@@ -4846,6 +4897,7 @@ Prints the brief, in sections:
 | Size and trading | The price, market value, the last year's range and how far below the high it is, dollars traded a day, and beta |
 | The last four quarters | Revenue and its growth on the four quarters before, gross and operating margins, net income; cash from operations, free cash flow, pay in stock, dividends and buybacks; cash, debt (leases left out), and equity at the end |
 | What it is priced at | Times its last four quarters' earnings, times next year's estimated earnings, times EBITDA (counting debt less cash), and the dividend |
+| Its bank, or banks | For a company that owns one: what its Call Reports to the FDIC say (see below) |
 | Analysts | How many estimate next year's earnings, the firms that rated it in the last year and how, the average of the price targets set in the last quarter (or year), and the consensus of all of them and its range, the next earnings report, and how often it beat the estimate |
 | Insiders | What its officers and directors bought and sold on the open market in the last year (Form 4) |
 | Actions by regulators | The last three years' (see below): date, regulator, headline, link |
@@ -4855,7 +4907,17 @@ Prints the brief, in sections:
 | In the news | The last 45 days' headlines from FMP, Google News and The Motley Fool, without repeats. Of the stories Google News finds with the company's name, only those whose headline names it (or gives its ticker, as `NASDAQ:CZNC`): for a small company, most of the rest are about something else |
 | Red flags | Each one found, and why it may matter |
 
-Every new section is from a free list or feed, read as anyone could read it: nothing past a paywall, and no sign-in. A source that is down,
+**A bank's brief** has the figures a bank is judged by, from its latest Call Report, which every bank files, whether or not its stock is
+registered with the SEC. Pontiac Bancorp's isn't, so without them its brief has no earnings and no book value. They are the same figures as
+`small-bank-screen`'s (above): assets, loans and deposits; the earnings of four quarters, the return on assets and on tangible equity, and costs as a percent of revenue; capital,
+and how much tangible book value has grown; what it pays for deposits, and the part of them that isn't insured; bad loans, and what is set aside for them; the real estate loans against capital;
+and house prices and late mortgages where it lends.
+What it is priced at then includes the price to its tangible book value, and to its earnings where there are no statements. The holding company's figures are used where the Federal Reserve or
+the SEC has them, and the brief says whose they are. A `Careful` note tells you if FMP's market value and Schwab's are far apart, since one of them has the wrong number of shares: Bank of Utica looks
+to be priced at 0.08 times its tangible book value by FMP's, which counts one of its two classes of shares. Statements more than 400 days old are left out
+(FMP's of a bank that left the SEC may be of 2008).
+
+The sections of what has happened are each from a free list or feed, read as anyone could read it: nothing past a paywall, and no sign-in. A source that is down,
 or refuses, is a note at the end of those sections (`Not checked, or only partly: ...`); the rest of the brief is still there.
 
 | Regulators | Where | What is read |
@@ -4898,6 +4960,7 @@ The red flags alone, a list of text (`'()` if none), to check several stocks at 
 | New or shrinking | listed less than two years ago; a reverse split in the last three years |
 | The filings | a late 10-K or 10-Q (an NT 10-K or NT 10-Q), a restatement (an 8-K's item 4.02), or a change of auditor (item 4.01) in the last three years; no 10-K or 10-Q in over 200 days |
 | No longer trading | FMP says it doesn't trade |
+| A bank's warning signs | those of `small-bank-screen` (above), each with its number and what it can lead to: real estate and construction loans against capital, bad loans, uninsured and brokered deposits, thin capital, losses on bonds, a loss; and a tangible book value below 0 |
 
 Banks, insurers, and other financial companies aren't judged by their debt or cash flow, since debt is what they lend. A red flag is a
 reason to look harder, not a verdict: Beyond Meat's net income of $318 million over four quarters, a profit, was a gain on its debt, and its
@@ -5657,7 +5720,7 @@ functions: `treasury-par-curve`, `latest-treasury-points`, `par-curve-zeros`, `t
 `svensson-forward-rates`, `gsw-zero-curve`, `sofr-forward-curve`, `extend-forward-curve`, `tips-curve`;
 `term-premium-decomposition`, `yield-slope-decomposition`, `yield-slope-inflation`;
 `simulate-rate-paths`, `simulate-mortgage-rate-paths`, `simulate-rate-factors`, `rate-curve-on-date`,
-`curve-par-yield`, `path-present-values`, `price-callable-bond`, `callable-bond-value`, `callable-bond-oas`; `calibrate-rate-model`,
+`curve-par-yield`, `path-present-values`, `callable-bond-value`, `callable-bond-oas`; `calibrate-rate-model`,
 `calibrate-to-note-options`, `note-option-comparison`, `note-option-rows`, `note-option-volatilities`, `note-option-rate-volatility`, `sofr-calibration-data`.
 
 ### Regression models
@@ -7173,174 +7236,11 @@ A table with a row for each method, and how many of the options its value
 is between the bid and the ask for, below the bid for (the market prices
 the option higher), and above the ask for (the market prices it lower).
 
-### Call spreads
-
-(In `lib/call_spreads.lsp`; its functions work without loading it.) Of a
-stock's calls that expire on one day, which pair is the best to **buy the
-one with the lower strike, and sell the one with the higher** -- a *bull
-call spread* -- if you expect the stock to be at a certain price on that
-day? Every pair is ranked by the profit at the price you expect, as a share
-of the most you could lose. (This is the first and simplest of seventeen kinds
-of position that [Option spreads](#option-spreads) ranks the same way. These
-functions are its `bull-call` kind under names of their own: what they find,
-show, chart and order is what `option-spreads`, `show-option-spreads`,
-`plot-option-profit` and `option-spread-order` do for `'bull-call`.)
-
-**What a spread is.** A call lets you buy the stock at its strike on the
-expiration day, so at expiration it is worth the stock's price less the
-strike, or nothing, if that's less. Buying the call at the lower strike
-`K1` and selling the one at the higher `K2` costs less than the first alone,
-and gives up what the stock gains beyond `K2`. With the stock at `S` on the
-expiration day, the pair is worth
-
-```
-(S - K1, or 0)  -  (S - K2, or 0)
-```
-
-which is 0 for `S` at or below `K1`, rises dollar for dollar with the stock
-from there, and stops at `K2 - K1` for `S` at or above `K2`. What you pay is
-the spread's **cost**, or net debit: the price of the call you buy, less the
-price you get for the call you sell. The **most you can lose** is the cost,
-if the stock ends at `K1` or below and both calls expire worthless. At the
-price you expect, the **profit** is what the spread is worth there, less the
-cost, and the **ratio** is
-
-```
-profit  /  the most you can lose
-```
-
-For example, with the stock at 108 on the day, and calls whose bids and asks
-are 6.0 and 6.2 at 100, 3.0 and 3.2 at 105, and 1.2 and 1.4 at 110: buying the
-100 and selling the 110 costs 6.2 - 1.2 = 5.0; it is worth 8 at 108, a profit
-of 3.0, a ratio of 0.6 -- 60% of the most you can lose; buying the 100 and
-selling the 105 costs 3.2, is worth 5, a profit of 1.8, a ratio of 0.5625; and
-the 105 and 110 cost 2.0, are worth 3, a profit of 1.0, a ratio of 0.5. The
-first is the best.
-
-```lisp
-(define day (date 2026 11 20))
-(define chain (make-table "symbol" (vector "XYZ   261120C00100000" "XYZ   261120C00105000" "XYZ   261120C00110000")
-                          "type" (vector "Call" "Call" "Call")
-                          "strike" (vector 100.0 105.0 110.0)
-                          "expiration-date" (vector day day day)
-                          "underlying" (vector "XYZ" "XYZ" "XYZ") "underlying-price" (vector 104.0 104.0 104.0)
-                          "bid" (vector 6.0 3.0 1.2) "ask" (vector 6.2 3.2 1.4) "mid" (vector 6.1 3.1 1.3)
-                          "volume" (vector 5 5 5) "open-interest" (vector 10 10 10)))
-(define search (call-spreads-for-chain chain day 108))
-(table-column (spread-search-spreads search) "strike-1")   ; => #(100.0 100.0 105.0)
-(table-column (spread-search-spreads search) "strike-2")   ; => #(110.0 105.0 110.0)
-(table-column (spread-search-spreads search) "ratio")      ; => #(0.6 0.5625001 0.5)
-(table-column (spread-search-spreads search) "cost")       ; => #(5.0 3.1999998 2.0)
-```
-
-#### `(call-spreads creds symbol expiration expected-price [:prices p :min-open-interest n :min-volume n :min-cost c])`
-Gets the stock's calls that expire on `expiration` (a date, or
-`"YYYY-MM-DD"`) from Schwab (`schwab-option-chain`) -- live bids and asks
-while the market is open; it says so, and the quotes are the last close's, if
-it is closed -- and ranks every pair: `(option-spreads creds symbol 'bull-call
-...)`, with `:min-cost` its `:min-risk`. Returns a `spread-search`.
-
-#### `(call-spreads-for-chain chain expiration expected-price [:prices p :min-open-interest n :min-volume n :min-cost c :underlying u :contract-size n :unit w])`
-The same for a chain you already have: `(option-spreads-for-chain chain
-'bull-call ...)`. Its table of spreads (`spread-search-spreads`) has a row
-for each pair, the best first, with the columns of every option spread (see
-"Option spreads"): `symbol-1` and `strike-1` are the call bought, `symbol-2`
-and `strike-2` the call sold, `price-1` and `price-2` what is paid for the
-first and got for the second, `cost` the net (for this spread, also
-`max-loss`, the most that can be lost), `worth` and `profit` at
-`expected-price` on the day, `ratio` the profit as a share of the most that
-can be lost, `max-profit` the strikes' difference less the cost, and
-`breakeven-1` the stock's price at which the spread is worth its cost (none,
-for a spread that costs more than the strikes are apart, which can never make
-a profit). Prices are for a share.
-
-The options:
-
-- `:prices` is `'bid-ask` (the default: you buy at the ask and sell at the
-  bid, so the cost is the ask of the call bought less the bid of the call
-  sold) or `'mid` (the middle of each's bid and ask, which is what you'd
-  pay if you could trade in the middle). Be careful with `'mid`: thin
-  options have wide, ragged quotes, and their middles can make a pair look
-  far cheaper than it can be traded. (On SPY, after the close, two deep
-  in-the-money calls with open interest of 4 and 8 had middles only 0.38
-  apart for strikes a dollar apart, so a spread worth 1.00 at expiration
-  "cost" 0.38 and came out the best of all; at their asks and bids it is
-  nowhere near.) A higher `:min-open-interest` guards against these.
-- Both calls of a spread must have a bid and an ask above 0, and open
-  interest (the contracts open) of at least `:min-open-interest` (1), and
-  volume of at least `:min-volume` (1: the option has traded at least once
-  today). A count the chain doesn't have is taken to be 0. Volume is the
-  trades so far today, so it is 0 for every option before the market opens
-  (and the search finds nothing, and says why): give `:min-volume 0` then.
-- A pair that would pay you to buy it, or costs a tenth of a cent or less --
-  from quotes that don't agree -- has no most you can lose to divide by, and
-  is left out; so is one that costs less than `:min-cost` (0).
-- `:underlying`, `:contract-size`, and `:unit` are for a future's options, as
-  in `option-spreads-for-chain`.
-
-**The ratio favors cheap spreads.** A spread that costs a few cents has a
-huge ratio if the stock gets to the higher strike, but there is almost no
-chance it does: the price you expect is one price, and the stock can end
-anywhere. The ratio ignores how likely things are, commissions, and that the
-call you sold can be exercised before expiration (usually just before an
-ex-dividend date, if it is in the money). `:min-cost` leaves out the very
-cheap; looking at the next few spreads, not only the first, shows how the
-ratio falls off.
-
-#### `(show-call-spreads search [:count n])`, `(plot-call-spreads search [:rows rows :low l :high h :points n])`, `(call-spread-order search [:row r :contracts c :price p])`
-`show-option-spreads`, `plot-option-profit`, and `option-spread-order` (see
-"Option spreads"), under these names. `show-call-spreads` shows the best
-spread in words -- what to buy and sell, what it costs for a share and for a
-contract of 100, what it makes at the expected price, where it breaks even,
-and the most it can make -- and a table of it and the next `:count` (10)
-best. `plot-call-spreads` charts the profit of a spread on the expiration
-day against the price the stock might have then: flat at a loss of the cost
-with the stock at the lower strike or less, rising dollar for dollar between
-the strikes, and flat at a gain of the strikes' difference less the cost at
-the higher strike or more. `call-spread-order` makes an order for one of the
-spreads, as a hash table in Schwab's form: buy the call with the lower
-strike, sell the one with the higher, `:contracts` (1) of each, with a limit
-on the net debit of `:price` -- the spread's `cost`, unless it is given; `:row`
-picks the spread (0, the best, is the default). **It sends nothing.** With
-bids and asks, the order at the cost is likely to fill at once. A lower
-`:price` may fill at a better price, or not at all.
-
-#### `(show-spread-order order)`
-Says in words what a spread order -- as `call-spread-order` or
-`schwab-spread-order` makes it -- would do: a day order to open so many
-spreads, with a limit on the net debit of so much a share (so much for each,
-and in all, at most), and the two options it buys and sells. Read it before
-previewing or placing the order. It sends nothing. It also reads the orders
-of the other kinds of spread: see [Option spreads](#option-spreads).
-
-To trade it, look at it, preview it (which places nothing), and then place
-it:
-
-```lisp
-(define search (call-spreads creds "SPY" (date 2026 11 20) 765))
-(show-call-spreads search)
-(define order (call-spread-order search :contracts 2))
-(show-spread-order order)                                        ; the order, in words
-(schwab-preview-order creds "Brokerage" order)                   ; what Schwab makes of it
-; (schwab-place-order creds "Brokerage" order :confirm #t)       ; places it, for real
-```
-
-`examples/call_spread_example.lsp` does the first two lines for a stock, a
-day, and a price from the command line: `python3 ../lisp_interpreter.py
-call_spread_example.lsp SPY 2026-11-20 765`.
-
-The reading of Schwab's chain was checked against its real answer (see
-`schwab-option-chain`), and Schwab's preview accepted the spread order for a
-SPY call spread (see `schwab-spread-order`). Even so, look at
-`schwab-preview-order`'s answer for yours -- the commission and fees (here,
-65 cents for each option, and a few cents in fees), and any warnings --
-before placing anything.
-
 ### Option spreads
 
 (In `lib/option_spreads.lsp` and `lib/option_positions.lsp`; their functions
-work without loading them.) The question of "Call spreads" for seventeen
-kinds of position: of a stock's options (or a future's: see "Options on
+work without loading them.) Seventeen
+kinds of position are ranked, one kind at a time: of a stock's options (or a future's: see "Options on
 futures") that expire on one day, which spread,
 single option, or position with shares of one kind is the best, if you
 expect the stock to be at a certain price on that day? Every position that
@@ -7461,6 +7361,67 @@ falls to 0; it breaks even at 102.8. Owning the stock alone (`long-stock`)
 costs 104, makes 4 at 108, and can lose all 104: a ratio of 4 / 104, or
 3.8%. Every search says how that compares.
 
+#### The simplest spread, by hand
+
+A *bull call spread* (the kind `bull-call`) is two of a stock's calls that expire on one day: **buy the one with the
+lower strike, and sell the one with the higher.**
+
+A call lets you buy the stock at its strike on the
+expiration day, so at expiration it is worth the stock's price less the
+strike, or nothing, if that's less. Buying the call at the lower strike
+`K1` and selling the one at the higher `K2` costs less than the first alone,
+and gives up what the stock gains beyond `K2`. With the stock at `S` on the
+expiration day, the pair is worth
+
+```
+(S - K1, or 0)  -  (S - K2, or 0)
+```
+
+which is 0 for `S` at or below `K1`, rises dollar for dollar with the stock
+from there, and stops at `K2 - K1` for `S` at or above `K2`. What you pay is
+the spread's **cost**, or net debit: the price of the call you buy, less the
+price you get for the call you sell. The **most you can lose** is the cost,
+if the stock ends at `K1` or below and both calls expire worthless. At the
+price you expect, the **profit** is what the spread is worth there, less the
+cost, and the **ratio** is
+
+```
+profit  /  the most you can lose
+```
+
+For example, with the stock at 108 on the day, and calls whose bids and asks
+are 6.0 and 6.2 at 100, 3.0 and 3.2 at 105, and 1.2 and 1.4 at 110: buying the
+100 and selling the 110 costs 6.2 - 1.2 = 5.0; it is worth 8 at 108, a profit
+of 3.0, a ratio of 0.6 -- 60% of the most you can lose; buying the 100 and
+selling the 105 costs 3.2, is worth 5, a profit of 1.8, a ratio of 0.5625; and
+the 105 and 110 cost 2.0, are worth 3, a profit of 1.0, a ratio of 0.5. The
+first is the best.
+
+```lisp
+(define day (date 2026 11 20))
+(define chain (make-table "symbol" (vector "XYZ   261120C00100000" "XYZ   261120C00105000" "XYZ   261120C00110000")
+                          "type" (vector "Call" "Call" "Call")
+                          "strike" (vector 100.0 105.0 110.0)
+                          "expiration-date" (vector day day day)
+                          "underlying" (vector "XYZ" "XYZ" "XYZ") "underlying-price" (vector 104.0 104.0 104.0)
+                          "bid" (vector 6.0 3.0 1.2) "ask" (vector 6.2 3.2 1.4) "mid" (vector 6.1 3.1 1.3)
+                          "volume" (vector 5 5 5) "open-interest" (vector 10 10 10)))
+(define search (option-spreads-for-chain chain 'bull-call day 108))
+(table-column (spread-search-spreads search) "strike-1")   ; => #(100.0 100.0 105.0)
+(table-column (spread-search-spreads search) "strike-2")   ; => #(110.0 105.0 110.0)
+(table-column (spread-search-spreads search) "ratio")      ; => #(0.6 0.5625001 0.5)
+(table-column (spread-search-spreads search) "cost")       ; => #(5.0 3.1999998 2.0)
+```
+
+**The ratio favors cheap spreads.** A spread that costs a few cents has a
+huge ratio if the stock gets to the higher strike, but there is almost no
+chance it does: the price you expect is one price, and the stock can end
+anywhere. The ratio ignores how likely things are, commissions, and that the
+call you sold can be exercised before expiration (usually just before an
+ex-dividend date, if it is in the money). `:min-risk` leaves out the very
+cheap; looking at the next few spreads, not only the first, shows how the
+ratio falls off.
+
 #### `(option-spread-kinds)`
 A table of the kinds: `kind` (the name to give the functions below), `label`,
 `legs` (in words, lowest strike first, with the shares first), `schwab` (how
@@ -7500,9 +7461,17 @@ first; none, for the long stock) the columns are:
 
 The options:
 
-- `:prices` is `'bid-ask` (the default) or `'mid`; see "Call spreads" for why
-  to be careful with the middles of thin options. (The shares are bought at
-  the stock's price either way.)
+- `:prices` is `'bid-ask` (the default: you buy at the ask and sell at the bid)
+  or `'mid` (the middle of each's bid and ask, which is what you'd get if you
+  could trade in the middle; the shares are bought at the stock's price either
+  way). Be careful with `'mid`: thin
+  options have wide, ragged quotes, and their middles can make a pair look
+  far cheaper than it can be traded. (On SPY, after the close, two deep
+  in-the-money calls with open interest of 4 and 8 had middles only 0.38
+  apart for strikes a dollar apart, so a spread worth 1.00 at expiration
+  "cost" 0.38 and came out the best of all; at their asks and bids it is
+  nowhere near.)
+  A higher `:min-open-interest` guards against these.
 - `:stock-price` is the price a share is bought at, for the kinds with shares:
   the chain's own price for the stock (its last trade), unless it is given --
   the ask, say, which is a cent or so more. A chain without the stock's price
@@ -7627,6 +7596,13 @@ send them. Read it before previewing or placing an order. It sends nothing.
 `examples/option_spreads_example.lsp` does the first two lines for a stock, a
 kind, a day, and a price from the command line: `python3 ../lisp_interpreter.py
 option_spreads_example.lsp SPY iron-condor 2026-11-20 765`.
+
+The reading of Schwab's chain was checked against its real answer (see
+`schwab-option-chain`), and Schwab's preview accepted the spread order for a
+SPY call spread (see `schwab-spread-order`). Even so, look at
+`schwab-preview-order`'s answer for yours -- the commission and fees (here,
+65 cents for each option, and a few cents in fees), and any warnings --
+before placing anything.
 
 For a covered call, or any position with shares and options, the orders are a
 list:
@@ -7820,7 +7796,7 @@ same prices. Give them the same `:low` and `:high`, and the figure the same
 (so it needs no Schwab account): one position in detail, the best few options-only
 positions on one chart, the stock with a covered call, a protective put, and a collar, and
 a gallery of the seventeen kinds in three figures. The other examples chart what they
-find: `call_spread_example.lsp`, `option_spreads_example.lsp`, and
+find: `option_spreads_example.lsp` and
 `option_positions_example.lsp` save a chart or two of the best positions of the stock you
 give them. The pictures they save are not kept in the repository.
 
