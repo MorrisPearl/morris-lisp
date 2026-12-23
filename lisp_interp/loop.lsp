@@ -68,8 +68,8 @@
 ;     it, by for in and on, being the elements of, type declarations,
 ;     loop-finish, and multiple values.
 ;   - return leaves a loop, and also (as in Common Lisp) a dolist, dotimes,
-;     do, or while (see block--around in macros_init.lsp); return-from leaves
-;     a loop with that name.
+;     do, or while; (return-from name value) leaves the loop, function, or
+;     block with that name. Either must be written inside what it leaves.
 ;   - Clauses happen in the order written. As in Common Lisp, write the
 ;     stepping clauses (for, repeat) before the clauses that do things.
 ;
@@ -118,13 +118,6 @@
 Anything that isn't one of those is returned as it is."
   (let ((entry (assoc x loop--aliases)))
     (if entry (cdr entry) x)))
-
-(define (loop--mentions? tree words)
-  "Whether any of the symbols in the list words appears anywhere in tree."
-  (cond ((pair? tree) (or (loop--mentions? (car tree) words)
-                          (loop--mentions? (cdr tree) words)))
-        ((symbol? tree) (if (member tree words) #t #f))
-        (else #f)))
 
 (define (loop--leading-forms rest)
   "The forms at the start of rest: the ones that are lists, not clause words."
@@ -216,8 +209,10 @@ minimize)."
   (let ((variable (car entry)))
     (case word
       ((collect) (loop--list-add entry expression))
-      ((append) (let ((item (gensym "item")))
-                  `(dolist (,item ,expression) ,(loop--list-add entry item))))
+      ((append) (let ((items (gensym "items"))         ; (worked out before the dolist, so that a return in the
+                      (item (gensym "item")))          ; expression leaves the loop, and not just the dolist)
+                  `(let ((,items ,expression))
+                     (dolist (,item ,items) ,(loop--list-add entry item)))))
       ((sum) `(set! ,variable (+ ,variable ,expression)))
       ((count) `(if ,expression (set! ,variable (+ ,variable 1))))
       ((maximize) (loop--extremum entry '> expression))
@@ -233,7 +228,7 @@ It reads the clauses one after another. Each adds a little to what is built
 up in the variables just below, and at the end assemble puts it together."
 
   ; What the clauses add up to:
-  (define block-name 'loop-nil)     ; what return and return-from throw to
+  (define block-name 'nil)          ; the loop is a block, which return and return-from leave
   (define bindings '())             ; (variable init) for the let*, newest first
   (define actions '())              ; what each pass does, newest first (see loop--nest)
   (define initially-forms '())
@@ -243,7 +238,6 @@ up in the variables just below, and at the end assemble puts it together."
   (define result '())               ; (form), if always/never/thereis chose what to return
   (define first-pass '())           ; the flag that  for x = a then b  needs
   (define keep-going (gensym "keep-going"))
-  (define uses-block? (loop--mentions? clauses '(return return-from)))
 
   (define (expect rest what)
     (if (pair? rest)
@@ -347,8 +341,7 @@ up in the variables just below, and at the end assemble puts it together."
       ((do) (dolist (form (loop--leading-forms (cdr rest)))
               (do! form))
             (loop--after-forms (cdr rest)))
-      ((return) (set! uses-block? #t)
-                (do! `(throw ',block-name ,(expect (cdr rest) "a value after return")))
+      ((return) (do! `(return-from ,block-name ,(expect (cdr rest) "a value after return")))
                 (cddr rest))
       ((collect append sum count maximize minimize) (parse-accumulation word (cdr rest)))
       ((when) (parse-conditional (cdr rest) #f))
@@ -525,14 +518,13 @@ up in the variables just below, and at the end assemble puts it together."
   (define (parse-exit-test word rest)
     ; always, never, and thereis end the loop, with a value, as soon as they can
     (define test (expect rest (string-append "a test after " (symbol->string word))))
-    (set! uses-block? #t)
     (set! result (list (if (eq? word 'thereis) #f #t)))
     (do! (case word
-           ((always) `(if (not ,test) (throw ',block-name #f)))
-           ((never) `(if ,test (throw ',block-name #f)))
+           ((always) `(if (not ,test) (return-from ,block-name #f)))
+           ((never) `(if ,test (return-from ,block-name #f)))
            (else (let ((value (gensym "value")))
                    `(let ((,value ,test))
-                      (if ,value (throw ',block-name ,value)))))))
+                      (if ,value (return-from ,block-name ,value)))))))
     (cdr rest))
 
   (define (parse-clause rest)
@@ -566,15 +558,12 @@ up in the variables just below, and at the end assemble puts it together."
       (cond ((not (null? default-accumulator)) default-accumulator)
             ((not (null? result)) (car result))
             (else ''())))
-    (define code
-      `(let* ,(reverse bindings)
+    `(block ,block-name
+       (let* ,(reverse bindings)
          ,@initially-forms
-         (while--without-catch ,keep-going ,@(loop--nest (reverse actions) keep-going))
+         (while--without-block ,keep-going ,@(loop--nest (reverse actions) keep-going))
          ,@finally-forms
-         ,value))
-    (if uses-block?
-        `(catch ',block-name ,code)
-        code))
+         ,value)))
 
   ; (loop named name ...) gives the loop's block a name
   (if (and (pair? clauses) (eq? (car clauses) 'named))
@@ -592,13 +581,11 @@ up in the variables just below, and at the end assemble puts it together."
 ; forms until one of them does (return value).
 (defmacro loop clauses
   (if (or (null? clauses) (pair? (car clauses)))
-      `(while #t ,@clauses)                    ; (while catches return, if the forms use it)
+      `(while #t ,@clauses)                    ; (return leaves a while)
       (loop--expand clauses)))
 
 ; (return value) leaves the nearest loop that has no name, and makes it
 ; return value; (return-from name value) leaves the loop that is named name.
+; A loop with no name is a block called nil, as in Common Lisp.
 (defmacro return value
-  `(throw 'loop-nil ,@value))
-
-(defmacro return-from (name . value)
-  `(throw ',name ,@value))
+  `(return-from nil ,@value))

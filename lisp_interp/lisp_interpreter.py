@@ -28,6 +28,7 @@ HOW THE CODE IS ORGANIZED
                           which puts every builtin into a new environment
     lisp_debug.py         break, unbreak, set-debug-hook!, abort, locals, ...
     lisp_vector_math.py   arithmetic, comparisons, statistics, lags on whole vectors
+    lisp_matrix.py        matrix-multiply, matrix-transpose, matrix-inverse, matrix-solve, identity-matrix
     lisp_regex.py         regex-search, regex-replace, ...: regular expressions
     lisp_tables.py        tables: filter, sort, group, join, describe
     lisp_stratify.py      stratify, stratify-all, stratify-plan: stratification tables
@@ -123,11 +124,13 @@ structured-deal (CMO) model of lib/deal.lsp is in lisp_cmo_manual.md)
     later time (current-time, sleep-until)
   - special forms: quote, quasiquote, if, define, set!, lambda, begin,
     cond, and, or, defmacro, defstruct, with-struct, catch-error,
-    unwind-protect, catch (with the throw function), breakpoint, backtrace
+    unwind-protect, catch (with the throw function), block and return-from,
+    breakpoint, backtrace
   - standard macros written in Lisp (macros_init.lsp): let, let*, dolist,
     dotimes, while, do, when, unless, case, setf (with push, pop, incf, and
     decf, on a variable or any place setf knows), time, assert, with-sqlite,
-    with-columns, save-variables; return leaves any of the loops
+    with-columns, save-variables; return leaves any of the loops, and
+    (return-from name value) leaves the function called name
   - loop, the Common Lisp loop macro (loop.lsp): for x in / on / across,
     counting, collect / sum / count / maximize, when / unless, return, ...
   - macro expansion is remembered, so each macro call is expanded only once

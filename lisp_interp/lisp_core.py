@@ -627,6 +627,26 @@ class LispThrow(BaseException):
         self.value = value
 
 
+class Block:
+    """One run of (block name body...), which is what (return-from name value) leaves. Each time that the form is evaluated
+    there is a new Block, a variable of the body's scope (see block_variable). So a return-from finds the block that it is
+    written in, even when another block with the same name is running: a function's own, when the function has called itself,
+    or that of a loop in a function that is called with a lambda."""
+
+    def __init__(self, name):
+        self.name = name
+
+
+class BlockReturn(BaseException):
+    """Raised by (return-from name value), for the evaluator that is running the block to catch (see seval and leave_block).
+    Like LispThrow, it's a BaseException, not an Exception, because it isn't an error."""
+
+    def __init__(self, block, value):
+        super().__init__(block, value)
+        self.block = block
+        self.value = value
+
+
 class LispAbort(BaseException):
     """Raised by (abort): abandon the whole computation and go back to the top
     level -- the REPL prompt, the Jupyter cell -- or, in a
@@ -651,8 +671,6 @@ def catch_tags_match(a, b):
 def throw_to(tag, value):
     """(throw tag [value]) -- see "catch" in eval_special_form."""
     if not any(catch_tags_match(tag, active) for active in _active_catch_tags):
-        if tag == Symbol("loop-nil"):       # what the return macro throws to (loop.lsp)
-            raise LispError("return: not inside a loop -- return leaves a dolist, dotimes, do, while, or loop")
         raise LispError("throw: nothing catches %s -- a throw must happen inside (catch %s ...)"
                         % (to_string(tag), to_string(tag)))
     raise LispThrow(tag, value)
@@ -686,6 +704,26 @@ def read_string(text, start, quote_mark):
     return "".join(characters), i + 1
 
 
+def end_of_block_comment(text, start):
+    """Where the comment that starts at text[start] with #| ends: just after the |# that closes it. A comment can have others
+    inside it, so that code with such comments can itself be commented out. None, if it is never closed."""
+    depth = 0
+    i = start
+    while i < len(text):
+        two_characters = text[i:i + 2]
+        if two_characters == "#|":
+            depth += 1
+            i += 2
+        elif two_characters == "|#":
+            depth -= 1
+            i += 2
+            if depth == 0:
+                return i
+        else:
+            i += 1
+    return None
+
+
 def tokenize(text):
     """Turn source text into a list of tokens, each a (token, line, start, end) tuple: the token's text; the number of the
     line it starts on (1 for the first), for error messages; and where in the text it starts and ends. A string's token is
@@ -702,6 +740,16 @@ def tokenize(text):
         elif c == ';':                      # comment runs to end of line
             while i < n and text[i] != '\n':
                 i += 1
+        elif c == '#' and i + 1 < n and text[i + 1] == '|':     # a comment of any number of lines: #| ... |#
+            after = end_of_block_comment(text, i)
+            if after is None:
+                raise lisp_error_of_kind("the comment that starts on line %d is never closed -- a |# is missing" % line,
+                                         UNFINISHED)
+            line += text.count('\n', i, after)
+            i = after
+        elif c == '#' and i + 1 < n and text[i + 1] == "'":
+            tokens.append(("#'", line, i, i + 2))     # Common Lisp's way to name a function: #'car
+            i += 2
         elif c == '#' and i + 2 < n and text[i + 1] in "Ss" and text[i + 2] == '(':
             tokens.append(("#S(", line, i, i + 3))    # start of a struct, as one prints: #S(point :x 1 :y 2)
             i += 3
@@ -1030,9 +1078,11 @@ def read_from(tokens):
         return FunctionLiteral(form, line)
     elif token == ")":
         raise LispError("unexpected ')' on line %d -- there are more )s than (s before it" % line)
-    elif token in ("'", "`", ",", ",@"):
+    elif token in ("'", "`", ",", ",@", "#'"):
         if not tokens.more():
             raise lisp_error_of_kind("nothing follows the %s on line %d" % (token, line), UNFINISHED)
+        if token == "#'":
+            return read_from(tokens)        # (functions and variables share their names here, so #'car is just car)
         name = {"'": "quote", "`": "quasiquote", ",": "unquote", ",@": "unquote-splicing"}[token]
         return list_to_pairs([Symbol(name), read_from(tokens)])
     else:
@@ -1279,12 +1329,15 @@ class Env(dict):
 
     def find(self, name):
         """The innermost Env in which `name` is bound; an error if there's none, which suggests the names it may be a
-        mistyping of."""
+        mistyping of, or for Common Lisp's nil, what to write here."""
         e = self
         while e is not None:
             if name in e:
                 return e
             e = e.outer
+        if name == "nil":
+            raise LispError("unbound symbol: nil -- write #f for false, or '() for the empty list. (In Common Lisp nil is both; "
+                            "here they are two different things, and only #f counts as false.)")
         raise LispError("unbound symbol: %s%s" % (name, self.suggestion_for(name)))
 
     def suggestion_for(self, name):
@@ -1722,6 +1775,8 @@ def bind_arguments(proc, args, default_eval):
 #   ('AND_CHECK', rest, env)        act on one `and` operand's value
 #   ('OR_CHECK', rest, env)         act on one `or` operand's value
 #   ('WITH_STRUCT', body, env)      bind a struct's slots as variables, then run body
+#   ('BLOCK', block, n_values, depth)  marks a block's body, for return-from (see leave_block)
+#   ('RETURN_FROM', block)          leave the block, with the value that is in
 #   ('CALL', proc, args, tails)     marks a user procedure's body, for traces; a
 #                                   tail call replaces it (see "Call tracing")
 #   ('MCALL', macro, exprs, 0)      the same for a macro's body; never replaced
@@ -1730,6 +1785,7 @@ SPECIAL_FORMS = {
     "quote", "if", "define", "set!", "lambda", "begin", "cond", "and", "or",
     "defmacro", "quasiquote", "breakpoint", "defstruct", "catch-error",
     "unwind-protect", "catch", "with-struct", "%scope-lambda", "backtrace", "defgeneric", "defmethod",
+    "block", "return-from",
 }
 
 
@@ -2057,7 +2113,7 @@ def define_method(args, env):
             and isinstance(args.cdr.car, Pair)):
         raise LispError("defmethod: expected (defmethod name ((parameter type) parameter...) body...), "
                         "such as (defmethod area ((shape circle)) ...)")
-    name, parameters, body = args.car, args.cdr.car, pairs_to_list(args.cdr.cdr)
+    name, parameters, body = args.car, args.cdr.car, function_body(args.car, args.cdr.cdr)
     check_name(name)
     first = parameters.car
     if isinstance(first, Pair):
@@ -2087,6 +2143,88 @@ def define_method(args, env):
     return name
 
 
+def block_variable(name):
+    """The variable that holds the Block of (block name ...) in the scope of its body."""
+    return Symbol("%%block-%s" % name)
+
+
+def block_to_leave(name, env):
+    """The Block that a (return-from name ...) evaluated in env leaves; an error if it isn't written inside one of that name."""
+    block = env.lookup_or_none(block_variable(name))
+    if block is not None:
+        return block
+    if name == "nil":           # (what return leaves: see loop.lsp)
+        raise LispError("return: not inside a loop -- return leaves a dolist, dotimes, do, while, or loop, and it must be "
+                        "written inside the loop itself, not in a function that the loop calls. (return-from name value) "
+                        "leaves the function called name")
+    raise LispError("return-from: not inside anything called %s -- (return-from %s value) must be written inside the function, "
+                    "the (block %s ...), or the (loop named %s ...) that it leaves"
+                    % (to_string(name), to_string(name), to_string(name), to_string(name)))
+
+
+def block_position(control_stack, block):
+    """Where the block's BLOCK frame is on a control stack, or None if it isn't there."""
+    for position in range(len(control_stack) - 1, -1, -1):
+        frame = control_stack[position]
+        if frame[0] == 'BLOCK' and frame[1] is block:
+            return position
+    return None
+
+
+def leave_block(leaving, control_stack, value_stack):
+    """Carry out a return-from (a BlockReturn) in the evaluator that has these stacks: drop everything still to do in the
+    block, and make the value the block's own. Returns whether it did: False if the block isn't on this control stack, but on
+    that of an evaluator further out, as when the return-from is in a function that map is calling."""
+    global _call_depth
+    position = block_position(control_stack, leaving.block)
+    if position is None:
+        return False
+    _, _, values_before, depth_before = control_stack[position]
+    for frame in reversed(control_stack[position:]):
+        if frame[0] == 'PROFILE':
+            _end_timing(frame[1], frame[2], frame[3])       # a timed call that is being left ends now (see "Profiling")
+    del control_stack[position:]
+    del value_stack[values_before:]
+    value_stack.append(leaving.value)
+    _call_depth = depth_before
+    return True
+
+
+def uses_return_from(name, forms):
+    """Whether (return-from name ...) is anywhere in forms, a list of code."""
+    to_look_at = list(forms)
+    while to_look_at:
+        form = to_look_at.pop()
+        if isinstance(form, Pair):
+            if form.car == "return-from" and isinstance(form.cdr, Pair) and form.cdr.car == name:
+                return True
+            to_look_at.append(form.car)
+            to_look_at.append(form.cdr)
+    return False
+
+
+# A function inside another is defined each time that the outer one is called, so what function_body makes of its code is
+# remembered, as a macro's expansion is (see _expansion_cache), and its code is looked through only once.
+_function_body_cache = {}       # id(code) -> (the code, the body made of it)
+
+
+def function_body(name, code):
+    """The body of a function called name, as a list of forms, given its code as it is written (a Lisp list). If the code uses
+    (return-from name value), which leaves the function, its forms go inside a (block name ...). Only then, because the last
+    call in a block isn't a tail call. A documentation string stays first, outside the block."""
+    entry = _function_body_cache.get(id(code))
+    if entry is not None and entry[0] is code:
+        return entry[1]
+    body = pairs_to_list(code)
+    if uses_return_from(name, body):
+        n_documentation = 1 if len(body) > 1 and isinstance(body[0], LispString) else 0
+        body = body[:n_documentation] + [Pair(Symbol("block"), Pair(name, list_to_pairs(body[n_documentation:])))]
+    if len(_function_body_cache) >= EXPANSION_CACHE_LIMIT:
+        _function_body_cache.clear()
+    _function_body_cache[id(code)] = (code, body)               # holding the code keeps its id from being reused
+    return body
+
+
 def eval_special_form(op, args, env, control_stack, value_stack):
     """Handle one of the special forms in SPECIAL_FORMS by pushing whatever
     control frames are needed to carry out its evaluation."""
@@ -2110,7 +2248,7 @@ def eval_special_form(op, args, env, control_stack, value_stack):
         check_name(name)
         warn_if_builtin(name, env, op)
         fixed, optional, rest, keyword_specs = parse_params(args.cdr.car)
-        body = pairs_to_list(args.cdr.cdr)
+        body = function_body(name, args.cdr.cdr)
         env[name] = Macro(fixed, body, env, rest_param=rest, keyword_specs=keyword_specs, name=name,
                           optional_specs=optional)
         value_stack.append(name)
@@ -2130,7 +2268,7 @@ def eval_special_form(op, args, env, control_stack, value_stack):
             check_name(name)
             warn_if_builtin(name, env, op)
             fixed, optional, rest, keyword_specs = parse_params(target.cdr)
-            body = pairs_to_list(args.cdr)
+            body = function_body(name, args.cdr)
             env[name] = Procedure(fixed, body, env, rest_param=rest, keyword_specs=keyword_specs,
                                   name=name, optional_specs=optional)
             if _profiling:
@@ -2146,7 +2284,12 @@ def eval_special_form(op, args, env, control_stack, value_stack):
     elif op == "set!":
         name = args.car
         check_name(name)
-        warn_if_builtin(name, env.find(name), op)
+        try:
+            scope = env.find(name)
+        except LispError as error:
+            raise LispError("%s -- set!, setf, and setq change a variable that exists already; (define %s ...) makes a new one"
+                            % (error, name)) from None
+        warn_if_builtin(name, scope, op)
         control_stack.append(('SET', name, env))
         control_stack.append(('EVAL', args.cdr.car, env))
 
@@ -2272,6 +2415,28 @@ def eval_special_form(op, args, env, control_stack, value_stack):
             _active_catch_tags.pop()
         value_stack.append(result)
 
+    elif op == "block":
+        # (block name body...): evaluate the body, and return the value of its last form; or, if a (return-from name value)
+        # written in the body runs, stop right there and return value. The BLOCK frame under the body marks the place to go
+        # back to, so unlike catch this needs no nested seval(), and blocks can be inside each other as deeply as calls can.
+        # Loops make a block called nil, which is what return leaves; for a function's, see function_body.
+        name = args.car
+        if not isinstance(name, Symbol) or isinstance(name, Keyword):
+            raise LispError("block: expected (block name body...), and the name must be a symbol, not %s" % to_string(name))
+        block = Block(name)
+        body_env = Env(outer=env)
+        body_env[block_variable(name)] = block
+        control_stack.append(('BLOCK', block, len(value_stack), _call_depth))
+        push_sequence(pairs_to_list(args.cdr), body_env, control_stack, value_stack)
+
+    elif op == "return-from":
+        # (return-from name [value]) -- see block
+        name, value_forms = args.car, pairs_to_list(args.cdr)
+        if len(value_forms) > 1:
+            raise LispError("return-from: expected (return-from name [value]), with one value, not %d" % len(value_forms))
+        control_stack.append(('RETURN_FROM', block_to_leave(name, env)))
+        push_sequence(value_forms, env, control_stack, value_stack)
+
     else:
         raise LispError("unknown special form: %s" % op)
 
@@ -2310,7 +2475,13 @@ def seval(expr, env, call=None):
     try:
         if call is not None and isinstance(call[0], Procedure):
             check_breakpoint(call[0], call[1], env)     # see "Debugging", below
-        return _run_eval_loop(control_stack, value_stack)
+        while True:
+            try:
+                return _run_eval_loop(control_stack, value_stack)
+            except BlockReturn as leaving:
+                if not leave_block(leaving, control_stack, value_stack):
+                    raise
+                # (otherwise, go around again: carry on with what comes after the block)
     except Exception as exc:
         _record_lisp_trace(exc, control_stack)
         _call_depth = entry_depth
@@ -2324,8 +2495,8 @@ def seval(expr, env, call=None):
         _record_lisp_trace(exc, control_stack)     # so the notebook or console can say where the program was stopped
         _call_depth = entry_depth
         raise
-    except (LispThrow, LispAbort):
-        _call_depth = entry_depth      # neither is an error, so neither gets a stack trace
+    except (LispThrow, BlockReturn, LispAbort):
+        _call_depth = entry_depth      # none of these is an error, so none gets a stack trace
         raise
     finally:
         _active_stacks.pop()
@@ -2433,6 +2604,17 @@ def _run_eval_loop(control_stack, value_stack):
 
         elif tag == 'MCALL':
             pass    # a macro transformer finished; nothing to log or unwind
+
+        elif tag == 'BLOCK':
+            pass    # a block's body finished without a return-from; its value is on the value stack
+
+        elif tag == 'RETURN_FROM':
+            block = frame[1]
+            if not any(block_position(stack, block) is not None for stack in reversed(_active_stacks)):
+                raise LispError("return-from: the block %s has already finished, so it can't be left again -- the function "
+                                "with the return-from was called after the block that it was made in returned"
+                                % to_string(block.name))
+            raise BlockReturn(block, value_stack.pop())
 
         elif tag == 'PROFILE':
             _end_timing(frame[1], frame[2], frame[3])       # a timed call finished (see "Profiling")

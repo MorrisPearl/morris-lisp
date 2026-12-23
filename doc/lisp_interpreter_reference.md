@@ -50,10 +50,12 @@ end.
     - [defun](#defun)
     - [defvar, defparameter](#defvar-defparameter)
     - [set!](#set)
+    - [setq](#setq)
     - [setf](#setf)
     - [push, pop, incf, decf](#push-pop-incf-decf)
     - [lambda](#lambda)
     - [begin](#begin)
+    - [progn](#progn)
     - [prog1](#prog1)
     - [lazy-load](#lazy-load)
   - [Variadic parameters](#variadic-parameters)
@@ -82,6 +84,8 @@ end.
     - [while](#while)
     - [do](#do)
     - [loop](#loop)
+  - [Leaving early](#leaving-early)
+    - [block, return-from](#block-return-from)
   - [Structs](#structs)
     - [defstruct](#defstruct)
     - [with-struct](#with-struct)
@@ -113,6 +117,7 @@ end.
   - [Formatting numbers and text](#formatting-numbers-and-text)
   - [Vectors](#vectors)
   - [Vector math and statistics](#vector-math-and-statistics)
+  - [Matrices](#matrices)
   - [Tables](#tables)
   - [Structs](#structs-1)
   - [Dates](#dates)
@@ -254,7 +259,7 @@ interpreter, e.g. `export LISP_PATH=~/models:~/models/common`.
 | Integer | `42`, `-7` | Python `int` |
 | Float | `3.14`, `-0.5`, `nan`, `inf` | Python `float`. `nan` ("not a number", the missing-value marker) and `inf` (infinity) are numbers too, so they can't be used as names (see below) |
 | String | `"hello"` | Double-quoted; `\n`, `\t`, `\r`, `\f` (a form feed, the page break of a printer), `\"`, `\\` escapes. A backslash before any other character is kept, as in Python, so a regular expression can be written as it is: `"\d+"`. A string may instead be written between vertical bars, `|say "hi"|`, which is easier to read when it has many quotation marks in it: it has the same escapes, with `\|` for a bar inside it The REPL prints a string the same way, in quotes and with `\"` and `\\` for a quote mark or backslash inside it, so what it prints can be typed back in (see `display`) |
-| Boolean | `#t`, `#f` | Everything except `#f` counts as true |
+| Boolean | `#t`, `#f` | Everything except `#f` counts as true. `t` is `#t` too (see "If you know Common Lisp", below) |
 | Symbol | `foo`, `list->vector` | Identifiers: anything that isn't read as a number or one of the types above |
 | quote | `'(a b c)` , `'(1 2 3)` , `'f`| Something that is not to be evaluated, but is treated as data |
 | Keyword | `:name`, `:x` | A `Symbol` subtype, but SELF-EVALUATING (never needs `quote`) — used at call sites for keyword arguments; see "Keyword arguments", below |
@@ -314,7 +319,33 @@ area                                                 ; => #.(lambda (w h) (* w h
 What is not data at all, such as a widget, a database connection or a struct's type, prints as `#<...>`, which says what it is but not
 how to make it again: reading `#<` is an error.
 
-Comments run from `;` to end of line.
+**Comments** run from `;` to the end of the line, or from `#|` to `|#`, over any number of lines. One `#| ... |#` can be inside
+another, so you can turn off a piece of a program that has such comments in it.
+
+```lisp
+(+ 1 2)          ; => 3    everything after the semicolon is a comment
+#| This is a comment
+   of two lines. |#
+(* 2 #| and this is one in the middle of a line |# 21)    ; => 42
+```
+
+**If you know Common Lisp**, most of what you are used to is here (`defun`, `defmacro`, `defstruct`, `loop`, `setf`, `handler-case`,
+and so on), and these are the differences to know about first:
+
+- **`t`** is a variable whose value is `#t`, so `(cond (test ...) (t ...))` works, and `t` can also be the last clause of a `case`. You
+  can still use `t` as a name of your own, for a time or a table, say. A quoted `'t` is just the symbol `t`.
+- **`nil`** isn't defined, and using it is an error that says what to write instead. In Common Lisp, `nil` is both false and the empty
+  list. Here those are two different things, `#f` and `'()`, and `'()` counts as **true**: test for an empty list with `(null? x)`.
+- **`#'car`** is the same as `car`. A function and a variable can't have the same name, so nothing needs to say which one is meant,
+  and `(f x)` calls the function in the variable `f`, where Common Lisp needs `(funcall f x)`. (`funcall` works too.)
+
+```lisp
+(cond ((> 1 2) 'greater) (t 'not-greater))    ; => not-greater
+(mapcar #'abs '(-1 2 -3))                     ; => (1 2 3)
+(if '() 'true 'false)                         ; => true
+(if nil 1 2)
+; an error: unbound symbol: nil -- write #f for false, or '() for the empty list.
+```
 
 ## Special forms and standard macros
 
@@ -325,8 +356,8 @@ written in Lisp in `macros_init.lsp` and `loop.lsp`, which every new
 environment loads at startup (see "Running it", above). You use both the
 same way, so they're described together here, grouped by what they're for.
 For the curious, the macros are `let`, `let*`, `destructuring-bind`,
-`lazy-load`, `dolist`, `while`, `do`, `loop`, `when`, `unless`, `case`,
-`assert`, `with-sqlite`, `with-columns`, `pretty-print-function`, and
+`lazy-load`, `dolist`, `while`, `do`, `loop`, `return`, `when`, `unless`, `case`,
+`setf`, `setq`, `progn`, `assert`, `with-sqlite`, `with-columns`, `pretty-print-function`, and
 `pretty-print-macro`; everything else here is a special form.
 
 What they have in common: a form receives its argument *expressions*
@@ -346,10 +377,12 @@ says so: `define: badly formed: (define x)`.
 
 **Tail calls.** A procedure call that's the last thing a body does — in
 tail position, including through `if`, `cond`, `when`, `unless`, `case`,
-`let`, `let*`, `begin`, `and`, `or`, and the loops — doesn't grow the
+`let`, `let*`, `begin`, `and`, and `or` — doesn't grow the
 stack, so a loop written as a function that calls itself can run any
-number of times. (`catch-error`, `catch`, and `unwind-protect` are the
-exception: see "How deep they can nest", under "Errors and cleanup".)
+number of times. (A call inside a `block` does take a little memory until
+the block finishes, and so does one in a function that uses `return-from`,
+or in a loop. `catch-error`, `catch`, and `unwind-protect` take more: see
+"How deep they can nest", under "Errors and cleanup".)
 
 ### Defining variables and procedures
 
@@ -457,12 +490,27 @@ Evaluates `expr` and rebinds the *existing* binding of `name`, found by
 walking outward through enclosing environments. Raises `LispError: unbound
 symbol: ...` if `name` isn't bound anywhere in that chain — unlike
 `define`, `set!` can never create a new binding, only change one that
-already exists.
+already exists. It returns `'()`.
 
 ```lisp
 (define x 10)
 (set! x 20)
 x                               ; => 20
+(set! brand-new 5)
+; an error: unbound symbol: brand-new -- set!, setf, and setq change a variable that exists already; (define brand-new ...) makes a new one
+```
+
+#### setq
+#### `(setq variable value ...)`
+Common Lisp's older way to change variables: `(setq a 1 b 2)` sets `a`, then
+`b`, and returns the last value. Each variable must exist already, as for
+`set!`.
+
+```lisp
+(define a 0)
+(define b 0)
+(setq a 10 b (+ a 1))           ; => 11
+(list a b)                      ; => (10 11)
 ```
 
 #### setf
@@ -533,6 +581,14 @@ Evaluates each expression in order, returning the value of the last one (or
 
 ```lisp
 (begin (display "a") (display "b") 42)   ; prints ab, => 42
+```
+
+#### progn
+#### `(progn form...)`
+Common Lisp's name for `begin`.
+
+```lisp
+(progn (display "a") (display "b") 42)   ; prints ab, => 42
 ```
 
 #### prog1
@@ -828,11 +884,12 @@ the last one's value. Each clause is one of:
 |---|---|
 | `((key1 key2 ...) body...)` | any of the keys |
 | `(key body...)` | that one key |
-| `(else body...)` | anything, if no clause before it matched; it must be the last clause (`otherwise` works the same, as in Common Lisp) |
+| `(else body...)` | anything, if no clause before it matched; it must be the last clause (`otherwise` and `t` work the same, as in Common Lisp) |
 
 The keys are symbols, numbers, or strings, **written without a quote**
 (they aren't evaluated), and they're compared with `equal?`. If nothing
-matches and there's no `else`, `case` returns `'()`.
+matches and there's no `else`, `case` returns `'()`. (To match the symbol `t`
+itself, or `else`, put it in a list: `((t) body...)`.)
 
 ```lisp
 (define (region state)
@@ -957,10 +1014,9 @@ comes from `gensym`, so it can't clash with a name in your code.
 
 **`(return [value])`** in the body of any of them leaves the loop at once,
 and makes it return `value` (`'()` if there's none), as in Common Lisp. It
-leaves the innermost loop it is written in. (`return` is a `throw` that the
-loop catches, so it must be written in the loop's own body, not in a
-function the loop calls. Only a loop whose body has a `return` in it gets
-the `catch`.)
+leaves the innermost loop it is **written in**, so it must be in the loop's own
+body, not in a function the loop calls. To leave a function, use `return-from`:
+see "Leaving early".
 
 ```lisp
 (dolist (x '(3 8 12 5))
@@ -1239,13 +1295,11 @@ A `(loop clauses...)` whose first clause is a list, not a word, is the
 **simple loop**: it repeats those forms until one does `(return value)`. It
 needs a `return`.
 
-`return` and `return-from` are macros that `throw` to a `catch` around the
-loop. The loop only makes that `catch` when it sees `return` or `return-from`
-in its clauses, so **a `return` has to be written inside the loop**, as in Common
-Lisp. Written in a separate function that the loop calls, it's an error:
-"nothing catches loop-nil". (Use `throw` and `catch` yourself for that.) A
-`return` outside a loop is the same error. They aren't available in `dolist`,
-`do`, or `while`.
+Both must be **written inside the loop** that they leave, as in Common Lisp.
+In a separate function that the loop calls, `return` is an error: "return: not
+inside a loop". (Use `throw` and `catch` for that.) `return` leaves a `dolist`,
+`dotimes`, `do`, or `while` the same way, and `return-from` a function: see
+"Leaving early", next.
 
 ##### How it works, and how fast it is
 `loop` is a macro that turns the clauses into ordinary code (a `let*` for the
@@ -1264,11 +1318,75 @@ adding numbers it takes about twice as long per pass. For the hottest loops over
 numbers, use the vector functions (`vector-sum`, `vector-mul`, ...), which
 work on a whole vector at once.
 
-**Differences from Common Lisp.** The booleans are `#t` and `#f`, not `t` and
-`nil`. Not supported: `for ... and for ...` (stepping in parallel), the
+**Differences from Common Lisp.** False is `#f`, not `nil`. Not supported: `for ... and for ...` (stepping in parallel), the
 variable `it`, `by` with `in` and `on`, `being the elements of`, type
 declarations, `loop-finish`, and multiple values. Clause words are not
 case-sensitive in Common Lisp but are here, so write them in lower case.
+
+### Leaving early
+
+A function returns the value of the last thing it does. To return sooner, from
+the middle of it, use `(return-from name value)`, with the function's name; to
+leave a loop sooner, use `(return value)`.
+
+#### block, return-from
+#### `(return-from name [value])` and `(block name body...)`
+`return-from` leaves the function called `name` that it is written in, at
+once, and makes it return `value` (`'()` if there's none). That can be from
+inside a loop in the function, or inside a `lambda` that the function gives to
+`map` or `for-each`:
+
+```lisp
+(defun first-over (limit numbers)
+  "The first of the numbers that is over the limit, or #f if none is."
+  (dolist (number numbers)
+    (when (> number limit)
+      (return-from first-over number)))
+  #f)
+(first-over 10 '(3 8 12 50))        ; => 12
+(first-over 99 '(3 8 12 50))        ; => #f
+
+(define (safe-ratio a b)
+  (if (= b 0) (return-from safe-ratio 'none))
+  (/ a b))
+(list (safe-ratio 6 3) (safe-ratio 6 0))   ; => (2.0 none)
+```
+
+It works in a function made by `define`, `defun`, `labels`, `flet`, or
+`defmethod`, and in a macro made by `defmacro`. (A `lambda` has no name to
+give.) `(loop named name ...)` gives a loop a name to leave it by.
+
+`block` gives a name to any other piece of code, so that a `return-from` can
+leave it. It evaluates its body, and returns the last form's value:
+
+```lisp
+(block search
+  (dolist (a '(1 2 3))
+    (dolist (b '(4 5 6))
+      (if (= (* a b) 10) (return-from search (list a b)))))
+  'nothing)                         ; => (2 5)
+```
+
+In fact all of these are blocks: a function that uses `return-from` has its
+body in a `block` with its name, and a loop is a block called `nil`, which is
+the one that `return` leaves. A variable that is defined inside a block belongs
+to the block, as in a `let`.
+
+`return-from` goes to the block it is **written in**, which is what makes it
+different from `throw`: a `throw` goes to whichever `catch` is running, so the
+two can be in different functions. A `return-from` that isn't written inside
+its block is an error, and so is one that runs after the block has finished
+(in a `lambda` that was kept and called later). `unwind-protect` cleanups run
+on the way out, and `catch-error` doesn't catch a `return-from`, since it isn't
+an error.
+
+```lisp
+(return-from nowhere 5)
+; an error: return-from: not inside anything called nowhere
+(define keep (block b (lambda () (return-from b 1))))
+(keep)
+; an error: return-from: the block b has already finished
+```
 
 ### Structs
 
@@ -1513,7 +1631,7 @@ expect: it hides mistakes as well.
 The value of `expression`; or, if it has an error, the value of the body of
 the first clause for the error's kind (see "Catching only the problems you
 expect", under `catch-error`), with `var` bound to the error's message. A
-clause whose kind is `error` takes an error of any kind, so it goes last.
+clause whose kind is `error` (or `t`) takes an error of any kind, so it goes last.
 An error of a kind no clause names goes on, as if the `handler-case`
 weren't there, and so does an error in a clause's body. `var` can be left
 out: `(kind () body...)`. It is made of `catch-error`s, one for each clause.
@@ -1562,7 +1680,9 @@ chain of function calls, with a value. `catch` evaluates `tag`, then the
 `(throw tag value)` runs while the body is running, whether in the body
 itself or in any function it calls, everything in between stops at once,
 and `catch` returns `value` (`'()` if there's no value). `throw` is an
-ordinary function. `catch` and `throw` work as they do in Common Lisp.
+ordinary function. `catch` and `throw` work as they do in Common Lisp. (To
+leave the function or the loop that you are writing, `return-from` and `return`
+are simpler: see "Leaving early".)
 
 ```lisp
 ; The first negative number in a list, or '() if there isn't one --
@@ -3925,6 +4045,60 @@ maturities that are quoted, for one -- yields of 0.5, 1, and 2 percent at 5, 10,
 The last one goes up to the middle point and no higher: a spline that is smooth, but not
 monotone, would rise above it between the points.
 
+### Matrices
+
+(In `lisp_matrix.py`.) A matrix is a **list of its rows**, each a vector (or a
+list) of numbers, all of the same length. There is no special type for one, so
+`(list-ref m i)` is row `i`, and `(vector-ref (list-ref m i) j)` is the number in
+row `i` and column `j`, counting from 0. The results are lists of vectors.
+
+#### `(matrix-solve a b)`
+The `x` for which `a` times `x` is `b`: the solution of simultaneous equations.
+Each equation is a row of `a` and a number of the vector `b`. For example, the
+holdings of two bonds that together have a value of 1,000 and a duration of 5
+years (value times duration is 5,000), when their durations are 2 and 10:
+
+```lisp
+(define equations '((1  1)          ; the values add up to 1,000
+                    (2 10)))        ; the values times the durations add up to 5,000
+(matrix-solve equations (vector 1000 5000))      ; => #(625.0 375.0)
+```
+
+`b` can be a matrix as well, each of its columns a problem of its own. If the
+equations don't have exactly one solution, it is an error that says so:
+
+```lisp
+(matrix-solve '((1 1) (2 2)) (vector 1 2))
+; an error: matrix-solve: the matrix is singular, so there is no single answer
+```
+
+#### `(matrix-multiply a b)`
+The product of two matrices: the number in row `i` and column `j` is row `i` of
+`a` times column `j` of `b`, added up. Either one can be a vector, and then so is
+the result: `b`, for a column, or `a`, for a row. For example, the chances of a
+borrower who is current or late now being current or late next month, and in
+two months:
+
+```lisp
+(define next-month '((0.98 0.02)        ; from current: to current, to late
+                     (0.50 0.50)))      ; from late
+(matrix-multiply (vector 100 0) next-month)             ; => #(98.0 2.0)     of 100 loans that are current
+(matrix-multiply (vector 100 0) (matrix-multiply next-month next-month))   ; => #(97.04 2.96)
+```
+
+#### `(matrix-transpose a)`, `(matrix-inverse a)`, `(identity-matrix n)`
+`matrix-transpose` makes the rows into columns. `matrix-inverse` gives the matrix
+that, multiplied by `a`, is the identity matrix, which `identity-matrix` makes: `1`
+on the diagonal, and `0` elsewhere. `a` must be square, and an `a` that has no inverse
+is an error, as for `matrix-solve`. To solve equations, `matrix-solve` is quicker and
+more exact than multiplying by the inverse.
+
+```lisp
+(matrix-transpose '((1 2 3) (4 5 6)))        ; => (#(1.0 4.0) #(2.0 5.0) #(3.0 6.0))
+(matrix-inverse '((2 0) (0 4)))              ; => (#(0.5 0.0) #(0.0 0.25))
+(identity-matrix 2)                          ; => (#(1.0 0.0) #(0.0 1.0))
+```
+
 ### Tables
 
 (In `lisp_tables.py`.) A **table** is a list of `(name . vector)` columns,
@@ -5575,6 +5749,21 @@ raise an error if the file can't be written or read.
 (read-text-file "notes.txt")       ; => "first\nsecond\n"
 ```
 
+#### `(file-exists? path)`, `(list-files [path])`
+`file-exists?` is whether there is a file, or a folder, at `path`. `list-files`
+is what is in the folder at `path` (the current one, unless given), as a list of
+paths in alphabetical order, each ready to give to `read-text-file` or
+`read-csv`. A folder's ends with a `/`. The last part of `path` can be a pattern,
+in which `*` is any characters. Files whose names begin with a dot are left out,
+and a folder that doesn't exist is an error.
+
+<!-- not run by the tests: they need the file that the example before writes -->
+```lisp
+(file-exists? "notes.txt")         ; => #t
+(file-exists? "no-such-file.txt")  ; => #f
+(list-files "note*.txt")           ; => ("notes.txt")
+```
+
 #### `(parse-json text)`, `(json-text value [:indent n])`, `(read-json-file path)`, `(write-json-file path value [:indent n])`
 JSON, read as Lisp data and written from it. Read: an object becomes a hash
 table with string keys, an array a list, `true`/`false` `#t`/`#f`, and
@@ -6246,7 +6435,7 @@ from `init.lsp`, then yours.
 ```lisp
 (defmacro double-it (x) `(* 2 ,x))
 (member 'double-it (defined-macros))      ; => (double-it)
-(member 'loop (defined-macros))           ; => (loop return return-from double-it)
+(member 'loop (defined-macros))           ; => (loop return double-it)
 ```
 
 #### `(bound-variables)`
@@ -6884,6 +7073,7 @@ The Python files:
 | `lisp_core.py` | The language itself: data types, the reader, environments, the evaluator and special forms, call tracing, and the printer. It imports none of the other files. |
 | `lisp_builtins.py` | The general built-in procedures (numbers, lists, strings, making and reading vectors, dates, hash tables, output, ...) and `make_global_env()`, which builds a new environment containing every builtin |
 | `lisp_vector_math.py` | Arithmetic, comparisons, statistics, and time-series functions on whole vectors (`vector-mul`, `vector>`, `vector-mean`, `vector-lag`, ...) |
+| `lisp_matrix.py` | Matrices: `matrix-multiply`, `matrix-solve`, `matrix-inverse`, ... |
 | `lisp_regex.py` | Regular expressions: `regex-search`, `regex-replace`, ... |
 | `lisp_tables.py` | Tables: `table-filter`, `table-sort`, `table-group-by`, `table-join`, ... |
 | `lisp_stratify.py` | Stratification tables: `stratify`, `stratify-all`, `stratify-plan` |

@@ -171,6 +171,12 @@ class LispTestCase(unittest.TestCase):
     def assertShows(self, src, expected):
         self.assertEqual(self.show(src), expected, msg="source: %s" % src)
 
+    def assertAll(self, cases):
+        """assertShows for each of the (source, expected) pairs."""
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertShows(source, expected)
+
     def assertLispError(self, src, fragment=""):
         """`src` must raise the interpreter's own LispError whose message
         contains `fragment`."""

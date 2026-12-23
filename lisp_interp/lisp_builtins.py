@@ -13,6 +13,7 @@ To add builtins of your own, see "Adding your own builtins" in
 lisp_interpreter_reference.md."""
 
 import datetime
+import glob
 import itertools
 import math
 import numbers
@@ -33,7 +34,7 @@ from lisp_core import (
     apply_proc, builtin_names, check_numbers, check_required_methods, lisp_equal, plural, check_vector_elements, expand_macro, gensym,
     get_verbose_level, is_true, keyword_options,
     lisp_error_of_kind, list_to_pairs, pairs_to_list, parse, pretty_print_string,
-    closure_variables, reconstruct_macro_source, reconstruct_procedure_source, resolve_literals, run_file, seval,
+    closure_variables, function_body, reconstruct_macro_source, reconstruct_procedure_source, resolve_literals, run_file, seval,
     set_verbose_level, set_vector_precision, throw_to, to_display_string, to_string, parse_date_text, vector_precision,
 )
 import lisp_alpha_vantage
@@ -84,6 +85,7 @@ import lisp_backgammon
 import lisp_baseball
 import lisp_investment_paths
 import lisp_maps
+import lisp_matrix
 import lisp_notebook_files
 import lisp_options
 import lisp_portfolio
@@ -550,6 +552,7 @@ def typep(x, type_name):
 
 
 BOOLEAN_BUILTINS = {
+    "t": True,                  # Common Lisp's name for #t, so that (cond (test ...) (t ...)) works
     "typep": typep,
     "not": lambda x: not is_true(x),
     "eq?": lambda a, b: a is b or lisp_equal(a, b),
@@ -1420,6 +1423,27 @@ def read_text_file(path):
         return LispString(f.read())
 
 
+def file_exists(path):
+    """(file-exists? path) -- whether there is a file, or a folder, at `path`
+    (a leading ~ is your home folder)."""
+    return os.path.exists(os.path.expanduser(str(path)))
+
+
+def list_files(path="."):
+    """(list-files [path]) -- what is in the folder at `path` (the current
+    one, unless given), as a list of paths in alphabetical order, each ready
+    to give to read-text-file or read-csv. A folder's ends with a /. The last
+    part of path can be a pattern, in which * is any characters: (list-files
+    "data/*.csv"). Files whose names begin with a dot are left out."""
+    pattern = os.path.expanduser(str(path))
+    if os.path.isdir(pattern):
+        pattern = os.path.join(glob.escape(pattern), "*") if pattern != "." else "*"
+    elif not glob.has_magic(pattern):
+        raise LispError("list-files: there is no folder at %s" % path)
+    found = sorted(glob.glob(pattern))
+    return list_to_pairs([LispString(name + "/" if os.path.isdir(name) else name) for name in found])
+
+
 def read_line(prompt=""):
     """(read-line [prompt]) -- a line typed by the user, as a string (without
     the newline), after showing prompt; #f at the end of the input (Ctrl-D
@@ -1555,6 +1579,8 @@ STRING_BUILTINS = {
     "read-line": read_line,
     "write-text-file": write_text_file,
     "read-text-file": read_text_file,
+    "file-exists?": file_exists,
+    "list-files": list_files,
     "format": lisp_format,
     "format-value": format_value,
 }
@@ -2249,6 +2275,7 @@ def make_introspection_builtins(env, out):
         "%declare-special!": declare_special,
         "special-variable?": special_variable,
         "%globally-bound?": globally_bound,
+        "%function-body": lambda name, code: list_to_pairs(function_body(name, code)),
     }
 
 
@@ -2290,7 +2317,7 @@ COMMAND_LINE_BUILTINS = {
 SHARED_BUILTIN_TABLES = (
     NUMBER_BUILTINS, BOOLEAN_BUILTINS, LIST_BUILTINS, CXR_BUILTINS, POSITION_BUILTINS, PROCEDURE_BUILTINS,
     STRUCT_BUILTINS, HASH_TABLE_BUILTINS, STRING_BUILTINS, lisp_regex.BUILTINS, VECTOR_BUILTINS, DATE_BUILTINS,
-    COMMAND_LINE_BUILTINS, lisp_vector_math.BUILTINS, lisp_tables.BUILTINS, lisp_stratify.BUILTINS, lisp_explore.BUILTINS, lisp_cluster.BUILTINS,
+    COMMAND_LINE_BUILTINS, lisp_vector_math.BUILTINS, lisp_matrix.BUILTINS, lisp_tables.BUILTINS, lisp_stratify.BUILTINS, lisp_explore.BUILTINS, lisp_cluster.BUILTINS,
     lisp_time_series.BUILTINS, lisp_csv.BUILTINS, lisp_regression.BUILTINS, lisp_sqlite.BUILTINS, lisp_fred.BUILTINS, lisp_nyfed.BUILTINS,
     lisp_sec.BUILTINS, lisp_sec_filings.BUILTINS, lisp_sec_insiders.BUILTINS, lisp_fdic.BUILTINS, lisp_bank_screen.BUILTINS, lisp_house_prices.BUILTINS, lisp_local_economy.BUILTINS, lisp_bank_backtest.BUILTINS, lisp_sec_locations.BUILTINS, lisp_store_backtest.BUILTINS, lisp_mortgage_delinquency.BUILTINS, lisp_bank_takeover.BUILTINS, lisp_company_screen.BUILTINS, lisp_company_screen_history.BUILTINS, lisp_delisted_stocks.BUILTINS, lisp_baby_bond_terms.BUILTINS, lisp_fdic_facts.BUILTINS, lisp_fed_holding.BUILTINS, lisp_census.BUILTINS, lisp_bls.BUILTINS, lisp_bea.BUILTINS,
     lisp_maps.BUILTINS, lisp_google.BUILTINS, lisp_financial_model.BUILTINS, lisp_financial_sensitivity.BUILTINS, lisp_financial_compare.BUILTINS, lisp_financial_peers.BUILTINS, lisp_schwab.BUILTINS, lisp_alpha_vantage.BUILTINS, lisp_fmp.BUILTINS, lisp_company_brief.BUILTINS, lisp_finra.BUILTINS,

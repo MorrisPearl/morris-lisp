@@ -10,7 +10,7 @@ import shutil
 import urllib.parse
 from html import escape as html_escape
 
-from lisp_core import LispError, LispString, NIL, Tokens, _brief, read_from
+from lisp_core import LispError, LispString, NIL, Tokens, _brief, end_of_block_comment, read_from
 
 
 def top_level_form_texts(text):
@@ -28,10 +28,13 @@ def top_level_form_texts(text):
         end = tokens.end_of(tokens.position - 1)
         line_end = text.find("\n", end)
         line_end = len(text) if line_end == -1 else line_end
-        if text[end:line_end].lstrip().startswith(";"):          # a comment at the end of the form's line is the form's own
+        rest_of_line = text[end:line_end].lstrip()
+        if rest_of_line.startswith(";"):                         # a comment at the end of the form's line is the form's own
             end = line_end
-        comment = text.find(";", previous_end, start)            # a comment between the forms goes with this one
-        texts.append(text[comment if comment != -1 else start:end].strip())
+        elif rest_of_line.startswith("#|"):                      # (and so is one of this kind, which may go on for more lines)
+            end = end_of_block_comment(text, line_end - len(rest_of_line))
+        comments = [place for place in (text.find(";", previous_end, start), text.find("#|", previous_end, start)) if place != -1]
+        texts.append(text[min(comments + [start]):end].strip())  # a comment between the forms goes with this one
         previous_end = end
     return texts
 

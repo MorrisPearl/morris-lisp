@@ -78,7 +78,7 @@
 ; ((display i) (set! i (+ i 1))). Then (gensym "while-loop") makes a new
 ; symbol, say %while-loop-1, for loop-name. The template
 ;
-;   `(let ()
+;   `(block nil
 ;      (define (,loop-name)
 ;        (if ,test
 ;            (begin ,@body (,loop-name))
@@ -87,7 +87,7 @@
 ;
 ; becomes
 ;
-;   (let ()
+;   (block nil
 ;     (define (%while-loop-1)
 ;       (if (< i 3)
 ;           (begin (display i) (set! i (+ i 1)) (%while-loop-1))
@@ -282,21 +282,9 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
 
 ; (return [value]) inside dolist, dotimes, do, while, or loop
 ; Leaves the loop at once, and makes it return value ('() if there's none).
-; return is a throw (see "catch throw" in lisp_interpreter_reference.md), so
-; a loop whose body uses return is wrapped in a catch for it. Only a loop
-; that uses return gets the catch, because every catch that is in effect
-; counts against how deeply functions can call themselves (about 250 deep).
-; The return and return-from macros, and loop, are in loop.lsp.
-(define (block--uses-return? forms)
-  "Whether the symbol return is anywhere in forms (at any depth)."
-  (cond ((pair? forms) (or (block--uses-return? (car forms)) (block--uses-return? (cdr forms))))
-        (else (eq? forms 'return))))
-
-(define (block--around body expansion)
-  "expansion, the code of a loop, wrapped in the catch that return throws to if body uses return."
-  (if (block--uses-return? body)
-      `(catch 'loop-nil ,expansion)
-      expansion))
+; As in Common Lisp, each of these loops is a block called nil, and
+; (return value) means (return-from nil value): see "block, return-from" in
+; lisp_interpreter_reference.md. The return macro, and loop, are in loop.lsp.
 
 ; (dolist (var list [result]) body...)
 ; Evaluates the body forms once for each element of list (a list or a
@@ -310,7 +298,8 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
 ;
 ; expands to a local function that calls itself for the rest of the list:
 ;
-;   (let ((%dolist-items-3 '(1 2 3)))
+;   (block nil
+;     (define %dolist-items-3 '(1 2 3))
 ;     (define (%dolist-loop-1 %dolist-remaining-2)
 ;       (if (null? %dolist-remaining-2)
 ;           (let ((x '())) total)
@@ -333,17 +322,17 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
         (loop-name (gensym "dolist-loop"))
         (remaining (gensym "dolist-remaining"))
         (items (gensym "dolist-items")))
-    (block--around body
-      `(let ((,items ,list-expr))
-         (define (,loop-name ,remaining)
-           (if (null? ,remaining)
-               (let ((,var '())) ,result-expr)
-               (let ((,var (car ,remaining)))
-                 ,@body
-                 (,loop-name (cdr ,remaining)))))
-         (,loop-name (cond ((list? ,items) ,items)
-                           ((vector? ,items) (vector->list ,items))
-                           (else (error "dolist: expected a list or a vector, not" ,items))))))))
+    `(block nil
+       (define ,items ,list-expr)
+       (define (,loop-name ,remaining)
+         (if (null? ,remaining)
+             (let ((,var '())) ,result-expr)
+             (let ((,var (car ,remaining)))
+               ,@body
+               (,loop-name (cdr ,remaining)))))
+       (,loop-name (cond ((list? ,items) ,items)
+                         ((vector? ,items) (vector->list ,items))
+                         (else (error "dolist: expected a list or a vector, not" ,items)))))))
 
 ; (dotimes (var count [result]) body...)
 ; Evaluates the body forms count times, with var bound to 0, 1, ..., count - 1,
@@ -356,7 +345,8 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
 ;
 ; expands to a local function that calls itself with the next number:
 ;
-;   (let ((%dotimes-count-2 4))
+;   (block nil
+;     (define %dotimes-count-2 4)
 ;     (define (%dotimes-loop-1 i)
 ;       (if (< i %dotimes-count-2)
 ;           (begin (set! total (+ total i)) (%dotimes-loop-1 (+ i 1)))
@@ -372,13 +362,13 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
         (result-expr (if (= (length spec) 3) (caddr spec) ''()))
         (loop-name (gensym "dotimes-loop"))
         (count (gensym "dotimes-count")))
-    (block--around body
-      `(let ((,count ,(cadr spec)))
-         (define (,loop-name ,var)
-           (if (< ,var ,count)
-               (begin ,@body (,loop-name (+ ,var 1)))
-               ,result-expr))
-         (,loop-name 0)))))
+    `(block nil
+       (define ,count ,(cadr spec))
+       (define (,loop-name ,var)
+         (if (< ,var ,count)
+             (begin ,@body (,loop-name (+ ,var 1)))
+             ,result-expr))
+       (,loop-name 0))))
 
 ; (while test body...)
 ; Evaluates test; if it's true, evaluates the body forms and starts again.
@@ -392,16 +382,16 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
 ;
 ; expands to
 ;
-;   (let ()
+;   (block nil
 ;     (define (%while-loop-1)
 ;       (if (< i 3)
 ;           (begin (display i) (set! i (+ i 1)) (%while-loop-1))
 ;           '()))
 ;     (%while-loop-1))
-(define (while--code test body)
-  "The code of a while loop, without the catch for return."
+(define (while--code opening test body)
+  "The code of a while loop. opening is how it starts: (block nil), or (let ()) for one that return doesn't leave."
   (let ((loop-name (gensym "while-loop")))
-    `(let ()
+    `(,@opening
        (define (,loop-name)
          (if ,test
              (begin ,@body (,loop-name))
@@ -409,13 +399,13 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
        (,loop-name))))
 
 (defmacro while (test . body)
-  (block--around body (while--code test body)))
+  (while--code '(block nil) test body))
 
-; while--without-catch is while without the catch for return. loop (loop.lsp)
-; is made of one, because a return in a loop's clauses must leave the loop
-; itself, which has a catch of its own.
-(defmacro while--without-catch (test . body)
-  (while--code test body))
+; while--without-block is a while that return doesn't leave. loop (loop.lsp) is
+; made of one, because a return in a loop's clauses must leave the whole loop,
+; which is a block itself.
+(defmacro while--without-block (test . body)
+  (while--code '(let ()) test body))
 
 ; (do ((var init [step])...) (end-test result...) body...)
 ; Common Lisp's do loop. Binds each var to its init, then repeats:
@@ -433,7 +423,7 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
 ;
 ; expands to
 ;
-;   (let ()
+;   (block nil
 ;     (define (%do-loop-2 i total)
 ;       (if (= i 5)
 ;           (begin total)
@@ -463,13 +453,12 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
          (end-test (car end-clause))
          (results (cdr end-clause))
          (result-form (if (null? results) ''() (cons 'begin results))))
-    (block--around body
-      `(let ()
-         (define (,loop-name ,@vars)
-           (if ,end-test
-               ,result-form
-               (begin ,@body (,loop-name ,@steps))))
-         (,loop-name ,@inits)))))
+    `(block nil
+       (define (,loop-name ,@vars)
+         (if ,end-test
+             ,result-form
+             (begin ,@body (,loop-name ,@steps))))
+       (,loop-name ,@inits))))
 
 ; (assert test [message...])
 ; Does nothing if test is true. If it's false, stops with an error naming
@@ -502,8 +491,8 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
 ; (handler-case expression (kind (var) body...)...)
 ; The value of expression; or, if it has an error, the value of the body of
 ; the first clause whose kind is the error's (see :only in catch-error), with
-; var bound to the error's message. A clause whose kind is error takes an
-; error of any kind, so it goes last. An error of a kind no clause names
+; var bound to the error's message. A clause whose kind is error (or t) takes
+; an error of any kind, so it goes last. An error of a kind no clause names
 ; goes on, as if the handler-case weren't there; so does an error in a
 ; clause's body. var can be left out: (kind () body...).
 ;
@@ -534,7 +523,7 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
         (message (gensym))
         (numbers (iota (length clauses))))
     (define (catch-for clause number inner)
-      (if (eq? (car clause) 'error)
+      (if (or (eq? (car clause) 'error) (eq? (car clause) 't))
           `(catch-error ,inner (,message) (list ,number ,message))
           `(catch-error ,inner (,message) :only (,(car clause)) (list ,number ,message))))
     (define (body-for clause number)
@@ -695,8 +684,9 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
 ;   ((key1 key2 ...) body...)   several keys
 ;   (key body...)               a single key
 ;   (else body...)              used if no other clause matches; it must be
-;                               the last clause (otherwise works the same,
-;                               as in Common Lisp)
+;                               the last clause (otherwise and t work the
+;                               same, as in Common Lisp; to match the symbol
+;                               t itself, write ((t) body...))
 ;
 ; If nothing matches and there's no else clause, case returns '().
 ;
@@ -715,8 +705,8 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
 ;           ((member %case-key-1 '("NY" "NJ" "CT")) 'northeast)
 ;           (else 'other)))
 (define (case--else-clause? clause)
-  "Whether clause is an else (or otherwise) clause."
-  (or (eq? (car clause) 'else) (eq? (car clause) 'otherwise)))
+  "Whether clause is an else clause, which can also be written otherwise or t."
+  (if (member (car clause) '(else otherwise t)) #t #f))
 
 (define (case--cond-clause key-var clause last?)
   "One case clause, as the cond clause it becomes. last? says whether it's
@@ -727,7 +717,8 @@ the last clause, the only place an else clause is allowed."
         ((case--else-clause? clause)
          (if last?
              (cons 'else (cdr clause))
-             (error "case: the" (car clause) "clause must be the last one")))
+             (error "case: the" (car clause) "clause must be the last one, since it takes everything (to match the symbol"
+                    (car clause) "itself, put it in a list:" (cons (list (car clause)) (cdr clause)) ")")))
         (else
          (let ((keys (if (list? (car clause)) (car clause) (list (car clause)))))
            (cons `(member ,key-var ',keys) (cdr clause))))))
@@ -818,6 +809,18 @@ is evaluated once, first. who names the macro, for an error."
 (defmacro setf (place value)
   (setf--expand place "setf:"
     (lambda (current set) `(begin ,(set value) ,current))))
+
+; (setq variable value ...)
+; Common Lisp's older way to give variables new values: (setq a 1 b 2) sets a,
+; then b, and returns the last value. Each is a (setf variable value).
+(defmacro setq variables-and-values
+  (define (assignments remaining)
+    (cond ((null? remaining) '())
+          ((or (not (symbol? (car remaining))) (null? (cdr remaining)))
+           (error "setq: expected (setq variable value ...), not" (cons 'setq variables-and-values)))
+          (else (cons `(setf ,(car remaining) ,(cadr remaining))
+                      (assignments (cddr remaining))))))
+  `(begin ,@(assignments variables-and-values)))
 
 (defmacro incf (place . n)
   (setf--expand place "incf:"
@@ -1257,6 +1260,7 @@ one of names (unless allow-other-keys)."
 ; do the same.
 ;
 ;   (defun name (parameter...) body...)       same as (define (name parameter...) body...)
+;   (progn form...)                           same as (begin form...)
 ;   (funcall f argument...)                   same as (f argument...)
 ;   (mapcar f list...)                        same as (map f list...)
 ;   (flet ((name (parameter...) body...)...) body...)     local functions
@@ -1275,6 +1279,11 @@ one of names (unless allow-other-keys)."
   (unless (symbol? name)
     (error "defun: expected (defun name (parameter...) body...), and the name must be a symbol, not" name))
   `(define (,name ,@parameters) ,@body))
+
+; (progn form...)
+; Evaluates the forms in order, and returns the last one's value.
+(defmacro progn forms
+  `(begin ,@forms))
 
 (define (funcall f . arguments)
   "(funcall f argument...) -- call the function f with the arguments: Common
@@ -1298,6 +1307,8 @@ first elements of the lists, then the second, and so on."
 ;     (even-depth? 10))                       ; => #t
 ;
 ; labels is a scope with a define for each function; flet is a let of lambdas.
+; (%function-body gives a lambda what define gives a function by itself: a
+; block with its name, if its body uses return-from.)
 (define (flet--check-definitions definitions who)
   (unless (and (list? definitions)
                (every (lambda (definition)
@@ -1317,7 +1328,8 @@ first elements of the lists, then the second, and so on."
 (defmacro flet (definitions . body)
   (flet--check-definitions definitions "flet:")
   `(let ,(map (lambda (definition)
-                `(,(car definition) (lambda ,(cadr definition) ,@(cddr definition))))
+                `(,(car definition)
+                  (lambda ,(cadr definition) ,@(%function-body (car definition) (cddr definition)))))
               definitions)
      ,@body))
 
@@ -1389,10 +1401,14 @@ first elements of the lists, then the second, and so on."
 ;     (number (* x 2))
 ;     ((string symbol) (string-append "name: " (to-string x)))
 ;     (otherwise 'something-else))
+(define (typecase--otherwise-clause? clause)
+  "Whether clause is an otherwise (or else) clause. (A t clause is an ordinary one: everything is of type t.)"
+  (or (eq? (car clause) 'otherwise) (eq? (car clause) 'else)))
+
 (define (typecase--clause key-var clause)
   (cond ((not (pair? clause))
          (error "typecase: each clause must be (type body...), not" clause))
-        ((case--else-clause? clause) (cons 'else (cdr clause)))
+        ((typecase--otherwise-clause? clause) (cons 'else (cdr clause)))
         (else
          (let ((types (if (list? (car clause)) (car clause) (list (car clause)))))
            (cons `(or ,@(map (lambda (type) `(typep ,key-var ',type)) types))
@@ -1404,7 +1420,7 @@ first elements of the lists, then the second, and so on."
        (cond ,@(map (lambda (clause) (typecase--clause key-var clause)) clauses)))))
 
 (defmacro etypecase (key-expr . clauses)
-  (when (some case--else-clause? clauses)
+  (when (some typecase--otherwise-clause? clauses)
     (error "etypecase: an etypecase has no otherwise clause -- use typecase for that"))
   (let ((key-var (gensym "etypecase-key")))
     `(let ((,key-var ,key-expr))

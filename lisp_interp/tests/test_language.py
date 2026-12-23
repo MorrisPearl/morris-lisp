@@ -2089,11 +2089,6 @@ class TestStandardMacros(LispTestCase):
 class TestLoop(LispTestCase):
     """loop.lsp: the Common Lisp loop macro."""
 
-    def assertAll(self, cases):
-        for source, expected in cases:
-            with self.subTest(source=source):
-                self.assertShows(source, expected)
-
     # -- stepping ----------------------------------------------------------
 
     def test_counting(self):
@@ -2405,11 +2400,11 @@ class TestLoop(LispTestCase):
         ])
 
     def test_a_return_in_a_function_the_loop_calls_is_not_found(self):
-        # Like return in Common Lisp, it belongs to the loop it's written in. (The loop only
-        # sets up a place for it to go when it sees a return in its own clauses.)
+        # Like return in Common Lisp, it belongs to the loop it's written in.
         self.run_lisp("(define (check x) (if (> x 2) (return x)))")
         self.assertLispError("(loop for x in '(1 2 3 4) do (check x))", "return: not inside a loop")
-        self.assertShows("(catch 'loop-nil (loop for x in '(1 2 3 4) do (check x)))", "3")     # throw and catch do it
+        self.run_lisp("(define (throw-if-big x) (if (> x 2) (throw 'big x)))")
+        self.assertShows("(catch 'big (loop for x in '(1 2 3 4) do (throw-if-big x)))", "3")     # throw and catch do it
 
     def test_return_leaves_only_the_innermost_loop(self):
         self.assertShows("(loop for i from 1 to 3 collect (loop for j from 1 to 5 do (if (> j i) (return j))))", "(2 3 4)")
@@ -2433,7 +2428,7 @@ class TestLoop(LispTestCase):
 
     def test_return_and_return_from_outside_a_loop_are_errors(self):
         self.assertLispError("(return 5)", "return: not inside a loop -- return leaves a dolist, dotimes, do, while, or loop")
-        self.assertLispError("(return-from nowhere 5)", "nothing catches nowhere")
+        self.assertLispError("(return-from nowhere 5)", "return-from: not inside anything called nowhere")
 
     def test_return_leaves_dolist_dotimes_do_and_while_too(self):
         self.assertAll([
@@ -2446,9 +2441,9 @@ class TestLoop(LispTestCase):
             ("(dolist (x '(1 2 3)) (dolist (y '(10 20)) (when (= y 20) (return y))) (when (= x 2) (return 'outer)))", "outer"),
         ])
 
-    def test_only_a_loop_that_uses_return_is_wrapped_in_a_catch(self):
-        self.assertNotIn("catch", lisp_core.to_string(self.run_lisp("(macroexpand-1 '(dolist (x xs) (print x)))")))
-        self.assertIn("(catch (quote loop-nil)", lisp_core.to_string(self.run_lisp("(macroexpand-1 '(dolist (x xs) (return x)))")))
+    def test_a_loop_is_a_block_called_nil(self):
+        for loop in ("(dolist (x xs) (print x))", "(dotimes (i 3) (print i))", "(while #t (f))", "(do () (#t)) ", "(loop for x in xs do (f x))"):
+            self.assertTrue(lisp_core.to_string(self.run_lisp("(macroexpand-1 '%s)" % loop)).startswith("(block nil "), loop)
 
     def test_return_works_from_a_loop_in_a_function_called_again_and_again(self):
         self.run_lisp("(define (first-big xs) (loop for x in xs when (> x 10) return x))")

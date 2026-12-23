@@ -139,6 +139,9 @@ def _split_doc_forms(block):
             j = block.find("\n", i)
             i = n if j < 0 else j
             continue
+        if block.startswith("#|", i):
+            i = lisp_core.end_of_block_comment(block, i)
+            continue
         start, depth, in_str = i, 0, False
         while i < n:
             c = block[i]
