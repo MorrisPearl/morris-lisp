@@ -1,6 +1,6 @@
 # Schwab updater
 
-A small Cloudflare Worker with four jobs:
+A small Cloudflare Worker with five jobs:
 
 1. **A page you sign in from, anywhere.** Open it, enter its password, click *Sign in to Schwab*, and sign in on Schwab's own page. The Worker keeps the
    tokens (encrypted) in the database. A Schwab sign-in lasts 7 days, so do this at least once a week. (Or sign in on the Mac, with `(schwab-login creds)`:
@@ -17,6 +17,7 @@ A small Cloudflare Worker with four jobs:
    `company-screen` shows. A morning with nothing behind does nothing.
 3. **The database, read-only, for the Lisp programs** (`/api/...`, below), with a key of its own, so that they can read it from any computer.
 4. **The Schwab sign-in, for the Lisp programs** (`/schwab/token`, below), with another key, so that the Mac and the Worker have one sign-in between them.
+5. **The company-screen of each month** (below): the table of every company, made in a container, and kept.
 
 It does not touch accounts, positions or orders itself: it asks only for `/marketdata/v1/pricehistory` and `/marketdata/v1/instruments`. But the sign-in it
 keeps, and the tokens it gives the Lisp programs, can: see "The Schwab sign-in, shared with the Mac".
@@ -80,6 +81,30 @@ npx wrangler workflows trigger schwab-updater-local-economy
 ```
 
 The database was made with `wrangler d1 create local-economy`; its id is in `wrangler.toml`.
+
+## The company-screen of each month
+
+A fifth D1 database, `company-screens` (`screens-schema.sql`), has a table for each month, such as `screen 2026-12-17`: what `(company-screen creds)`
+made that day, a row for each of about 4,600 stocks, about 2 MB. In time they show how the companies chosen from them did, with nothing in them that was not
+known on the day. The API serves it to a query whose body has `"database": "screens"`; `(screens-database creds)` in Lisp is that database.
+
+After each day's update, if the month has no screen yet, the Workflow `schwab-updater-company-screen` makes one (`src/company-screen.js`). The screen is Python,
+and takes about 400 MB of memory, where a Worker has 128, so it is made in a **container** (`src/screen-container.js`): a small computer with Python that
+Cloudflare starts for it, and that is stopped when it is done. The container fetches this repository from GitHub, installs numpy, and runs
+`screen-container/company_screen_job.py`, so it uses the `company-screen` that is on GitHub that day; a change to it needs no deployment. It takes a few
+minutes. A container that fails is tried once more, and then the next morning. The page's log has a line on each.
+
+What the container is given: the SEC user agent (`SEC_USER_AGENT`), this Worker's address and the key to its API, which only reads, and a Schwab access token,
+good for 30 minutes at most. It never gets the sign-in or its key, and it cannot write to a database: the Worker fetches the finished table from it and saves it.
+
+To make today's screen now, even if the month has one (`again`):
+
+```bash
+npx wrangler workflows trigger schwab-updater-company-screen '{"again": true}'
+```
+
+The Workers Paid plan includes 25 GB-hours of containers a month, far more than this uses. The database was made with
+`wrangler d1 create company-screens` and `wrangler d1 execute company-screens --remote --file=screens-schema.sql`; its id is in `wrangler.toml`.
 
 ## The Federal Reserve's reports on bank holding companies
 
@@ -226,9 +251,9 @@ sqlite3 ../../data/financial_data.db .dump | grep -v -E '^(BEGIN TRANSACTION;|CO
 wrangler d1 execute finance --remote --file=/tmp/financial_data.sql
 ```
 
-**4. Set the secrets.** Eight of them. `ADMIN_PASSWORD` is the password of the page (make one up, long; it is not in the credentials file). The other seven
-are keys you already have in the credentials file of the Lisp interpreter (`credentials.json`). Do not upload that file: it has many more keys than this needs.
-`set-secrets.sh` takes the seven from it, one at a time, straight into Cloudflare, without showing them:
+**4. Set the secrets.** Ten of them. `ADMIN_PASSWORD` is the password of the page (make one up, long; it is not in the credentials file). The other nine
+are entries you already have in the credentials file of the Lisp interpreter (`credentials.json`). Do not upload that file: it has many more keys than this needs.
+`set-secrets.sh` takes the nine from it, one at a time, straight into Cloudflare, without showing them:
 
 ```bash
 wrangler secret put ADMIN_PASSWORD
@@ -244,6 +269,8 @@ wrangler secret put ADMIN_PASSWORD
 | `FRED_API_KEY` | Freddie Mac's mortgage rates | `fred_api_key` |
 | `FMP_API_KEY` | what Financial Modeling Prep (a paid plan) says of each stock, and the splits | `fmp_api_key` |
 | `BLS_API_KEY` | unemployment by state and county | `bureau_of_labor_statistics_api_key` |
+| `SEC_USER_AGENT` | the month's company-screen: the name and address the SEC wants with every request | `sec_user_agent` |
+| `WORKER_URL` | the same: this Worker's own address, where the container reads the database (written by `set-database-key.sh`, below) | `financial_database_url` |
 
 A source whose secrets are not set is skipped, and the log says which.
 

@@ -191,10 +191,10 @@ def access_token(credentials_path, who):
     if worker:
         return lisp_schwab_worker.access_token(worker, credentials_path, who)
     tokens = load_tokens(credentials_path, who)
-    if not tokens.get("refresh_token"):         # (only an access token, from a Worker that is no longer used)
-        raise LispError("%s: not signed in to Schwab -- sign in with (schwab-login creds)" % who)
     if time.time() < tokens["access_expires"]:
         return tokens["access_token"]
+    if not tokens.get("refresh_token"):         # (only an access token was given here, as to the monthly company-screen on Cloudflare)
+        raise LispError("%s: not signed in to Schwab -- sign in with (schwab-login creds)" % who)
     if time.time() >= tokens["refresh_expires"]:
         raise LispError("%s: the Schwab sign-in has run out (it lasts %d days) -- sign in again with "
                         "(schwab-login creds)" % (who, REFRESH_DAYS))

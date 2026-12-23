@@ -9,8 +9,8 @@
 ;   (company-screen-candidates stocks :least-momentum-rank 0) ; whether they are rising or not
 ;
 ;   (save-company-screen stocks "screens.db")                 ; keep it, once a month, say
-;   (save-monthly-company-screen creds "screens.db")          ; or make it and keep it, if this month has none yet
-;   (define results (company-screen-results "screens.db"))    ; how the candidates of each saved screen did by the next one
+;   (define screens (screens-database creds))                 ; or use those that Cloudflare makes and keeps, one a month
+;   (define results (company-screen-results screens))         ; how the candidates of each saved screen did by the next one
 ;   (show-company-screen-results results)
 ;
 ;   (company-screen-backtest creds "past.db")                ; screens as they would have been on the first of each month since
@@ -94,36 +94,8 @@ just the candidates: the rest are what they are compared with."
     (sqlite-write-table conn (string-append company-screens--prefix (company-screens--day-text day)) stocks 'replace))
   (saved-company-screens path))
 
-(define company-screens--fewest-stocks 3000)     ; a whole screen has about 4,600: one with fewer than this is missing something
-
-(define (company-screens--saved-in-month saved day)
-  "The latest of the days saved (from saved-company-screens) in the month of day, or '() if there is none."
-  (let ((in-month (filter (lambda (one) (and (= (date-year one) (date-year day)) (= (date-month one) (date-month day))))
-                          (vector->list (table-column saved "day")))))
-    (if (null? in-month) '() (car (reverse in-month)))))
-
-(define (save-monthly-company-screen creds path &key (day (today)) (fewest-stocks company-screens--fewest-stocks))
-  "Make the screen of every company (company-screen, a minute or two) and keep it in the SQLite file at path, unless one of this
-month is there already: so it can be called every day, and keeps the first screen of each month. It says what it did, and returns the
-days saved so far. A screen of fewer than :fewest-stocks (3,000) is missing something, and isn't kept: it is an error, and
-another day can try again.
-examples/save_company_screen.lsp calls it, for a job that the computer runs each day."
-  (let* ((saved (saved-company-screens path))
-         (this-months (company-screens--saved-in-month saved day)))
-    (if (not (null? this-months))
-        (begin
-          (display (format "{}: this month's screen is saved already, of {}.\n" (company-screens--day-text day) (date->string this-months)))
-          saved)
-        (let* ((stocks (company-screen creds))
-               (count (table-row-count stocks)))
-          (when (< count fewest-stocks)
-            (error "save-monthly-company-screen: the screen has only" count "stocks, so it wasn't saved: something is missing from it"))
-          (let ((saved-now (save-company-screen stocks path :day day)))
-            (display (format "{}: saved the screen of {} stocks in {}.\n" (company-screens--day-text day) count path))
-            saved-now)))))
-
 (define (saved-company-screens path)
-  "The days of the screens saved in the file at path, oldest first, and how many stocks each has: a table of day and stocks."
+  "The days of the screens saved in the file at path (or on Cloudflare: (screens-database creds)), oldest first, and how many stocks each has: a table of day and stocks."
   (with-sqlite (conn path)
     (let ((names (vector->list (table-column
                    (sqlite-query conn "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ? ORDER BY name" '() '()
@@ -137,7 +109,8 @@ examples/save_company_screen.lsp calls it, for a job that the computer runs each
         '("day" "stocks")))))
 
 (define (saved-company-screen path day)
-  "The screen saved on the day (a date, or YYYY-MM-DD text) in the file at path: a table, as company-screen made it."
+  "The screen saved on the day (a date, or YYYY-MM-DD text) in the file at path (or on Cloudflare: (screens-database creds)): a table,
+as company-screen made it."
   (with-sqlite (conn path)
     (sqlite-query conn (string-append "SELECT * FROM \"" company-screens--prefix (company-screens--day-text day) "\""))))
 

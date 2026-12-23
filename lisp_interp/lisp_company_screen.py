@@ -105,6 +105,7 @@ import datetime
 
 import numpy as np
 
+import lisp_cloud_database
 import lisp_company_screen_fmp
 import lisp_company_screen_prices
 import lisp_financial_model
@@ -115,6 +116,7 @@ from lisp_core import LispError, LispVector, NIL, keyword_options
 from lisp_data_common import text_list
 from lisp_tables import table_from_tuples
 
+SCREENS_DATABASE_NAME = "screens"      # what the Worker's API calls the database of saved screens
 MILLION = 1e6
 QUARTERS_PER_YEAR = 4
 QUARTERS_READ = 9                       # the quarter it is now, and the two years before: each quarter and the same a year before
@@ -779,7 +781,16 @@ def company_screen(credentials_path, *options):
     return table_from_tuples(rows, SCREEN_COLUMNS)
 
 
+def screens_database(credentials_path):
+    """(screens-database creds) -- the database on Cloudflare of the company-screen of each month, which the Worker in cloudflare/schwab-updater makes and
+    saves by itself: a value to give where the path of a file of screens goes, as in (saved-company-screens (screens-database creds)),
+    saved-company-screen and company-screen-results. It is read-only."""
+    market = lisp_cloud_database.database_from(credentials_path, "screens-database")
+    return lisp_cloud_database.LispCloudDatabase(market.url, market.key, SCREENS_DATABASE_NAME)
+
+
 BUILTINS = {
     "company-screen": company_screen,
+    "screens-database": screens_database,
     "rank-in-groups": rank_in_groups,
 }

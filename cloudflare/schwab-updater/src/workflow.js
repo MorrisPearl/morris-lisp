@@ -1,14 +1,23 @@
-// The Cloudflare Workflow that a day's update runs as. (Kept apart because "cloudflare:workers" exists only on Cloudflare, not in the tests.)
+// The Cloudflare Workflows: a day's update, and the loads of each month. (Kept apart because "cloudflare:workers" exists only on Cloudflare, not in the tests.)
 
 import { WorkflowEntrypoint } from "cloudflare:workers";
 
+import { saveMonthsScreen, startScreenIfNeeded } from "./company-screen.js";
 import { runDay } from "./daily.js";
 import { loadHousePrices } from "./house-prices.js";
 import { loadLocalEconomy } from "./local-economy.js";
 
 export class UpdateWorkflow extends WorkflowEntrypoint {
   async run(event, step) {
-    return runDay(this.env, step);
+    const result = await runDay(this.env, step);
+    result.screen = await step.do("the month's company-screen", async () => startScreenIfNeeded(this.env, new Date()));      // (it wants the day's prices)
+    return result;
+  }
+}
+
+export class CompanyScreenWorkflow extends WorkflowEntrypoint {
+  async run(event, step) {
+    return saveMonthsScreen(this.env, step, { again: event.payload?.again === true });
   }
 }
 

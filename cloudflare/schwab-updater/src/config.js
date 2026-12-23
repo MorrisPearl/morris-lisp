@@ -77,6 +77,17 @@ export const MONTHS_PER_QUARTER = 3;
 export const QUARTERS_PER_YEAR = 4;
 export const THOUSAND = 1000;
 
+// The month's company-screen (company-screen.js), made in a container.
+export const SCREEN_CODE_URL = "https://codeload.github.com/MorrisPearl/morris-lisp/tar.gz/refs/heads/main";   // this repository, as it is on GitHub
+export const SCREEN_CODE_FOLDER = "morris-lisp-main";
+export const SCREEN_PORT = 8080;                       // (as in screen-container/company_screen_job.py)
+export const SCREEN_TRIES = 2;                         // containers started in a day, if the first does not finish
+export const SCREEN_LOOKS = 40;                        // how many times a container is asked whether it has finished, this long apart: 20 minutes
+export const SCREEN_WAIT = "30 seconds";
+export const SCREEN_MINUTES = 20;                      // it is given a Schwab token good for at least this long, and stops by itself after it
+export const SCREEN_FEWEST_STOCKS = 3000;              // a whole screen has about 4,600: one with fewer than this is missing something
+export const SCREEN_ROWS_PER_STATEMENT = 500;
+
 export const DAYS_IN_WEEK = 7;
 export const MONDAY = 1;
 export const MILLISECONDS_PER_SECOND = 1000;

@@ -27,6 +27,7 @@ import time
 import numpy
 
 import lisp_bank_backtest
+import lisp_company_screen
 import lisp_fmp
 import lisp_house_prices
 import lisp_local_economy
@@ -40,7 +41,6 @@ from lisp_tables import table_from_tuples
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
 DEFAULT_PATH = os.path.join(DATA, "store_locations.db")
-SCREENS_PATH = os.path.join(DATA, "company_screens.db")
 DELISTED_PATH = os.path.join(DATA, "delisted_stocks.db")
 INDUSTRIES = ("Restaurants", "Specialty Retail", "Apparel - Retail", "Grocery Stores", "Department Stores", "Discount Stores", "Home Improvement",
               "Auto - Dealerships", "Gambling, Resorts & Casinos", "Medical - Care Facilities", "Education & Training Services", "Leisure",
@@ -73,16 +73,16 @@ SCHEMA = ("CREATE TABLE IF NOT EXISTS companies (cik INTEGER PRIMARY KEY, ticker
 
 def universe(credentials_path, who):
     """{cik: (ticker, name, industry, delisted)} of the companies of INDUSTRIES, from the latest saved company screen and the delisted stocks."""
-    if not os.path.exists(SCREENS_PATH):
-        raise LispError('%s: there is no %s -- (save-monthly-company-screen creds "%s") makes it' % (who, SCREENS_PATH, SCREENS_PATH))
     marks = ", ".join("?" * len(INDUSTRIES))
-    screens = sqlite3.connect(SCREENS_PATH)
-    latest = screens.execute("SELECT MAX(name) FROM sqlite_master WHERE type = 'table' AND name LIKE 'screen %'").fetchone()[0]
+    screens = lisp_company_screen.screens_database(credentials_path)
+    latest = rows_of(screens, who, "SELECT MAX(name) AS latest FROM sqlite_master WHERE type = 'table' AND name LIKE 'screen %'")[0][0]
+    if latest is None:
+        raise LispError("%s: no company screen has been saved on Cloudflare yet (its Worker saves one a month)" % who)
     listed = lisp_sec.sec_download(lisp_sec.TICKERS_URL, credentials_path, who)
     ciks = {entry["ticker"].upper(): int(entry["cik_str"]) for entry in listed.values()}
     found = {}
-    for ticker, name, industry in screens.execute('SELECT ticker, name, "FMP industry" FROM "%s" WHERE "FMP industry" IN (%s)' % (latest, marks),
-                                                  INDUSTRIES):
+    for ticker, name, industry in rows_of(screens, who, 'SELECT ticker, name, "FMP industry" FROM "%s" WHERE "FMP industry" IN (%s)' % (latest, marks),
+                                          INDUSTRIES):
         cik = ciks.get(ticker.upper().replace(".", "-"))
         if cik and cik not in found:
             found[cik] = (ticker, name, industry, 0)

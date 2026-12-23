@@ -163,7 +163,6 @@ files in `examples/` and `lib/` from anywhere:
 |---|---|---|
 | `fred_example.lsp`, `sec_example.lsp`, `fdic_example.lsp`, `census_bls_example.lsp`, `bea_example.lsp` | one data source each | the source's key |
 | `bank_economy_backtest.lsp` | jobs, unemployment and house prices where banks do business, against their later loan losses and profits | the database on Cloudflare |
-| `save_company_screen.lsp` | keeping the first `company-screen` of each month, as a job the computer runs each day | Schwab, an SEC user agent, the database on Cloudflare |
 | `three_statement_model_example.lsp` | a company's income statement, balance sheet, and cash flow statement from the SEC, five years reported and five forecast, in a Google Sheet whose assumptions you change: by year or quarter, by segment or in total | an SEC user agent, and a Google sign-in |
 | `filing_tone_example.lsp` | how negative, positive, and uncertain a company's 10-K risk factors are, year by year, charted | an SEC user agent, and the Loughran-McDonald word lists |
 | `sofr_and_mortgage_rates.lsp` | whether the 30-year mortgage rate can be told from SOFR (it can't; the 10-year yield tells it) | a FRED key |
@@ -1524,10 +1523,6 @@ shared key and charted, as `map_example.lsp` does.
 
 `bank_economy_backtest.lsp` shows what has happened to jobs and unemployment where one bank lends, then tests, over every bank since 2001, whether
 those and house prices foretold loan losses and profits ("Do they foretell how banks do?" in the [library manual](lisp_library_reference.md#do-they-foretell-how-banks-do)).
-
-`save_company_screen.lsp` is a program for the computer to run by itself: it saves a table of every company whose stock trades, unless this month's is saved already, so
-that in time you can see how the companies chosen from it did ("Choosing companies, and checking the choice" in the
-[library manual](lisp_library_reference.md#choosing-companies-and-checking-the-choice), which says how to have the Mac run it).
 
 `three_statement_model_example.lsp` makes a spreadsheet of a company's three financial statements, with a
 forecast whose every number is a formula that follows a short list of assumptions -- for an ordinary company, a

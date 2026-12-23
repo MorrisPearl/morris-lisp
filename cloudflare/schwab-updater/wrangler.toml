@@ -19,6 +19,11 @@ binding = "LOCAL_ECONOMY"
 class_name = "LocalEconomyWorkflow"
 
 [[workflows]]
+name = "schwab-updater-company-screen"
+binding = "COMPANY_SCREEN"
+class_name = "CompanyScreenWorkflow"
+
+[[workflows]]
 name = "schwab-updater-update"
 binding = "UPDATER"
 class_name = "UpdateWorkflow"
@@ -49,6 +54,28 @@ database_id = "3f3fabd3-353c-40b5-ba56-3fb7ba4385cd"
 binding = "ECONOMY_DB"
 database_name = "local-economy"
 database_id = "9f71e465-cd04-47c7-9568-c9d0151afef5"
+
+# The company-screen of each month, a table each, made once a month (src/company-screen.js), served by the same API
+[[d1_databases]]
+binding = "SCREENS_DB"
+database_name = "company-screens"
+database_id = "81b1d0c3-872c-4aa1-8aae-2722d038c4ac"
+
+# The computer that makes it: a container with Python, started when it is needed and stopped when it is done (src/screen-container.js). The screen takes
+# about 400 MB; "basic" has 1 GB and a quarter of a processor. The image is Docker Hub's own, so deploying needs no Docker here.
+[[containers]]
+class_name = "ScreenContainer"
+image = "docker.io/library/python:3.14-slim"
+instance_type = "basic"
+max_instances = 1
+
+[[durable_objects.bindings]]
+name = "SCREEN_CONTAINER"
+class_name = "ScreenContainer"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ScreenContainer"]
 
 [vars]
 # How many requests to Schwab one batch (one step of the update) makes, and how many seconds are left between requests. 100 requests at 0.6 seconds is a minute.

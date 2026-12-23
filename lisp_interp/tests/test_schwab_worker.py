@@ -130,6 +130,7 @@ class TestSchwabWorker(LispTestCase):
         self.run_lisp("(schwab-login creds)")
         self.run_lisp('(schwab-get creds "/trader/v1/accounts")')
         self.write_credentials(schwab_sign_in_key=None)
+        lisp_schwab.save_tokens(self.credentials, dict(self.saved(), access_expires=0))          # (once the Worker's last token has run out)
         asked = len(self.worker_requests)
         self.assertLispError("(schwab-accounts creds)", "not signed in to Schwab -- sign in with (schwab-login creds)")       # (the Worker's token is no sign-in)
         self.assertEqual(len(self.worker_requests), asked)

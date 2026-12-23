@@ -4676,9 +4676,9 @@ of it, so that in time you can see whether the choice was any good.
 (display-table (table-select candidates '("ticker" "industry" "value rank" "quality rank" "momentum rank" "price/earnings")) '() :max-rows 50)
 (company-red-flags creds "SFM")                              ; then look into each one that interests you
 
-(save-company-screen stocks "screens.db")                    ; once a month, say
-(save-monthly-company-screen creds "screens.db")             ; or this: it makes the screen, unless this month's is there
-(show-company-screen-results (company-screen-results "screens.db"))
+(define screens (screens-database creds))                    ; the screens Cloudflare has saved, one a month
+(saved-company-screens screens)                              ; their days
+(show-company-screen-results (company-screen-results screens))
 ```
 
 #### `(company-screen-candidates stocks [:least-value-rank r ...])`
@@ -4700,35 +4700,17 @@ check, so an empty cell doesn't leave a company out.
 #### `(save-company-screen stocks path [:day d])`
 Keeps the table in a SQLite file, as the screen of today (or `:day`); a second one on a day replaces the first. Save the whole screen, not just the
 candidates, since the rest are what they are compared with. `(saved-company-screens path)` is a table of the days saved, and
-`(saved-company-screen path day)` is the screen of a day, as it was. The file isn't the database on Cloudflare, which only its own updater writes.
+`(saved-company-screen path day)` is the screen of a day, as it was. (The screens on Cloudflare, below, are saved by its own updater, not by this.)
 
-#### `(save-monthly-company-screen creds path [:day d :fewest-stocks n])`
-Makes the screen of every company and saves it, unless the file has one of this month already, so it can be run every day and keeps the first screen of each
-month. It says what it did, and returns the table of days saved. A screen of fewer than `:fewest-stocks` (3,000) stocks is missing something, and isn't saved:
-it is an error, and the next day can try again.
+#### `(screens-database creds)`
+The screens saved on Cloudflare, one a month: a value to give where the path of a file of screens goes, in `saved-company-screens`,
+`saved-company-screen` and `company-screen-results`, so they can be read from any computer whose credentials file has `financial_database_url` and
+`financial_database_key`. It is read-only.
 
-**Having the Mac do it.** `examples/save_company_screen.lsp` saves the month's screen in `morris_lisp/data/company_screens.db`, and
-`lisp_interp/tools/monthly_company_screen.plist` is a job (a launchd *LaunchAgent*) that runs it each day at 10:00, or when the Mac next wakes. On most days
-it finds the month's screen there and stops, in two seconds or so. It needs the Schwab sign-in, and if that has run out it tries again the next day. The paths in
-it are for `/Users/morris`; change them if the files are somewhere else. To install it, copy it to where the Mac looks for such jobs, and start it:
-
-```bash
-cp ~/morris_lisp/lisp_interp/tools/monthly_company_screen.plist ~/Library/LaunchAgents/local.morris-lisp.monthly-company-screen.plist
-```
-
-```bash
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.morris-lisp.monthly-company-screen.plist
-```
-
-What it did each time is in `~/Library/Logs/monthly_company_screen.log`. To run it now, and to remove it (then delete the copy of the file):
-
-```bash
-launchctl kickstart gui/$(id -u)/local.morris-lisp.monthly-company-screen
-```
-
-```bash
-launchctl bootout gui/$(id -u)/local.morris-lisp.monthly-company-screen
-```
+The Worker in `cloudflare/schwab-updater` makes them by itself. After each morning's update it looks whether this month has a screen, and if not makes one, with
+this same `company-screen`, as it is on GitHub that day. It needs the Schwab sign-in, so if that has run out on the first of the month the screen is of the first day
+after you sign in again. A screen of fewer than 3,000 stocks is missing something, and isn't saved; the next morning tries again. The Worker's page has a line
+in its log for each. To keep screens of your own as well, of other days, use `save-company-screen` with a file.
 
 #### `(company-screen-results path [:choose f :among g])`
 For each saved screen but the last, how the stocks chosen from it had done by the next one: a table of `from`, `to`, `chosen` (how many), `gone` (how
