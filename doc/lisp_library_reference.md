@@ -1287,7 +1287,8 @@ What to know about it:
 
 - **The volatility is an assumption**, and the option's cost depends on it. `:volatility` is how much the short rate moves
   in a year; 0.012 (1.2 points) makes the 10-year yield move about 1 point, near what options on the 10-year note
-  future said in October 2026. Try 0.009 and 0.015 to see how much it matters.
+  future said in October 2026. For today's, use `note-option-rate-volatility` (in
+  [lisp_paths_manual.md](lisp_paths_manual.md)), as below. Try 0.009 and 0.015 to see how much it matters.
 - **Only rates move.** A company also calls when its own credit gets better, so for a weak company the option is worth
   more than this says, and the OAS is less.
 - The company is taken to call as soon as it gains by it, with refinancing at a cost of 3%. Companies are often slower.
@@ -1334,6 +1335,8 @@ takes about a minute: Schwab's daily prices are asked for one bond at a time.
                                       "spread to worst" "dollar volume a day")))
 (define with-oas (table-filter screen (> (table-column screen "OAS") 0)))      ; (this leaves out those with none, too)
 (display-table (table-sort with-oas "OAS" #t))                      ; the highest OAS first
+(define chain (tastytrade-option-chain tastytrade-creds "ZN" 12 12))     ; options on the 10-year note future
+(baby-bond-screen creds :volatility (note-option-rate-volatility chain))   ; with the volatility they imply today
 (baby-bond-screen creds :calls '(("OXLCI" . 2027-06-30)))          ; a first call date you know
 (baby-bond-screen creds :calls '(("ATLCZ" 2026-12-10 102)))         ; callable now, at $25.50
 ```
@@ -5631,7 +5634,7 @@ functions: `treasury-par-curve`, `latest-treasury-points`, `par-curve-zeros`, `t
 `term-premium-decomposition`, `yield-slope-decomposition`, `yield-slope-inflation`;
 `simulate-rate-paths`, `simulate-mortgage-rate-paths`, `simulate-rate-factors`, `rate-curve-on-date`,
 `curve-par-yield`, `path-present-values`, `price-callable-bond`, `callable-bond-value`, `callable-bond-oas`; `calibrate-rate-model`,
-`calibrate-to-note-options`, `note-option-comparison`, `note-option-rows`, `sofr-calibration-data`.
+`calibrate-to-note-options`, `note-option-comparison`, `note-option-rows`, `note-option-volatilities`, `note-option-rate-volatility`, `sofr-calibration-data`.
 
 ### Regression models
 

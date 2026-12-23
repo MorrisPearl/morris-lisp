@@ -947,6 +947,69 @@ class TestNoteOptionRows(NoteOptionsLispTestCase):
         self.assertShows('(car (car (note-option-rows shouting :day (date 2026 10 15))))', '"call"')
 
 
+class TestOneVolatilityOfRates(NoteOptionsLispTestCase):
+    """note-option-volatilities and note-option-rate-volatility, on options priced at a known volatility."""
+
+    DAY = datetime.date(2026, 10, 15)
+    PRICE_VOLATILITY = 6.5                  # points a year
+    FUTURES_PRICE = 105.4
+
+    def option(self, kind, strike, days, volatility):
+        years = days / model.DAYS_PER_YEAR
+        discount = model._market_discount_factors(FORWARDS, [years])[0]
+        price = model._bachelier_price(kind.lower(), self.FUTURES_PRICE, strike, volatility, years, discount)
+        return {"strike": strike, "bid": price - 0.01, "ask": price + 0.01, "type": kind,
+                "underlying_price": self.FUTURES_PRICE, "expiration": self.DAY + datetime.timedelta(days=days)}
+
+    def setUp(self):
+        super().setUp()
+        self.make_chain([self.option(kind, strike, days, volatility)
+                         for days, volatility in ((36, 9.0), (85, self.PRICE_VOLATILITY), (160, 5.0))
+                         for strike in (104.5, 105.5, 106.5) for kind in ("Call", "Put")])
+        self.run_lisp("(define found (note-option-volatilities chain :day (date 2026 10 15) :curve forwards))")
+
+    def test_the_options_used_are_nearest_the_money_and_three_months(self):
+        self.assertShows('(table-column found "type")', '#("call" "put")')
+        self.assertShows('(table-column found "strike")', "#(105.5 105.5)")
+        self.assertShows('(table-column found "days")', "#(85 85)")
+
+    def test_each_step_from_the_price_to_the_rate(self):
+        row = {name: self.run_lisp('(vector-ref (table-column found "%s") 0)' % name)
+               for name in ("price-volatility", "duration", "yield-volatility", "rate-volatility")}
+        self.assertAlmostEqual(row["price-volatility"], self.PRICE_VOLATILITY, places=3)
+        self.assertAlmostEqual(row["yield-volatility"], self.PRICE_VOLATILITY / self.FUTURES_PRICE / row["duration"], places=5)
+        price_move = (1 - math.exp(-0.03 * row["duration"])) / 0.03
+        self.assertAlmostEqual(row["rate-volatility"], self.PRICE_VOLATILITY / self.FUTURES_PRICE / price_move, places=5)
+
+    def test_the_volatility_is_the_average_and_the_days_and_reversion_can_be_chosen(self):
+        ask = "(note-option-rate-volatility chain :day (date 2026 10 15) :curve forwards %s)"
+        self.assertAlmostEqual(self.run_lisp(ask % ""), self.run_lisp('(vector-mean (table-column found "rate-volatility"))'))
+        self.assertGreater(self.run_lisp(ask % ":days 30"), self.run_lisp(ask % ""))         # (made with a higher one)
+        self.assertAlmostEqual(self.run_lisp(ask % ":reversion 0"),
+                               self.run_lisp('(vector-mean (table-column found "yield-volatility"))'))
+
+    def test_the_tree_moves_the_note_as_much_as_the_options_say(self):
+        # The rate volatility, put back in the tree of callable_bond.py: a year ahead, the price of a note moves
+        # as much as the options' yield volatility says, to within a few percent
+        from callable_bond import RateTree, _deviation
+        volatility = self.run_lisp("(note-option-rate-volatility chain :day (date 2026 10 15) :curve forwards)")
+        maturity = 6.75
+        years = np.concatenate(([0.25], 0.25 + np.arange(1, 14) * 0.5, [0.25 + maturity]))
+        amounts = np.array([0.0] + [2.5] * 13 + [101.25])
+        tree = RateTree(FORWARDS, years, volatility, 0.03)
+        values = np.zeros((len(tree.levels), 1))
+        for date in range(len(amounts) - 1, 0, -1):
+            values = tree._one_period_earlier(values + amounts[date], date, np.zeros(1))
+        middle = tree.start
+        slope = (values[middle + 1, 0] - values[middle - 1, 0]) / (tree.levels[middle + 1] - tree.levels[middle - 1])
+        price_volatility = -slope / values[middle, 0] * _deviation(volatility, 0.03, 0.25) / math.sqrt(0.25)
+        self.assertLess(abs(price_volatility / (self.PRICE_VOLATILITY / self.FUTURES_PRICE) - 1), 0.05)
+
+    def test_a_chain_with_no_quotes_is_an_error(self):
+        self.make_chain([{"strike": 105.5, "bid": 0.0, "ask": 0.0, "type": "Call"}], name="quiet")
+        self.assertLispError("(note-option-rate-volatility quiet :day (date 2026 10 15) :curve forwards)", "no option with a bid")
+
+
 class TestTheBuiltins(NoteOptionsLispTestCase):
 
     def setUp(self):

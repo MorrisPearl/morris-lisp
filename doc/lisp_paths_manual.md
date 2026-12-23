@@ -2382,6 +2382,30 @@ each row carries the price of its own. In `note_options.lsp`.
 (define rows (note-option-rows chain))
 ```
 
+#### `(note-option-rate-volatility chain [:day d :days 90 :curve c :reversion 0.03])`
+One sensible number for how much rates move in a year (a decimal: 0.012 is 1.2 points), from the options of a chain of
+10-year note options nearest the money -- a call and a put, usually -- at the expiration nearest to `:days` from now. It is
+the `:volatility` for `callable-bond-value`, `callable-bond-oas`, and `baby-bond-screen`. `:curve` is the Treasury's
+curve of forward rates (`curve-forward-rates`), downloaded if it isn't given. In `note_options.lsp`.
+
+The options say how much the note's price moves; that over its price and its duration is how much its yield moves; and the
+short rate on the tree moves a little more, because it is pulled back toward the curve (by `:reversion` a year, the same as
+`callable-bond-value`'s), so that a move of it moves longer yields by less. It is a rough number: the options last
+months, and a bond may be called years from now. When markets are nervous, the options say more than is likely to last.
+To fit the two-factor model of the paths to many options, use `calibrate-rate-model`.
+
+#### `(note-option-volatilities chain [:day d :days 90 :curve c :reversion 0.03])`
+The options `note-option-rate-volatility` averages, and each step from their prices to the rate, to check it by: a table
+of `type`, `strike`, `days`, `futures-price`, `market-price`, `price-volatility` (points a year), `duration`,
+`yield-volatility`, and `rate-volatility` (decimals).
+
+<!-- not run by the tests: it needs a tastytrade account -->
+```lisp
+(define chain (tastytrade-option-chain creds "ZN" 12 12))
+(display-table (note-option-volatilities chain))
+(define volatility (note-option-rate-volatility chain))
+```
+
 #### `(sofr-calibration-data credentials-path [n-futures n-underlyings n-strikes])`
 (In `lisp_rates.py`.) Fetches a SOFR futures curve and a spread of options on SOFR futures in one
 tastytrade session (`term_structure/sofr_market_data.py`): the options are spread across every

@@ -74,7 +74,7 @@
   tips-curve yield-slope-decomposition yield-slope-inflation)
 
 ; Options on the 10-year note future (ZN), as the rows the rate model is fitted to
-(lazy-load "note_options.lsp" note-option-rows)
+(lazy-load "note_options.lsp" note-option-rows note-option-volatilities note-option-rate-volatility)
 
 ; Call spreads: the best pair of calls to buy and sell (the bull-call kind of the above), and the order for it
 (lazy-load "call_spreads.lsp"

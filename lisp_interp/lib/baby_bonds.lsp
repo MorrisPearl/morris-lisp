@@ -61,7 +61,8 @@
 (define baby-bond--directory-cache-hours 12)
 (define baby-bond-rate-volatility 0.012)    ; for the OAS: how much the short rate moves in a year (one standard deviation).
                                             ; The 10-year yield then moves about 1 point a year, near what options on the
-                                            ; 10-year note future said in October 2026
+                                            ; 10-year note future said in October 2026. For today's, use
+                                            ; note-option-rate-volatility (note_options.lsp)
 (define baby-bond--volume-days 30)          ; the dollars traded a day are averaged over the last 30 days
 
 ; ---------------------------------------------------------------------------
