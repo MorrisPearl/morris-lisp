@@ -415,7 +415,7 @@
 ; Baby bonds: notes listed on an exchange in $25 pieces, their yields and spreads (see "Baby bonds" in lisp_library_reference.md)
 (lazy-load "baby_bonds.lsp"
   baby-bond-list baby-bond-screen baby-bond-prospectus-calls baby-bond-screen-row baby-bond-measures baby-bond-payments baby-bond-yield
-  baby-bond-z-spread baby-bond-maturity baby-bond-dollar-volume baby-bond-treasury-curve baby-bond-debt-name?
+  baby-bond-z-spread baby-bond-oas baby-bond-maturity baby-bond-dollar-volume baby-bond-treasury-curve baby-bond-debt-name?
   baby-bond-rank baby-bond-kind baby-bond-issuer baby-bond-coupon baby-bond-due baby-bond-schwab-symbol)
 
 ; Choosing companies from company-screen's table, keeping copies of it, and seeing how the choice did (see "Choosing companies, and

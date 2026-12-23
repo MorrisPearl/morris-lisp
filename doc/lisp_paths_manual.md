@@ -2276,6 +2276,27 @@ bond with no call.
 (price-callable-bond curve 0.031 0.0117 10 0.05 3 100000 0.0 :a 2.75 :seed 1)     ; 100.75: no call
 ```
 
+For a bond that may be called on many dates, use `callable-bond-value`, next.
+
+#### `(callable-bond-value forward-rates flows call-years call-price spread [:volatility :reversion :call-cost])`
+Pure function — no networking. What a bond is worth today if its company may call it, at `call-price`, on
+any payment date from `call-years` (years from today) on. `flows` is a table of its payments to maturity, `years` (from
+today) and `amount`, as `bond-cash-flows` makes; `spread` (a decimal) is added to every rate. The value is the full
+price, with accrued interest.
+
+It uses a tree of rates, not paths: whether to call depends on what the bond would be worth later, which is found by
+working backward from maturity, and a path only shows one future. The short rate starts on the curve and moves by
+`:volatility` (0.012) a year, one standard deviation, pulled back toward the curve by `:reversion` (0.03) a year (the
+Hull-White model, with one factor). The company calls where leaving the bond outstanding would cost it more than
+`call-price` and `:call-cost` (0.03, 3% of the call price, for refinancing); the holder gets `call-price`.
+The code is `term_structure/callable_bond.py`.
+
+#### `(callable-bond-oas forward-rates flows call-years call-price price [:volatility :reversion :call-cost])`
+The option-adjusted spread: the spread at which `callable-bond-value` is `price` (the full price), or NaN if there is
+none. With a call price no one would pay (`100000`) it is the z-spread, and the difference is what the call costs the
+holder, as a yield. See "Baby bonds" in [lisp_library_reference.md](lisp_library_reference.md) for an example, and what
+the model leaves out.
+
 ### Fitting to option prices
 
 See "How implied volatility sets the numbers", in Part 2, for what these do.

@@ -1332,7 +1332,8 @@ takes about a minute: Schwab's daily prices are asked for one bond at a time.
 (define screen (baby-bond-screen creds :least-volume 250000 :fixed-only #t))
 (display-table (table-select screen '("ticker" "issuer" "maturity" "rank" "price" "yield to worst %"
                                       "spread to worst" "dollar volume a day")))
-(display-table (table-sort screen "OAS" #t))                         ; the highest OAS first
+(define with-oas (table-filter screen (> (table-column screen "OAS") 0)))      ; (this leaves out those with none, too)
+(display-table (table-sort with-oas "OAS" #t))                      ; the highest OAS first
 (baby-bond-screen creds :calls '(("OXLCI" . 2027-06-30)))          ; a first call date you know
 (baby-bond-screen creds :calls '(("ATLCZ" 2026-12-10 102)))         ; callable now, at $25.50
 ```

@@ -30,10 +30,17 @@
 ;   spread to worst      how much more than Treasuries it pays, in basis points: the z-spread (as bond-z-spread has it,
 ;                        in yield_curves.lsp) of the payments to the worst date over the Treasury's curve of today
 ;
+; THE CALL'S COST. The company's right to call the bond is an option the holder has sold it, and part of the bond's
+; spread only pays for that. baby-bond-oas values the bond on a tree of rates (callable-bond-oas, in lisp_rates.py):
+;   OAS                  the option-adjusted spread: what it pays over Treasuries for the company's credit, and for
+;                        being hard to sell, once the option is paid for. Compare bonds by this
+;   option cost          the spread to maturity less the OAS: what the option costs the holder, in basis points a year
+;
 ; RANK. "Senior" notes are paid before "subordinated" ones if the company fails, and those before "junior
 ; subordinated" ones, whose interest the company can usually put off for up to five or ten years. "Reset" and
 ; "fixed-to-floating" issues pay their coupon only until a date and then a rate set from Treasury or SOFR rates;
-; their yields here are as if the coupon stayed as it is.
+; their yields here are as if the coupon stayed as it is, and they have no OAS: the option on a coupon that follows
+; rates is worth much less, and isn't modeled.
 ;
 ; Usage:
 ;   (baby-bond-list)                                  ; every baby bond listed, from Nasdaq's directory
@@ -52,6 +59,9 @@
 (define baby-bond--curve-months 840)        ; the Treasury curve is laid out for 70 years (and flat after 30)
 (define baby-bond--treasury-days 14)        ; the Treasury's latest curve, of the last two weeks
 (define baby-bond--directory-cache-hours 12)
+(define baby-bond-rate-volatility 0.012)    ; for the OAS: how much the short rate moves in a year (one standard deviation).
+                                            ; The 10-year yield then moves about 1 point a year, near what options on the
+                                            ; 10-year note future said in October 2026
 (define baby-bond--volume-days 30)          ; the dollars traded a day are averaged over the last 30 days
 
 ; ---------------------------------------------------------------------------
@@ -207,11 +217,15 @@ baby-bond--lowest-yield to baby-bond--highest-yield. NaN if no rate there gives 
     (baby-bond--solve (lambda (y) (vector-sum (* amounts (expt (+ 1 (/ y payments-a-year)) (- (* payments-a-year years))))))
                       price)))
 
+(define (baby-bond--flows payments settlement)
+  "The payments as a table of years (from settlement) and amount, as the functions of bonds on a curve take them."
+  (make-table "years" (baby-bond--years payments settlement)
+              "amount" (list->vector (map baby-bond-payment-amount payments))))
+
 (define (baby-bond-z-spread curve payments price settlement)
   "The spread over the zero rates of curve (a curve of forward rates, as curve-forward-rates makes; continuously
 compounded, as in bond-z-spread) that makes the payments worth price on settlement."
-  (let ((flows (make-table "years" (baby-bond--years payments settlement)
-                           "amount" (list->vector (map baby-bond-payment-amount payments)))))
+  (let ((flows (baby-bond--flows payments settlement)))
     (baby-bond--solve (lambda (spread) (bond-curve-value curve flows :spread spread)) price)))
 
 (defstruct baby-bond-yields
@@ -251,6 +265,18 @@ at; without a date, a bond priced above the call price is taken to be called at 
      :spread-to-worst (baby-bond-z-spread curve worst price settlement)
      :spread-to-maturity (baby-bond-z-spread curve to-maturity price settlement))))
 
+(define (baby-bond-oas price coupon maturity payments-a-year pay-date ex-date trade-date curve call-date
+                       &key (call-price baby-bond-par) (volatility baby-bond-rate-volatility))
+  "A baby bond's option-adjusted spread over Treasuries, a decimal (see the top of the file): the arguments are
+baby-bond-measures', with call-date the first date the company may call it, at call-price (dollars), then or on any
+payment date after. volatility is how much rates move in a year. NaN if no spread gives the price."
+  (let ((settlement (date-add-days trade-date baby-bond--settlement-days)))
+    (callable-bond-oas curve
+                       (baby-bond--flows (baby-bond-payments maturity coupon payments-a-year pay-date ex-date trade-date)
+                                         settlement)
+                       (max 0 (/ (days-between settlement call-date) baby-bond--days-per-year))
+                       call-price price :volatility volatility)))
+
 ; ---------------------------------------------------------------------------
 ; 3. The screen
 ; ---------------------------------------------------------------------------
@@ -273,8 +299,12 @@ flat beyond the 30-year bond, as the curve's discount factors are."
 
 (define baby-bond-screen-columns
   (list "ticker" "issuer" "coupon %" "maturity" "rank" "kind" "price" "current yield %" "yield to maturity %"
-        "yield if called %" "yield to worst %" "worst date" "spread to worst" "spread to maturity" "dollar volume a day"
-        "bid" "ask" "spread %" "ex-date" "name" "first call" "call price" "calls from"))
+        "yield if called %" "yield to worst %" "worst date" "spread to worst" "spread to maturity" "option cost" "OAS"
+        "dollar volume a day" "bid" "ask" "spread %" "ex-date" "name" "first call" "call price" "calls from"))
+
+(define (baby-bond--screen-value row column)
+  "A row of the screen's value in the column named."
+  (list-ref row (position column baby-bond-screen-columns)))
 
 (define (baby-bond-dollar-volume creds ticker)
   "The dollars of a baby bond traded a day, on average over the last baby-bond--volume-days days, from Schwab's daily
@@ -287,10 +317,12 @@ prices (its quotes' average volume is 0 for most notes): NaN if Schwab has none.
    (message)
    nan))
 
-(define (baby-bond-screen-row bond details curve trade-date calls dollar-volume &key (calls-from 'given))
+(define (baby-bond-screen-row bond details curve trade-date calls dollar-volume &key (calls-from 'given)
+                                                                                  (volatility baby-bond-rate-volatility))
   "A row of the screen: bond is a row of baby-bond-list, details a row of schwab-quote-details for it, calls an
 association list of ticker -> first call date, or ticker -> (first call date, call price in percent of $25), and
-dollar-volume the dollars it trades a day; calls-from says where the calls came from ('prospectus or 'given). '()
+dollar-volume the dollars it trades a day; calls-from says where the calls came from ('prospectus or 'given),
+and volatility is the OAS's. The OAS is NaN if the first call isn't known, or the coupon isn't fixed. '()
 if it can't be priced (no price, or no payment dates)."
   (let* ((ticker (row-ref bond "ticker"))
          (price (row-ref details "last"))
@@ -308,9 +340,13 @@ if it can't be priced (no price, or no payment dates)."
                (call-price (if (and call (pair? (cdr call)))
                                (* baby-bond-par (/ (caddr call) 100))
                                baby-bond-par))
-               (yields (baby-bond-measures price coupon maturity payments-a-year pay-date
-                                           (baby-bond--day (row-ref details "ex-date")) trade-date curve
+               (ex-date (baby-bond--day (row-ref details "ex-date")))
+               (yields (baby-bond-measures price coupon maturity payments-a-year pay-date ex-date trade-date curve
                                            :call-date call-date :call-price call-price))
+               (oas (if (or (null? call-date) (not (equal? (row-ref bond "kind") "fixed")))
+                        nan
+                        (baby-bond-oas price coupon maturity payments-a-year pay-date ex-date trade-date curve call-date
+                                       :call-price call-price :volatility volatility)))
                (bid (row-ref details "bid"))
                (ask (row-ref details "ask")))
           (list ticker (row-ref bond "issuer") (baby-bond--percent coupon) maturity (row-ref bond "rank")
@@ -322,10 +358,12 @@ if it can't be priced (no price, or no payment dates)."
                 (baby-bond-yields-worst-date yields)
                 (baby-bond--basis-points (baby-bond-yields-spread-to-worst yields))
                 (baby-bond--basis-points (baby-bond-yields-spread-to-maturity yields))
+                (baby-bond--basis-points (- (baby-bond-yields-spread-to-maturity yields) oas))
+                (baby-bond--basis-points oas)
                 (if (= dollar-volume dollar-volume) (round dollar-volume) nan)
                 bid ask
                 (if (and (= bid bid) (= ask ask) (> bid 0)) (baby-bond--percent (/ (- ask bid) (/ (+ ask bid) 2))) nan)
-                (or (baby-bond--day (row-ref details "ex-date")) nan)
+                (or ex-date nan)
                 (row-ref bond "name")
                 (if (null? call-date) nan call-date)
                 call-price
@@ -345,17 +383,19 @@ prospectus the first time takes a second or two; they are kept for a week."
           (push (cons (row-ref bond "ticker") first-call) calls))))
     (reverse calls)))
 
-(define (baby-bond-screen creds &key (calls 'prospectus) (least-volume 0) (ranks '()) (fixed-only #f))
+(define (baby-bond-screen creds &key (calls 'prospectus) (least-volume 0) (ranks '()) (fixed-only #f)
+                                (volatility baby-bond-rate-volatility))
   "Every baby bond listed (baby-bond-list), priced from Schwab (schwab-quote-details), with its yields and its spread
 over Treasuries (see the top of the file), the highest spread to worst first: a table of ticker, issuer, coupon %,
 maturity, rank, kind, price, current yield %, yield to maturity %, yield if called %, yield to worst %, worst date,
-spread to worst and spread to maturity (basis points), dollar volume a day, bid, ask and spread % (while the market
+spread to worst and spread to maturity (basis points), option cost and OAS (basis points; NaN for a bond whose first
+call isn't known, or whose coupon isn't fixed), dollar volume a day, bid, ask and spread % (while the market
 is open), ex-date (of the latest payment declared), name, first call and call price (the date and dollars of the
 call the yield if called is to), and calls from (\"prospectus\", \"given\", or \"none\"). calls is 'prospectus (the
 default) to read each bond's first call from its prospectus (baby-bond-prospectus-calls), or an association list of
 ticker -> first call date (or -> (date, price in percent of $25)), for those you know; least-volume leaves out those that trade fewer dollars a day; ranks keeps only those of
 the ranks listed (\"senior\", \"subordinated\", \"junior subordinated\"); fixed-only leaves out the reset and
-fixed-to-floating ones."
+fixed-to-floating ones; volatility, for the OAS, is how much rates move in a year (0.012 is 1.2 points)."
   (let* ((bonds (filter (lambda (bond)
                           (and (or (null? ranks) (member (row-ref bond "rank") ranks))
                                (or (not fixed-only) (equal? (row-ref bond "kind") "fixed"))))
@@ -377,8 +417,9 @@ fixed-to-floating ones."
                                                               (if (> average 0)
                                                                   (* average (row-ref details "last"))
                                                                   (baby-bond-dollar-volume creds (row-ref bond "ticker"))))
-                                                            :calls-from (if (eq? calls 'prospectus) 'prospectus 'given)))))
+                                                            :calls-from (if (eq? calls 'prospectus) 'prospectus 'given)
+                                                            :volatility volatility))))
                               bonds)))
-           (traded (filter (lambda (row) (or (= least-volume 0) (>= (list-ref row 14) least-volume))) rows))
-           (spread-of (lambda (row) (let ((spread (list-ref row 12))) (if (= spread spread) spread -1e9)))))
+           (traded (filter (lambda (row) (or (= least-volume 0) (>= (baby-bond--screen-value row "dollar volume a day") least-volume))) rows))
+           (spread-of (lambda (row) (let ((spread (baby-bond--screen-value row "spread to worst"))) (if (= spread spread) spread -1e9)))))
       (table-from-rows (sort traded spread-of :descending #t) baby-bond-screen-columns))))

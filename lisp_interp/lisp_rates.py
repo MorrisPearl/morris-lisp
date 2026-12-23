@@ -22,6 +22,10 @@ Treasury's is the one to use):
                                               bend on a date, a curve's par yields
   path-present-values, price-callable-bond    values on the paths
 
+Bonds the company may call on many dates, on a tree of rates:
+  callable-bond-value, callable-bond-oas      what one is worth at a spread, and the
+                                              spread (OAS) that gives its price
+
 Fitting the model to option prices:
   calibrate-rate-model                        to SOFR and 10-year note options at once
   calibrate-to-note-options                   to options on the 10-year note future (ZN)
@@ -58,6 +62,8 @@ try:
     from term_structure_model import price_callable_bond_mc as _price_callable_bond
     from term_structure_model import note_option_comparison as _note_option_comparison
     from term_structure_model import simulate_rate_paths as _simulate_rate_paths
+    from callable_bond import callable_bond_value as _callable_bond_value
+    from callable_bond import callable_bond_oas as _callable_bond_oas
     _TERM_STRUCTURE_AVAILABLE = True
 except ImportError:
     _TERM_STRUCTURE_AVAILABLE = False
@@ -467,6 +473,57 @@ def price_callable_bond_fn(forward_rates, sigma1, sigma2, years, coupon, call_ye
         raise LispError("%s: %s" % (who, e))
 
 
+def _callable_bond(model_function, forward_rates, flows, call_years, call_price, spread_or_price, options, who):
+    """The model's callable_bond_value or callable_bond_oas, for a builtin's arguments."""
+    _check_term_structure(who)
+    chosen = keyword_options(options, ["volatility", "reversion", "call-cost"], who)
+    keywords = {name.replace("-", "_"): float(value) for name, value in chosen.items()}
+    if any(value < 0 for value in keywords.values()):
+        raise LispError("%s: :volatility, :reversion, and :call-cost can't be below 0" % who)
+    columns = dict(table_columns(flows, who)) if is_table(flows) else {}
+    if "years" not in columns or "amount" not in columns:
+        raise LispError("%s: the flows are a table with the columns years and amount, as bond-cash-flows makes" % who)
+    years = [float(v) for v in columns["years"].items]
+    amounts = [float(v) for v in columns["amount"].items]
+    if not years or years[0] <= 0 or any(later <= earlier for earlier, later in zip(years, years[1:])):
+        raise LispError("%s: the flows' years must be above 0, each later than the one before" % who)
+    return model_function(_forward_rates_list(forward_rates, who), years, amounts, float(call_years), float(call_price),
+                          float(spread_or_price), **keywords)
+
+
+def callable_bond_value_fn(forward_rates, flows, call_years, call_price, spread, *options):
+    """(callable-bond-value forward-rates flows call-years call-price spread
+      [:volatility :reversion :call-cost]) -> number
+
+    What a bond is worth today if its company may call it, at call-price, on any
+    payment date from call-years (years from today) on. flows is a table of its
+    payments to maturity, with the columns years (from today) and amount, as
+    bond-cash-flows makes; forward-rates a curve of monthly forward rates
+    (curve-forward-rates); and spread a decimal added to every rate. It is worked
+    out backward from maturity on a tree of rates that starts on the curve: the
+    company calls where the bond would be worth more than call-price, by at least
+    :call-cost (0.03, 3% of the call price: what refinancing costs). :volatility
+    (0.012) is how much the short rate moves in a year, one standard deviation, and
+    :reversion (0.03) how fast it is pulled back to the curve. The value is the full
+    price, with accrued interest. See term_structure/callable_bond.py. No network
+    access."""
+    return _callable_bond(_callable_bond_value, forward_rates, flows, call_years, call_price, spread, options,
+                          "callable-bond-value")
+
+
+def callable_bond_oas_fn(forward_rates, flows, call_years, call_price, price, *options):
+    """(callable-bond-oas forward-rates flows call-years call-price price
+      [:volatility :reversion :call-cost]) -> number
+
+    A callable bond's option-adjusted spread: the spread, a decimal, at which
+    callable-bond-value (the same arguments) is price, the full price with accrued
+    interest. It is what the bond pays over the curve after the company's right to
+    call it is paid for; the bond's z-spread less it is what that right costs, as a
+    yield. NaN if no spread gives the price. No network access."""
+    return _callable_bond(_callable_bond_oas, forward_rates, flows, call_years, call_price, price, options,
+                          "callable-bond-oas")
+
+
 def simulate_rate_factors_fn(sigma1, sigma2, horizon_years, n_paths, *options):
     """(simulate-rate-factors sigma1 sigma2 horizon-years n-paths [:a :b :seed])
     -> (list years delta-r-paths delta-theta-paths)
@@ -582,6 +639,8 @@ BUILTINS = {
     "simulate-rate-factors": simulate_rate_factors_fn,
     "simulate-mortgage-rate-paths": simulate_mortgage_rate_paths_fn,
     "price-callable-bond": price_callable_bond_fn,
+    "callable-bond-value": callable_bond_value_fn,
+    "callable-bond-oas": callable_bond_oas_fn,
     "rate-curve-on-date": rate_curve_on_date_fn,
     "curve-par-yield": curve_par_yield_fn,
 }
