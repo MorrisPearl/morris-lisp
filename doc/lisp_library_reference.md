@@ -4663,7 +4663,9 @@ more years of them, and give it as `:database`; the SEC's figures go back to abo
 (stock-prices-update creds "price_history.db" :years 8)
 (delisted-stocks-update creds "price_history.db")
 (company-screen-backtest creds "past.db" :from (date 2019 1 1) :database "price_history.db")
-``` `(add-benchmark-returns results creds "SPY")` adds a column of what
+```
+
+`(add-benchmark-returns results creds "SPY")` adds a column of what
 a fund returned in each period, dividends and all, and `show-company-screen-results` compounds it with the rest.
 
 `(company-screen-as-of creds date [:least-market-cap m :dividends #t :database path])` is the table `company-screen` would have made on the day, from

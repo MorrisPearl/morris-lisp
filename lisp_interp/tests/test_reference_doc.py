@@ -325,6 +325,10 @@ class TestReferenceDocExamples(unittest.TestCase):
                                 "only %d doc examples were verified" % verified)
 
 
+DOCUMENTS = [REFERENCE_DOC, LIBRARY_DOC, EXAMPLES_DOC, CMO_DOC, FORECASTING_DOC, PATHS_DOC, REGRESSION_DOC, BASEBALL_DOC,
+             os.path.join(DOC_DIRECTORY, "economic_data_guide.md"), os.path.join(HERE, "..", "README.md")]
+
+
 def _headings_anchors(text):
     """The anchors GitHub gives the headings of a markdown document (the way tools/make_contents.py makes them)."""
     spec = importlib.util.spec_from_file_location("make_contents", os.path.join(HERE, "tools", "make_contents.py"))
@@ -333,7 +337,10 @@ def _headings_anchors(text):
     seen, anchors, in_code = {}, set(), False
     for line in text.split("\n"):
         if line.startswith("```"):
-            in_code = not in_code
+            # As in CommonMark, only a line of backticks alone closes a block: "``` some words" doesn't, and a viewer then shows
+            # the headings that follow as code, so their links go nowhere.
+            if not in_code or not line.strip("`").strip():
+                in_code = not in_code
             continue
         heading = None if in_code else re.match(r"#{1,6} (.*)", line)
         if heading:
@@ -355,10 +362,18 @@ class TestDocumentLinks(unittest.TestCase):
     """The documents link to each other and to sections of themselves, and to the files they describe: all of
     those links must go somewhere, or moving a section would leave readers at a dead end."""
 
+    def test_every_code_block_is_closed(self):
+        for path in DOCUMENTS:
+            in_code = False
+            for number, line in enumerate(open(path, encoding="utf-8").read().split("\n"), 1):
+                if line.startswith("```"):
+                    self.assertTrue(not in_code or not line.strip("`").strip(),
+                                    "%s line %d: a closing fence has text after it, so the block goes on" % (os.path.basename(path), number))
+                    in_code = not in_code
+            self.assertFalse(in_code, "%s ends inside a code block" % os.path.basename(path))
+
     def test_every_link_goes_to_a_file_and_a_heading_that_exist(self):
-        documents = [REFERENCE_DOC, LIBRARY_DOC, EXAMPLES_DOC, CMO_DOC, FORECASTING_DOC, PATHS_DOC, REGRESSION_DOC, BASEBALL_DOC,
-                     os.path.join(DOC_DIRECTORY, "economic_data_guide.md"),
-                     os.path.join(HERE, "..", "README.md")]
+        documents = DOCUMENTS
         texts = {}
         for path in documents:
             with open(path, encoding="utf-8") as f:
