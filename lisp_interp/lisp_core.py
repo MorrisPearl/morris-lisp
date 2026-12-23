@@ -13,6 +13,7 @@ Sections, in order:
   Call tracing      (verbose n) logging, and the Lisp-level stack traces
                     shown when an error escapes
   Evaluator         seval() and the special forms
+  Generators        Generator, whose body is evaluated a part at a time
   Helpers           check_numbers(), check_vector_elements(), numeric_value()
   Printer           to_string(), to_display_string(), pretty_print_string()
   Debugging         breakpoints, the debug hook, and debug_repl()
@@ -36,7 +37,8 @@ frame rather than evaluated right away.
 
 CAVEAT: that guarantee only covers ordinary `(f arg...)` calls. `(apply f
 args)`, `(eval expr)`, `(load "file.lsp")`, a callback passed to `map`/
-`filter`/`reduce`/`vector-map`/`vectors-map`, and a macro transformer's own
+`filter`/`reduce`/`vector-map`/`vectors-map`, a generator that is asked for
+its next value, and a macro transformer's own
 body while it is building its expansion all call back into seval() with an
 ordinary Python function call (see apply_proc()), so those paths are still
 bounded by Python's recursion limit: PYTHON_RECURSION_LIMIT, below, which
@@ -638,7 +640,7 @@ class Block:
 
 
 class BlockReturn(BaseException):
-    """Raised by (return-from name value), for the evaluator that is running the block to catch (see seval and leave_block).
+    """Raised by (return-from name value), for the evaluator that is running the block to catch (see seval and unwind).
     Like LispThrow, it's a BaseException, not an Exception, because it isn't an error."""
 
     def __init__(self, block, value):
@@ -656,11 +658,6 @@ class LispAbort(BaseException):
     lisp_kernel.py)."""
 
 
-# The tags of the (catch tag ...) forms now running, innermost last, so that
-# throw can report an error when nothing will catch it.
-_active_catch_tags = []
-
-
 def catch_tags_match(a, b):
     """Whether a throw to tag a is caught by a catch of tag b: the same
     object, or equal values of the same type (so 'done matches 'done, but 0
@@ -670,7 +667,8 @@ def catch_tags_match(a, b):
 
 def throw_to(tag, value):
     """(throw tag [value]) -- see "catch" in eval_special_form."""
-    if not any(catch_tags_match(tag, active) for active in _active_catch_tags):
+    if not any(frame[0] == 'CATCH' and catch_tags_match(tag, frame[1])
+               for stack in reversed(_active_stacks) for frame in reversed(stack)):
         raise LispError("throw: nothing catches %s -- a throw must happen inside (catch %s ...)"
                         % (to_string(tag), to_string(tag)))
     raise LispThrow(tag, value)
@@ -1338,6 +1336,10 @@ class Env(dict):
         if name == "nil":
             raise LispError("unbound symbol: nil -- write #f for false, or '() for the empty list. (In Common Lisp nil is both; "
                             "here they are two different things, and only #f counts as false.)")
+        if name == "yield":
+            raise LispError("unbound symbol: yield -- (yield value) gives a value from a generator, so it must be written "
+                            "inside its (define-generator ...) or (generator ...), and not in another function that it calls. "
+                            "(The yield of a bond is (bond-yield price periods-per-year cashflows).)")
         raise LispError("unbound symbol: %s%s" % (name, self.suggestion_for(name)))
 
     def suggestion_for(self, name):
@@ -1775,11 +1777,22 @@ def bind_arguments(proc, args, default_eval):
 #   ('AND_CHECK', rest, env)        act on one `and` operand's value
 #   ('OR_CHECK', rest, env)         act on one `or` operand's value
 #   ('WITH_STRUCT', body, env)      bind a struct's slots as variables, then run body
-#   ('BLOCK', block, n_values, depth)  marks a block's body, for return-from (see leave_block)
 #   ('RETURN_FROM', block)          leave the block, with the value that is in
 #   ('CALL', proc, args, tails)     marks a user procedure's body, for traces; a
 #                                   tail call replaces it (see "Call tracing")
 #   ('MCALL', macro, exprs, 0)      the same for a macro's body; never replaced
+#   ('BREAKPOINT', proc, args, env)  stop here if there's a breakpoint on proc, whose body is next
+#
+# These mark the body of a form that can be left before its end, by an error, a
+# throw, or a return-from: see unwind(). Each has the state to go back to: how
+# many values there were on the value stack, and the depth of the calls. When
+# the body finishes normally, there is nothing to do for the first three.
+#
+#   ('BLOCK', block, n_values, depth)
+#   ('CATCH', tag, n_values, depth)
+#   ('CATCH_ERROR', kinds, var, handler_body, env, n_values, depth)
+#   ('UNWIND_PROTECT', cleanup_body, env, depth)
+#   ('GIVE', value)                 a cleanup is done: give the value of what it was for
 
 SPECIAL_FORMS = {
     "quote", "if", "define", "set!", "lambda", "begin", "cond", "and", "or",
@@ -2171,23 +2184,75 @@ def block_position(control_stack, block):
     return None
 
 
-def leave_block(leaving, control_stack, value_stack):
-    """Carry out a return-from (a BlockReturn) in the evaluator that has these stacks: drop everything still to do in the
-    block, and make the value the block's own. Returns whether it did: False if the block isn't on this control stack, but on
-    that of an evaluator further out, as when the return-from is in a function that map is calling."""
-    global _call_depth
-    position = block_position(control_stack, leaving.block)
-    if position is None:
+def catches_error(frame, exc):
+    """Whether a control frame is that of a catch-error that catches the error exc: any error, or with :only, one of its
+    kinds. No catch-error catches running out of Python's stack (RecursionError): a handler that did would carry on with a
+    wrong value from somewhere in the middle of the calls, and nothing would say so."""
+    if frame[0] != 'CATCH_ERROR' or not isinstance(exc, Exception) or isinstance(exc, RecursionError):
         return False
-    _, _, values_before, depth_before = control_stack[position]
-    for frame in reversed(control_stack[position:]):
+    kinds = frame[1]
+    return kinds is None or getattr(exc, "kind", None) in kinds
+
+
+def takes(frame, leaving):
+    """Whether a control frame is that of the form that `leaving` goes to: the block of a return-from, the catch of a throw,
+    or a catch-error that catches the error."""
+    if isinstance(leaving, BlockReturn):
+        return frame[0] == 'BLOCK' and frame[1] is leaving.block
+    if isinstance(leaving, LispThrow):
+        return frame[0] == 'CATCH' and catch_tags_match(leaving.tag, frame[1])
+    return catches_error(frame, leaving)
+
+
+def note_where_stopped(leaving, control_stack, env):
+    """Before anything on the control stack is dropped: if `leaving` is an error that no catch-error on the stack catches, or
+    an interrupt, keep the calls in progress, for the report; and for an error, let break-on-error stop the program here.
+    Returns what the evaluation is being left for: `leaving`, unless something else came of that stop, such as an (abort)
+    typed in the debug REPL."""
+    if not isinstance(leaving, (Exception, KeyboardInterrupt)) or any(takes(frame, leaving) for frame in reversed(control_stack)):
+        return leaving
+    _record_lisp_trace(leaving, control_stack)
+    if debug_state.break_on_error and isinstance(leaving, Exception):
+        try:
+            stop_on_error(leaving, env)
+        except BaseException as instead:
+            if isinstance(instead, Exception):          # (an error in the debug hook)
+                _record_lisp_trace(instead, control_stack)
+            return instead
+    return leaving
+
+
+def unwind(leaving, control_stack, value_stack, env):
+    """Something stopped the evaluation that has these stacks: `leaving`, a Python exception that stands for an error, a
+    throw, a return-from, an (abort), or an interrupt. Drop what was still to be done, the innermost first, running the
+    cleanups of each unwind-protect on the way, as far as the form that `leaving` goes to, and make that form go on: a block
+    or a catch with its value, a catch-error with its handler. If that form isn't on this control stack, everything is
+    dropped, and `leaving` is raised again, for an evaluation further out (as when an error is in a function that map is
+    calling). An error in a cleanup, or anything else that stops it, takes the place of `leaving`."""
+    global _call_depth
+    leaving = note_where_stopped(leaving, control_stack, env)
+    while control_stack:
+        frame = control_stack.pop()
         if frame[0] == 'PROFILE':
             _end_timing(frame[1], frame[2], frame[3])       # a timed call that is being left ends now (see "Profiling")
-    del control_stack[position:]
-    del value_stack[values_before:]
-    value_stack.append(leaving.value)
-    _call_depth = depth_before
-    return True
+        elif frame[0] == 'UNWIND_PROTECT':
+            _, cleanup_body, cleanup_env, _call_depth = frame
+            try:
+                eval_body(cleanup_body, cleanup_env)
+            except BaseException as instead:
+                leaving = note_where_stopped(instead, control_stack, env)
+        elif takes(frame, leaving):
+            n_values, _call_depth = frame[-2:]
+            del value_stack[n_values:]
+            if frame[0] == 'CATCH_ERROR':
+                _, _, var_name, handler_body, handler_outer_env, _, _ = frame
+                handler_env = Env(outer=handler_outer_env)
+                handler_env[var_name] = LispString(str(leaving))
+                push_sequence(handler_body, handler_env, control_stack, value_stack)
+            else:
+                value_stack.append(leaving.value)
+            return
+    raise leaving
 
 
 def uses_return_from(name, forms):
@@ -2347,12 +2412,9 @@ def eval_special_form(op, args, env, control_stack, value_stack):
         # exception from a builtin, such as sqrt's ValueError -- bind var to the
         # message and return handler-body's value instead. With :only, only an error
         # of one of the kinds (see LispError) is caught, and any other passes on as
-        # if this weren't here. (KeyboardInterrupt and the like still propagate.)
-        # This needs a real Python try/except, so protected-expr runs in a nested
-        # seval(); tail calls inside it are optimized only up to that boundary.
-        # Running out of Python's stack (RecursionError) passes on too: a handler
-        # that caught it would carry on with a wrong value from somewhere in the
-        # middle of the calls, and nothing would say so.
+        # if this weren't here. (KeyboardInterrupt and the like still propagate, and
+        # so does running out of Python's stack: see catches_error.) As for block, a
+        # frame under protected-expr marks the place to go back to: see unwind().
         protected_expr = args.car
         var_name = args.cdr.car.car
         handler_body = pairs_to_list(args.cdr.cdr)
@@ -2362,63 +2424,36 @@ def eval_special_form(op, args, env, control_stack, value_stack):
                 raise LispError("catch-error: :only is followed by the kinds of error to catch, such as (network)")
             kinds = error_kinds_named(handler_body[1])
             handler_body = handler_body[2:]
-        debug_state.catching.append(kinds)      # so break-on-error leaves the errors this will handle alone
-        try:
-            try:
-                result = seval(protected_expr, env)
-            finally:
-                debug_state.catching.pop()
-        except RecursionError:
-            raise
-        except Exception as e:
-            if kinds is not None and getattr(e, "kind", None) not in kinds:
-                raise
-            handler_env = Env(outer=env)
-            handler_env[var_name] = LispString(str(e))
-            result = eval_body(handler_body, handler_env)
-        value_stack.append(result)
+        control_stack.append(('CATCH_ERROR', kinds, var_name, handler_body, env, len(value_stack), _call_depth))
+        control_stack.append(('EVAL', protected_expr, env))
 
     elif op == "unwind-protect":
         # (unwind-protect protected-expr cleanup-expr...): evaluate protected-expr
         # and return its value, but run the cleanup expressions afterwards however
-        # protected-expr finishes -- normally, with an error, or by a throw. Like
-        # catch-error, this needs a Python try (here, try/finally), so
-        # protected-expr runs in a nested seval().
+        # protected-expr finishes -- normally, with an error, or by a throw. Its
+        # UNWIND_PROTECT frame runs them: the evaluator, if it reaches the frame
+        # because protected-expr finished, and unwind() if something else stopped it.
         if not isinstance(args, Pair):
             raise LispError("unwind-protect: expected (unwind-protect protected-expr cleanup-expr...)")
-        protected_expr = args.car
-        cleanup_body = pairs_to_list(args.cdr)
-        try:
-            result = seval(protected_expr, env)
-        finally:
-            eval_body(cleanup_body, env)
-        value_stack.append(result)
+        control_stack.append(('UNWIND_PROTECT', pairs_to_list(args.cdr), env, _call_depth))
+        control_stack.append(('EVAL', args.car, env))
 
     elif op == "catch":
         # (catch tag body...): evaluate tag, then body. If (throw tag value) runs
         # during body -- directly, or in any function body calls -- stop right
         # there and return value; otherwise return body's value. The innermost
-        # catch with a matching tag (see catch_tags_match) gets the throw. The
-        # body runs in a nested seval() inside a Python try, as for catch-error.
+        # catch with a matching tag (see catch_tags_match) gets the throw: its CATCH
+        # frame, under the body, marks the place to go back to (see unwind()).
         if not isinstance(args, Pair):
             raise LispError("catch: expected (catch tag body...)")
         tag = seval(args.car, env)
-        body = pairs_to_list(args.cdr)
-        _active_catch_tags.append(tag)
-        try:
-            result = eval_body(body, env)
-        except LispThrow as thrown:
-            if not catch_tags_match(thrown.tag, tag):
-                raise
-            result = thrown.value
-        finally:
-            _active_catch_tags.pop()
-        value_stack.append(result)
+        control_stack.append(('CATCH', tag, len(value_stack), _call_depth))
+        push_sequence(pairs_to_list(args.cdr), env, control_stack, value_stack)
 
     elif op == "block":
         # (block name body...): evaluate the body, and return the value of its last form; or, if a (return-from name value)
         # written in the body runs, stop right there and return value. The BLOCK frame under the body marks the place to go
-        # back to, so unlike catch this needs no nested seval(), and blocks can be inside each other as deeply as calls can.
+        # back to (see unwind()), so blocks can be inside each other as deeply as calls can.
         # Loops make a block called nil, which is what return leaves; for a function's, see function_body.
         name = args.car
         if not isinstance(name, Symbol) or isinstance(name, Keyword):
@@ -2441,7 +2476,7 @@ def eval_special_form(op, args, env, control_stack, value_stack):
         raise LispError("unknown special form: %s" % op)
 
 
-def seval(expr, env, call=None):
+def seval(expr, env, call=None, stacks=None):
     """Evaluate a Lisp expression in an environment -- with an explicit stack
     rather than Python recursion (see the comment above SPECIAL_FORMS).
 
@@ -2449,13 +2484,18 @@ def seval(expr, env, call=None):
     running a procedure or macro body -- apply_proc() and expand_macro() pass
     it so that call gets a frame of its own and shows up in traces.
 
+    stacks (optional): the control stack and the value stack to use, for a
+    generator, which keeps its own from one value to the next. expr is then
+    evaluated on top of the work that is still to be done on them. (See
+    "Generators", below.)
+
     If an error escapes, the calls in progress are recorded on the exception
     (exc.lisp_trace) on its way out."""
     global _call_depth
     if type(expr) is FormWithLiterals:
         expr = resolve_literals(expr, env)      # (its #S(...), #H(...) and #. are made now, after the forms before it ran)
-    control_stack = [('EVAL', expr, env)]
-    value_stack = []
+    control_stack, value_stack = stacks if stacks is not None else ([], [])
+    control_stack.append(('EVAL', expr, env))
     entry_depth = _call_depth
     if call is not None:
         proc, args = call
@@ -2463,6 +2503,8 @@ def seval(expr, env, call=None):
             control_stack.insert(0, ('MCALL', proc, args, 0))
         else:
             control_stack.insert(0, ('CALL', proc, args, 0))
+            if debug_state.breakpoints:
+                control_stack.append(('BREAKPOINT', proc, args, env))
             if _verbose_level:
                 _trace_enter(proc, args, False)
             if _profiling:
@@ -2473,30 +2515,20 @@ def seval(expr, env, call=None):
         sys.setrecursionlimit(PYTHON_RECURSION_LIMIT)
     _active_stacks.append(control_stack)
     try:
-        if call is not None and isinstance(call[0], Procedure):
-            check_breakpoint(call[0], call[1], env)     # see "Debugging", below
         while True:
             try:
                 return _run_eval_loop(control_stack, value_stack)
-            except BlockReturn as leaving:
-                if not leave_block(leaving, control_stack, value_stack):
-                    raise
-                # (otherwise, go around again: carry on with what comes after the block)
-    except Exception as exc:
-        _record_lisp_trace(exc, control_stack)
+            except BaseException as leaving:
+                unwind(leaving, control_stack, value_stack, env)
+                # (it raises, unless something on the control stack takes it: then go around again, and carry on from there)
+    except RecursionError as exc:
         _call_depth = entry_depth
-        if debug_state.break_on_error:
-            stop_on_error(exc, env)
-        if isinstance(exc, RecursionError) and len(_active_stacks) == 1:
+        if len(_active_stacks) == 1:
             # The outermost evaluation: every nested one has finished, so there is room on the stack again.
             raise nested_too_deeply(exc) from None
         raise
-    except KeyboardInterrupt as exc:
-        _record_lisp_trace(exc, control_stack)     # so the notebook or console can say where the program was stopped
+    except BaseException:
         _call_depth = entry_depth
-        raise
-    except (LispThrow, BlockReturn, LispAbort):
-        _call_depth = entry_depth      # none of these is an error, so none gets a stack trace
         raise
     finally:
         _active_stacks.pop()
@@ -2505,16 +2537,17 @@ def seval(expr, env, call=None):
 def nested_too_deeply(exc):
     """The Lisp error for a program that ran out of Python's stack (exc, a
     RecursionError), with the calls that were in progress, for the report."""
-    error = LispError("the program is nested too deeply: map, filter, apply, eval, load, catch-error, catch, and "
-                      "unwind-protect each start an evaluation inside the one that is running, and there can be only "
-                      "a few thousand of those, each inside another. (An ordinary call of a function by itself can go "
-                      "as deep as memory allows.) Is a function calling itself without end?")
+    error = LispError("the program is nested too deeply: map, filter, apply, eval, load, and a generator that is asked "
+                      "for a value each start an evaluation inside the one that is running, and there can be only a few "
+                      "thousand of those, each inside another. (An ordinary call of a function by itself can go as "
+                      "deep as memory allows.) Is a function calling itself without end?")
     error.lisp_trace = getattr(exc, "lisp_trace", None)
     return error
 
 
 def _run_eval_loop(control_stack, value_stack):
-    """The evaluator proper -- see seval(), its only caller."""
+    """The evaluator proper -- see seval(), its only caller. Returns the value of the expression when nothing is left on the
+    control stack; or, in a generator, the value of a yield, with the rest of the generator's body left there."""
     while control_stack:
         frame = control_stack.pop()
         tag = frame[0]
@@ -2593,6 +2626,9 @@ def _run_eval_loop(control_stack, value_stack):
                     raise
                 except Exception as exc:
                     raise builtin_error(proc, arg_values, exc) from exc
+            elif isinstance(proc, GeneratorYield):
+                # (yield value): stop here, with the rest of the generator's body still on the stacks (see "Generators")
+                return proc.value_to_give(arg_values, control_stack)
             else:
                 raise LispError("not a procedure: %s -- the first thing in a call must be a procedure"
                                 % (_brief(proc),))
@@ -2605,8 +2641,16 @@ def _run_eval_loop(control_stack, value_stack):
         elif tag == 'MCALL':
             pass    # a macro transformer finished; nothing to log or unwind
 
-        elif tag == 'BLOCK':
-            pass    # a block's body finished without a return-from; its value is on the value stack
+        elif tag == 'BLOCK' or tag == 'CATCH' or tag == 'CATCH_ERROR':
+            pass    # the body finished, and nothing had to be caught; its value is on the value stack
+
+        elif tag == 'UNWIND_PROTECT':
+            _, cleanup_body, cleanup_env, _ = frame     # the body finished: now the cleanup, and then the body's value
+            control_stack.append(('GIVE', value_stack.pop()))
+            push_sequence(cleanup_body, cleanup_env, control_stack, value_stack)
+
+        elif tag == 'GIVE':
+            value_stack[-1] = frame[1]
 
         elif tag == 'RETURN_FROM':
             block = frame[1]
@@ -2618,6 +2662,9 @@ def _run_eval_loop(control_stack, value_stack):
 
         elif tag == 'PROFILE':
             _end_timing(frame[1], frame[2], frame[3])       # a timed call finished (see "Profiling")
+
+        elif tag == 'BREAKPOINT':
+            check_breakpoint(frame[1], frame[2], frame[3])  # see "Debugging", below
 
         elif tag == 'SEQ':
             _, remaining, seq_env = frame
@@ -2722,7 +2769,164 @@ def apply_proc(proc, args):
         return eval_body(proc.body, new_env, call=(proc, args))
     if callable(proc):
         return call_builtin(proc, args)
+    if isinstance(proc, GeneratorYield):
+        return proc.value_to_give(args, None)       # (an error: a builtin is calling it)
     raise LispError("not a procedure: %s" % (_brief(proc),))
+
+
+# ---------------------------------------------------------------------------
+# Generators
+# ---------------------------------------------------------------------------
+#
+# A generator's body is evaluated a part at a time: each time that a value is
+# asked for, it runs as far as its next (yield value). That is simple here,
+# because the work that an evaluation still has to do is not in Python's own
+# stack, but in the control stack and the value stack, which are two lists. So
+# a generator has two of its own. (yield value) makes _run_eval_loop() return
+# the value, with the rest of the body still on them, and the generator goes on
+# when seval() is called with them again.
+#
+# So nothing runs between one value and the next (there is no thread), and a
+# generator that is never asked again is only some lists, which Python throws
+# away like any other value.
+#
+# LIMIT: the yield must be evaluated on the generator's own stacks. It is in
+# any special form or macro, and in a function that the body defines and calls.
+# It isn't in a function that a builtin such as map calls: that is another
+# evaluation, with stacks of its own, inside a Python function that can't be
+# stopped in the middle. (Nor in a comma of a backquote, for the same reason.)
+# GeneratorYield makes it an error that says so.
+#
+# The Lisp-callable functions are in lisp_generators.py, and the macros,
+# define-generator, generator, and yield-from, in macros_init.lsp.
+
+# What a generator can be doing, as it is printed:
+NOT_STARTED, PAUSED, RUNNING, FINISHED, CLOSED, FAILED = (
+    "not started", "paused", "running", "finished", "closed", "stopped by an error")
+
+
+class GeneratorClosed(BaseException):
+    """What a generator's body is left for when the generator is closed: see Generator.close and unwind."""
+
+
+class GeneratorYield:
+    """The value of the variable yield in a generator's body: what (yield value) calls."""
+
+    def __init__(self, generator):
+        self.generator = generator
+
+    def value_to_give(self, args, control_stack):
+        """The value of a (yield value) with these arguments, if the evaluator that has this control stack (None for a
+        builtin) is the generator's own, so that the generator can be paused; otherwise an error."""
+        if len(args) != 1:
+            hint = " (the yield of a bond is bond-yield)" if len(args) > 1 else ""
+            raise LispError("yield: expected 1 argument, the value to give, got %d%s" % (len(args), hint))
+        if self.generator.state != RUNNING:
+            raise LispError("yield: %s isn't running now, so it can't give a value -- the function with the yield was kept, "
+                            "and called from outside the generator" % self.generator.description())
+        if control_stack is not self.generator.control_stack:
+            raise LispError("yield: %s can't pause here, where something else is waiting for a value: a builtin that is calling "
+                            "this function (map, for-each, sort, apply, ...), another generator, or a comma in a backquote. Use a "
+                            "loop (dolist, loop, while, ...), or call the function yourself" % self.generator.description())
+        return args[0]
+
+    def __repr__(self):
+        return "#<yield of %s>" % self.generator.description()
+
+
+class Generator:
+    """A generator, made by (generator body...) or by calling a function that define-generator made. `body` is a procedure
+    whose one parameter is yield."""
+
+    def __init__(self, name, body):
+        self.name = name                # a string, or None
+        self.body = body
+        self.state = NOT_STARTED
+        self.control_stack = []         # what is still to be done in the body,
+        self.value_stack = []           # and the values that it is waiting to use
+        self.calls_in_progress = 0      # how many traced calls it is paused inside (see _call_depth)
+        self.found = []                 # the next value, if the body has given it and nobody has taken it yet
+        self.n_taken = 0                # how many values have been taken
+        self.error_message = None       # if it was stopped by an error, what the error said
+        body.name = Symbol("generator %s" % name if name else "generator")      # (for a report of an error)
+
+    def has_next(self):
+        """Whether there is another value. The body has to run as far as its next yield to know; the value is kept."""
+        if not self.found:
+            self.run()
+        return bool(self.found)
+
+    def take_next(self):
+        """The next value, which has_next has just said that there is."""
+        self.n_taken += 1
+        return self.found.pop()
+
+    def __iter__(self):
+        while self.has_next():
+            yield self.take_next()
+
+    def run(self):
+        """Run the body as far as its next yield, and keep the value that it gives in found; or as far as its end."""
+        global _call_depth
+        if self.state == RUNNING:
+            raise LispError("%s is asking itself for its next value, which it is still working out" % self.description())
+        if self.state == FAILED:
+            raise LispError("%s was stopped by an error, so it can't give any more values. The error was: %s"
+                            % (self.description(), self.error_message))
+        if self.state in (FINISHED, CLOSED):
+            return
+        starting = self.state == NOT_STARTED
+        stacks = (self.control_stack, self.value_stack)
+        depth_before, n_timed_before = _call_depth, len(profile_state.active)
+        self.state = RUNNING
+        try:
+            if starting:
+                scope = bind_arguments(self.body, [GeneratorYield(self)], eval_default)
+                value = seval(Pair(Symbol("begin"), list_to_pairs(self.body.body)), scope, call=(self.body, []), stacks=stacks)
+            else:
+                _call_depth += self.calls_in_progress
+                value = seval(NIL, self.body.env, stacks=stacks)        # go on: '() is the value of the yield it paused at
+        except (LispThrow, BlockReturn):        # the body was left, for a catch or a block outside the generator
+            self.state = CLOSED
+            raise
+        except BaseException as stopped:
+            self.state = FAILED
+            self.error_message = str(stopped) or "it was interrupted"
+            raise
+        finally:
+            self.calls_in_progress = _call_depth - depth_before
+            _call_depth = depth_before
+            del profile_state.active[n_timed_before:]
+        if self.control_stack:          # (the frame of the body's own call, at least, is there until the end)
+            self.state = PAUSED
+            self.found.append(value)
+        else:
+            self.state = FINISHED
+
+    def close(self):
+        """Give no more values, and run the cleanups of the unwind-protects that the body is paused inside."""
+        global _call_depth
+        if self.state == RUNNING:
+            raise LispError("generator-close!: %s is running, so it can't be closed" % self.description())
+        if self.state in (NOT_STARTED, PAUSED):
+            self.state = CLOSED
+        self.found.clear()
+        depth_before = _call_depth
+        try:
+            unwind(GeneratorClosed(), self.control_stack, self.value_stack, self.body.env)
+        except GeneratorClosed:
+            pass            # (nothing in the body takes it, so unwind always raises it again at the end)
+        finally:
+            _call_depth = depth_before
+
+    def description(self):
+        """"the generator count-up", for an error message."""
+        return "the generator %s" % self.name if self.name else "the generator"
+
+    def __repr__(self):
+        what = "generator %s" % self.name if self.name else "generator"
+        after = "" if self.state in (NOT_STARTED, RUNNING) else " after %s" % plural(self.n_taken, "value")
+        return "#<%s, %s%s>" % (what, self.state, after)
 
 
 # ---------------------------------------------------------------------------
@@ -3123,8 +3327,7 @@ def reconstruct_macro_source(macro, name=None):
 #   TAIL CALLS -- a function that tail-calls itself is still a loop that uses no more stack: the
 #     frame of the call already in progress times all of them. One that tail-calls another
 #     profiled function leaves a frame for each change of function.
-#   ERRORS -- a call that ends in an error never reaches its PROFILE frame, so its time isn't counted;
-#     the `active` list it leaves is cut back by the next call to finish that began before it.
+#   ERRORS -- a call that an error, a throw, or a return-from leaves ends then: unwind() stops its clock.
 
 class ProfileEntry:
     """What is known of one profiled function: its name, whether it's timed, and the numbers."""
@@ -3230,7 +3433,8 @@ def _end_timing(record, start, depth):
     """A timed call ended: add its time to its function, and to the time its caller spent in profiled calls."""
     elapsed = time.perf_counter() - start
     active = profile_state.active
-    del active[depth:]
+    if depth < len(active) and active[depth] is record:     # (it isn't there after a generator was paused inside the call)
+        del active[depth:]
     entry = record[0]
     if not record[2]:
         entry.total += elapsed
@@ -3280,7 +3484,7 @@ def _call_builtin_profiled(proc, args):
 #                 (check_breakpoint, called where the evaluator enters procedures)
 #   'breakpoint'  a (breakpoint) form was reached
 #   'error'       an error just happened, with (break-on-error #t) on
-#                 (stop_on_error, called by seval as the error passes through)
+#                 (stop_on_error, called by unwind before the calls are gone)
 #
 # What a stop does depends on whether a debug hook is registered
 # (set-debug-hook!). With none, the debug REPL opens. With one, the hook is
@@ -3304,8 +3508,6 @@ class DebugState:
         self.break_on_error = False  # whether an error stops the program where it happened
         self.pauses = []             # a Pause for each stop in progress, innermost last
         self.hook_running = False    # True while the hook runs: the calls it makes don't stop
-        self.catching = []           # for each catch-error that is running, innermost last, the kinds of error it
-                                     # catches (a set of names), or None for every error
 
 
 debug_state = DebugState()
@@ -3346,14 +3548,12 @@ def check_breakpoint(proc, args, env):
 
 def will_be_caught(exc):
     """Whether a catch-error that is running will catch the error: one that catches every error, or its kind."""
-    kind = getattr(exc, "kind", None)
-    return any(kinds is None or kind in kinds for kinds in debug_state.catching)
+    return any(catches_error(frame, exc) for stack in _active_stacks for frame in stack)
 
 
 def stop_on_error(exc, env):
-    """An error is passing out of the innermost seval() that saw it, and
-    break-on-error is on: stop where it happened, before the calls it's
-    unwinding are gone. Not for an error that a catch-error will handle, one
+    """An error has stopped the innermost seval(), and break-on-error is on:
+    stop where it happened, before the calls it's unwinding are gone. Not for an error that a catch-error will handle, one
     that happens while the debugger is already stopped, one already stopped for
     at a deeper level, or running out of stack (no room left to debug in)."""
     if will_be_caught(exc) or debug_state.pauses or isinstance(exc, RecursionError):

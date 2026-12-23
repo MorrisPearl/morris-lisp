@@ -50,7 +50,7 @@ def documentation(env, name):
     if value is None:
         if name in SPECIAL_FORMS:
             return manual_section(name) or "%s is a special form: see \"Special forms and standard macros\" in lisp_interpreter_reference.md." % name
-        return None
+        return manual_section(name)         # (yield, for one, is a name only in the body of a generator)
     if isinstance(value, (Procedure, Macro)):
         file = stand_in_file(value) if isinstance(value, Procedure) else None
         if file is not None:

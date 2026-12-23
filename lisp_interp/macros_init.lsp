@@ -9,6 +9,7 @@
 ;   (dolist (var list [result]) body...)
 ;   (while test body...)
 ;   (do ((var init [step])...) (end-test result...) body...)
+;   (define-generator (name parameter...) body...), (generator body...), (yield-from source)
 ;   (assert test [message...])
 ;   (with-sqlite (var path) body...)
 ;   (with-columns (column...) table body...)
@@ -287,8 +288,8 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
 ; lisp_interpreter_reference.md. The return macro, and loop, are in loop.lsp.
 
 ; (dolist (var list [result]) body...)
-; Evaluates the body forms once for each element of list (a list or a
-; vector), with var bound to that element, then returns the value of result
+; Evaluates the body forms once for each element of list (a list, a vector, or
+; a generator), with var bound to that element, then returns the value of result
 ; ('() if there's none; var is '() while it's evaluated). (return value)
 ; leaves it early.
 ;
@@ -305,11 +306,17 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
 ;           (let ((x '())) total)
 ;           (let ((x (car %dolist-remaining-2)))
 ;             (set! total (+ total x))
-;             (%dolist-loop-1 (cdr %dolist-remaining-2)))))
+;             (%dolist-loop-1 (%rest-of-items %dolist-remaining-2)))))
 ;     (%dolist-loop-1 (cond ((list? %dolist-items-3) %dolist-items-3)
 ;                           ((vector? %dolist-items-3) (vector->list %dolist-items-3))
-;                           (else (error "dolist: expected a list or a vector, not"
+;                           ((generator? %dolist-items-3) (%rest-of-items (cons '() %dolist-items-3)))
+;                           (else (error "dolist: expected a list, a vector, or a generator, not"
 ;                                        %dolist-items-3)))))
+;
+; (%rest-of-items pair) is (cdr pair), except when that is a generator: then it
+; asks the generator for its next value, and gives a pair of the value and the
+; generator, or '() if there are no more. So the loop goes through a generator
+; as if it were a list, and asks for each value only when it is ready for it.
 (defmacro dolist (spec . body)
   (if (not (and (pair? spec)
                 (list? spec)
@@ -329,10 +336,11 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
              (let ((,var '())) ,result-expr)
              (let ((,var (car ,remaining)))
                ,@body
-               (,loop-name (cdr ,remaining)))))
+               (,loop-name (%rest-of-items ,remaining)))))
        (,loop-name (cond ((list? ,items) ,items)
                          ((vector? ,items) (vector->list ,items))
-                         (else (error "dolist: expected a list or a vector, not" ,items)))))))
+                         ((generator? ,items) (%rest-of-items (cons '() ,items)))
+                         (else (error "dolist: expected a list, a vector, or a generator, not" ,items)))))))
 
 ; (dotimes (var count [result]) body...)
 ; Evaluates the body forms count times, with var bound to 0, 1, ..., count - 1,
@@ -459,6 +467,74 @@ can be a name is checked by %scope-lambda, as for any procedure.)"
              ,result-form
              (begin ,@body (,loop-name ,@steps))))
        (,loop-name ,@inits))))
+
+; (define-generator (name parameter...) [documentation] body...)
+; (generator body...)
+; (yield-from source)
+; A generator gives values one at a time, and works each one out only when it
+; is asked for (Python has them too). In its body, (yield value) gives a value
+; and pauses the body there, with its variables as they are, until the next
+; value is asked for. define-generator makes a function that returns a new
+; generator each time it is called; generator makes one on the spot.
+;
+;   (define-generator (count-from n)
+;     (while #t
+;       (yield n)
+;       (incf n)))
+;   (generator->list (count-from 5) 3)         ; => (5 6 7)
+;
+; expands to
+;
+;   (define (count-from n)
+;     (%make-generator 'count-from
+;                      (lambda (yield)
+;                        (while #t
+;                          (yield n)
+;                          (incf n)))))
+;
+; So yield is the parameter of the function that the body becomes: it means
+; something only in the body, and everywhere else a variable can be called
+; yield, as the yield of a bond is in the libraries. What it is called with, and how that pauses
+; the body, is in "Generators" in lisp_core.py: a macro can't do that part by
+; itself, because the body can be in the middle of any number of loops and
+; calls when it pauses.
+;
+; (return-from name) in the body of define-generator ends the generator:
+; %function-body puts the body in a block with its name, as define does.
+(define (define-generator--parameter-name parameter)
+  "The name of one parameter, written x, or (x default) after &optional or &key."
+  (if (pair? parameter) (car parameter) parameter))
+
+(define (define-generator--check name-and-parameters)
+  "Signal an error unless the first part of a define-generator is (name parameter...), with no parameter called yield."
+  (if (not (and (pair? name-and-parameters) (symbol? (car name-and-parameters))))
+      (error "define-generator: expected (define-generator (name parameter...) body...), not" name-and-parameters)
+      '())
+  (do ((parameters (cdr name-and-parameters) (cdr parameters)))
+      ((not (pair? parameters)) '())
+    (if (eq? (define-generator--parameter-name (car parameters)) 'yield)
+        (error "define-generator: a parameter of" (car name-and-parameters)
+               "can't be called yield, which is what gives a value in its body -- choose another name")
+        '())))
+
+(defmacro define-generator (name-and-parameters . body)
+  (define-generator--check name-and-parameters)
+  (let* ((name (car name-and-parameters))
+         (documented? (and (pair? body) (string? (car body)) (pair? (cdr body))))
+         (documentation (if documented? (list (car body)) '()))
+         (forms (if documented? (cdr body) body)))
+    `(define ,name-and-parameters
+       ,@documentation
+       (%make-generator ',name (lambda (yield) ,@(%function-body name forms))))))
+
+(defmacro generator body
+  `(%make-generator '() (lambda (yield) ,@body)))
+
+; (yield-from source) yields each element of source: a list, a vector, or
+; another generator.
+(defmacro yield-from (source)
+  (let ((item (gensym "item")))
+    `(dolist (,item ,source) (yield ,item))))
 
 ; (assert test [message...])
 ; Does nothing if test is true. If it's false, stops with an error naming

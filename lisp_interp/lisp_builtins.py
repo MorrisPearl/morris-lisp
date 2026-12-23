@@ -28,7 +28,7 @@ import xml.parsers.expat
 import numpy as np
 
 from lisp_core import (
-    Env, GenericFunction, Keyword, LispAbort, LispDate, LispError, LispHashTable, LispString, LispStruct,
+    Env, Generator, GenericFunction, Keyword, LispAbort, LispDate, LispError, LispHashTable, LispString, LispStruct,
     LispVector, Macro, NIL, Pair, Procedure, Symbol,
     _brief, _date_from_pydate, _lisp_scalar, _vector_widen_for,
     apply_proc, builtin_names, check_numbers, check_required_methods, lisp_equal, plural, check_vector_elements, expand_macro, gensym,
@@ -74,6 +74,7 @@ import lisp_finance
 import lisp_fred
 import lisp_nyfed
 import lisp_futures
+import lisp_generators
 import lisp_financial_compare
 import lisp_financial_model
 import lisp_financial_sensitivity
@@ -528,6 +529,7 @@ TYPE_TESTS = {
     "procedure": lambda x: callable(x) or isinstance(x, Procedure),
     "function": lambda x: callable(x) or isinstance(x, Procedure),
     "struct": lambda x: isinstance(x, LispStruct),
+    "generator": lambda x: isinstance(x, Generator),
 }
 
 
@@ -535,7 +537,7 @@ def typep(x, type_name):
     """(typep x type) -- #t if x is of the type named by the symbol type: t
     (anything), number, integer, float, string, symbol, keyword, boolean, null,
     pair (or cons), list, vector, date, hash-table, procedure (or function),
-    struct, or the name of a struct type (a struct of that type, or of a type
+    generator, struct, or the name of a struct type (a struct of that type, or of a type
     that includes it). typecase uses it."""
     if not isinstance(type_name, Symbol):
         raise LispError("typep: the type must be a symbol, such as 'number, not %s" % _brief(type_name))
@@ -654,7 +656,8 @@ def list_items(x, who):
         items.append(p.car)
         p = p.cdr
     if p is not NIL:
-        raise LispError("%s: expected a list, got %s" % (who, _brief(x)))
+        hint = " -- generator->list makes a list of a generator's values" if isinstance(x, Generator) else ""
+        raise LispError("%s: expected a list, got %s%s" % (who, _brief(x), hint))
     return items
 
 
@@ -1049,9 +1052,12 @@ def lisp_append_map(f, *sequences):
 
 def lisp_for_each(f, *sequences):
     """(for-each f seq ...) -- call (f x ...) for each element of seq (in step,
-    given several), for what it does; returns '()."""
-    for args in elements_in_step(sequences, "for-each"):
-        apply_proc(f, args)
+    given several), for what it does; returns '(). A seq can also be a
+    generator, which is asked for each value when f is ready for it."""
+    if not sequences:
+        raise LispError("for-each: expected at least 1 list, vector, or generator after the procedure")
+    for args in zip(*[s if isinstance(s, Generator) else sequence_items(s, "for-each") for s in sequences]):
+        apply_proc(f, list(args))
     return NIL
 
 
@@ -2317,7 +2323,7 @@ COMMAND_LINE_BUILTINS = {
 SHARED_BUILTIN_TABLES = (
     NUMBER_BUILTINS, BOOLEAN_BUILTINS, LIST_BUILTINS, CXR_BUILTINS, POSITION_BUILTINS, PROCEDURE_BUILTINS,
     STRUCT_BUILTINS, HASH_TABLE_BUILTINS, STRING_BUILTINS, lisp_regex.BUILTINS, VECTOR_BUILTINS, DATE_BUILTINS,
-    COMMAND_LINE_BUILTINS, lisp_vector_math.BUILTINS, lisp_matrix.BUILTINS, lisp_tables.BUILTINS, lisp_stratify.BUILTINS, lisp_explore.BUILTINS, lisp_cluster.BUILTINS,
+    COMMAND_LINE_BUILTINS, lisp_generators.BUILTINS, lisp_vector_math.BUILTINS, lisp_matrix.BUILTINS, lisp_tables.BUILTINS, lisp_stratify.BUILTINS, lisp_explore.BUILTINS, lisp_cluster.BUILTINS,
     lisp_time_series.BUILTINS, lisp_csv.BUILTINS, lisp_regression.BUILTINS, lisp_sqlite.BUILTINS, lisp_fred.BUILTINS, lisp_nyfed.BUILTINS,
     lisp_sec.BUILTINS, lisp_sec_filings.BUILTINS, lisp_sec_insiders.BUILTINS, lisp_fdic.BUILTINS, lisp_bank_screen.BUILTINS, lisp_house_prices.BUILTINS, lisp_local_economy.BUILTINS, lisp_bank_backtest.BUILTINS, lisp_sec_locations.BUILTINS, lisp_store_backtest.BUILTINS, lisp_mortgage_delinquency.BUILTINS, lisp_bank_takeover.BUILTINS, lisp_company_screen.BUILTINS, lisp_company_screen_history.BUILTINS, lisp_delisted_stocks.BUILTINS, lisp_baby_bond_terms.BUILTINS, lisp_fdic_facts.BUILTINS, lisp_fed_holding.BUILTINS, lisp_census.BUILTINS, lisp_bls.BUILTINS, lisp_bea.BUILTINS,
     lisp_maps.BUILTINS, lisp_google.BUILTINS, lisp_financial_model.BUILTINS, lisp_financial_sensitivity.BUILTINS, lisp_financial_compare.BUILTINS, lisp_financial_peers.BUILTINS, lisp_schwab.BUILTINS, lisp_alpha_vantage.BUILTINS, lisp_fmp.BUILTINS, lisp_company_brief.BUILTINS, lisp_finra.BUILTINS,

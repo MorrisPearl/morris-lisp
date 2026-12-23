@@ -19,6 +19,7 @@
 ;
 ;   Stepping (for or as; put these before the clauses that do things)
 ;     for x in list             x is each element         for x on list   x is each tail
+;     for x in generator        x is each value that the generator gives
 ;     for x across vector       x is each element
 ;     for i from 1 to 10 [by 2] counting (also upto, below, downto, above,
 ;                               downfrom; for i below 10 starts at 0)
@@ -78,18 +79,20 @@
 ; time the loop is run. For  (loop for x in prices when (> x 100) collect x)
 ; that code is, with the names of the hidden variables made shorter:
 ;
-;   (let* ((keep-going #t) (rest prices) (x '())    ; the variables
-;          (result '()) (tail '()) (temp '()))
-;     (while--without-catch keep-going             ; while, without its catch for return
-;       (if (pair? rest)                            ; a test: are there more?
-;           (begin (set! x (car rest))              ; the next element
-;                  (set! rest (cdr rest))
-;                  (if (> x 100)                    ; the when
-;                      (begin (set! temp (list x))  ; the collect adds to the end of result
-;                             (if (null? result) (set! result temp) (set-cdr! tail temp))
-;                             (set! tail temp))))
-;           (set! keep-going #f)))                  ; no more: stop
-;     result)                                       ; what the loop returns
+;   (block nil                                        ; which return leaves
+;     (let* ((keep-going #t) (x '())                  ; the variables
+;            (rest (cons '() prices))                 ; what is still to come is the cdr of this
+;            (result '()) (tail '()) (temp '()))
+;       (while--without-block keep-going              ; while, without the block of its own
+;         (set! rest (%rest-of-items rest))           ; move on: the cdr, or a generator's next value
+;         (if (pair? rest)                            ; a test: are there more?
+;             (begin (set! x (car rest))              ; the next element
+;                    (if (> x 100)                    ; the when
+;                        (begin (set! temp (list x))  ; the collect adds to the end of result
+;                               (if (null? result) (set! result temp) (set-cdr! tail temp))
+;                               (set! tail temp))))
+;             (set! keep-going #f)))                  ; no more: stop
+;       result))                                      ; what the loop returns
 ;
 ; Each pass does the actions of the clauses in order. A stepping clause is
 ; a test (is there another element?) followed by setting its variable; a test
@@ -97,8 +100,7 @@
 ; rest of the pass is inside the if. The hidden variables have names made by
 ; gensym, so they can't clash with yours. To see the code for any loop, use
 ;   (print-macroexpansion '(loop ...))
-; A loop that uses return (or always, never, thereis) is wrapped in a catch,
-; and return throws to it.
+; The block is what return (and always, never, thereis) leaves.
 
 ; ---------------------------------------------------------------------
 ; Small functions the expander uses. Their names start with loop-- so they
@@ -357,12 +359,14 @@ up in the variables just below, and at the end assemble puts it together."
   ; --- for ---------------------------------------------------------------
 
   (define (for-in variable rest)
+    ; remaining is a pair, and its cdr is what is still to come. Each pass begins by
+    ; moving on to that, so a generator isn't asked for a value before the loop needs it.
     (define remaining (gensym "rest"))
-    (bind! remaining (expect rest "a list after in"))
+    (bind! remaining `(cons '() ,(expect rest "a list or a generator after in")))
     (bind-pattern! variable)
+    (do! `(set! ,remaining (%rest-of-items ,remaining)))
     (test! `(pair? ,remaining))
     (set-variables! variable `(car ,remaining))
-    (do! `(set! ,remaining (cdr ,remaining)))
     (cdr rest))
 
   (define (for-on variable rest)

@@ -86,6 +86,15 @@ end.
     - [loop](#loop)
   - [Leaving early](#leaving-early)
     - [block, return-from](#block-return-from)
+  - [Generators](#generators)
+    - [define-generator](#define-generator)
+    - [generator](#generator)
+    - [yield](#yield)
+    - [yield-from](#yield-from)
+    - [generator-next, generator-done?](#generator-next-generator-done)
+    - [generator->list](#generator-list)
+    - [generator?](#generator-1)
+    - [generator-close!](#generator-close)
   - [Structs](#structs)
     - [defstruct](#defstruct)
     - [with-struct](#with-struct)
@@ -356,7 +365,7 @@ written in Lisp in `macros_init.lsp` and `loop.lsp`, which every new
 environment loads at startup (see "Running it", above). You use both the
 same way, so they're described together here, grouped by what they're for.
 For the curious, the macros are `let`, `let*`, `destructuring-bind`,
-`lazy-load`, `dolist`, `while`, `do`, `loop`, `return`, `when`, `unless`, `case`,
+`lazy-load`, `dolist`, `while`, `do`, `loop`, `return`, `define-generator`, `generator`, `yield-from`, `when`, `unless`, `case`,
 `setf`, `setq`, `progn`, `assert`, `with-sqlite`, `with-columns`, `pretty-print-function`, and
 `pretty-print-macro`; everything else here is a special form.
 
@@ -381,8 +390,7 @@ tail position, including through `if`, `cond`, `when`, `unless`, `case`,
 stack, so a loop written as a function that calls itself can run any
 number of times. (A call inside a `block` does take a little memory until
 the block finishes, and so does one in a function that uses `return-from`,
-or in a loop. `catch-error`, `catch`, and `unwind-protect` take more: see
-"How deep they can nest", under "Errors and cleanup".)
+in a loop, or in a `catch-error`, `catch`, or `unwind-protect`.)
 
 ### Defining variables and procedures
 
@@ -1003,7 +1011,7 @@ returns `#f`.
 
 ### Looping
 
-`dolist` runs a body for each element of a list or vector; `dotimes` runs
+`dolist` runs a body for each element of a list, a vector, or a generator; `dotimes` runs
 it a number of times; `while` runs a body while a test is true; `do` steps
 variables until a test is true; and `loop` is Common Lisp's loop, which can
 count, step through lists, collect, sum, and more, in one form. `while`,
@@ -1025,7 +1033,8 @@ see "Leaving early".
 
 #### dolist
 #### `(dolist (var list-expr [result-expr]) body...)`
-Common-Lisp-style iteration over a list, or over a vector. Evaluates
+Common-Lisp-style iteration over a list, a vector, or a generator (whose
+values it asks for one at a time: see "Generators"). Evaluates
 `list-expr` exactly once, then for each element in turn binds `var` to it
 and runs `body...` for side effects (`display`, `set!`, `vector-set!`, etc.
 — like `map`, but for when you're looping for effect and don't want a
@@ -1157,6 +1166,7 @@ out.
 | Clause | The variable is... |
 |---|---|
 | `for x in list` | each element of the list |
+| `for x in generator` | each value of the generator, asked for when the loop is ready for it (see "Generators") |
 | `for x on list` | the list, then what follows its first element, and so on |
 | `for x across vector` | each element of the vector |
 | `for i from 1 to 10` | 1, 2, ... 10 (`upto` means `to`; leave out `from` to start at 0) |
@@ -1388,6 +1398,252 @@ an error.
 ; an error: return-from: the block b has already finished
 ```
 
+### Generators
+
+A **generator** gives a series of values one at a time, and works each one out only when it is asked for. You write it as a
+function that goes through the values in order, with a loop or in any other way, and gives each with `(yield value)`:
+
+```lisp
+(define-generator (count-from n)
+  "The whole numbers from n on, without end."
+  (while #t
+    (yield n)
+    (incf n)))
+
+(define numbers (count-from 5))
+(generator-next numbers)            ; => 5
+(generator-next numbers)            ; => 6
+(generator-next numbers)            ; => 7
+```
+
+What happens there, a step at a time:
+
+1. `(count-from 5)` returns a generator. **None of the body has run yet.**
+2. `(generator-next numbers)` runs the body until it comes to `(yield n)`. That gives the value, 5, and the body **pauses** there.
+3. The next `generator-next` goes on from where the body paused, with its variables as they were: it adds 1 to `n`, goes around the
+   loop, and pauses at the `yield` again.
+
+The `while` has no end, but that does no harm: the body runs only as far as the next value, each time one is asked for. A
+generator is worth using when:
+
+- there is no end to the values, or you don't know beforehand how many you will need;
+- there are too many to keep in memory at once, or each takes a while to work out, and you may stop early;
+- you want to write how the values are found in one place, and what is done with them in another.
+
+(Python's generators are the same thing. If you know them: `define-generator` is a `def` with a `yield` in it, `generator-next` is
+`next`, and `yield-from` is `yield from`.)
+
+**Using the values.** You will seldom need `generator-next`. `dolist`, `loop` (with `for x in`), and `for-each` go through a
+generator as they go through a list, and `generator->list` makes a list of the values, or of the first few:
+
+```lisp
+(generator->list (count-from 1) 4)                          ; => (1 2 3 4)
+(dolist (x (count-from 1))
+  (when (> (* x x) 200) (return x)))                        ; => 15
+(loop for x in (count-from 1)
+      while (< x 10)
+      when (odd? x) collect x)                              ; => (1 3 5 7 9)
+```
+
+**An example.** The balance of a loan, month by month, until it is paid off. The function knows how a loan is paid down, and
+nothing about what the balances are for:
+
+```lisp
+(define-generator (loan-balances balance monthly-rate payment)
+  "The balance after each payment, until the loan is paid off."
+  (while (> balance 0)
+    (set! balance (max 0 (- (* balance (+ 1 monthly-rate)) payment)))
+    (yield (round balance))))
+
+(generator->list (loan-balances 1000 0.01 300))             ; => (710 417 121 0)
+(loop for balance in (loan-balances 200000 0.005 1500)      ; how many payments until half of it is left?
+      for month from 1
+      when (< balance 100000) return month)                 ; => 139
+```
+
+**One generator can use another**, so a long piece of work can be made of short steps. Each value goes through all of the steps
+before the next one is started:
+
+```lisp
+(define-generator (only wanted? source)
+  "The values of source for which wanted? is true."
+  (dolist (x source)
+    (when (wanted? x) (yield x))))
+
+(define-generator (squares source)
+  (dolist (x source) (yield (* x x))))
+
+(generator->list (squares (only odd? (count-from 1))) 5)    ; => (1 9 25 49 81)
+```
+
+#### define-generator
+#### `(define-generator (name param...) [documentation] body...)`
+Defines a function called `name`, which returns a new generator each time it's called. The parameters are as `define`'s
+(`&optional`, `&key`, and the rest), except that none can be called `yield`. A string first in the body is its documentation,
+which `help` shows. The generator **finishes** when its body does; the value of the body's last form is ignored.
+`(return-from name)` finishes it sooner:
+
+```lisp
+(define-generator (until-negative numbers)
+  (dolist (x numbers)
+    (when (< x 0) (return-from until-negative))
+    (yield x)))
+(generator->list (until-negative '(3 1 -4 1 5)))            ; => (3 1)
+```
+
+#### generator
+#### `(generator body...)`
+A generator without a function: evaluates to one new generator, whose body is `body...`. It can use the variables around it, as a
+`lambda` can.
+
+```lisp
+(define coins (generator (yield 'heads) (yield 'tails)))
+(generator->list coins)                                     ; => (heads tails)
+(define (multiples n)
+  (generator (loop for i from 1 do (yield (* i n)))))
+(generator->list (multiples 7) 3)                           ; => (7 14 21)
+```
+
+#### yield
+#### `(yield value)`
+Gives `value` to whoever asked the generator for one, and pauses the generator's body until the next is asked for. It can be
+anywhere in the body that an expression can: in a loop, a `let`, a `cond`, an argument of a call, a `catch-error`, or a function
+that the body defines and calls. The value of the `yield` form itself is `'()`.
+
+A `yield` belongs to the generator that it is **written in**. So it is an error outside a generator, and that includes a function
+defined somewhere else that the generator calls. `yield` means this only in a generator's body: anywhere else, it can be the name of
+a variable. (To work out the yield of a bond, use `bond-yield`.)
+
+```lisp
+(generator->list (generator (let ((x 1)) (yield x) (set! x 10) (yield (+ x 5)))))    ; => (1 15)
+(yield 5)
+; an error: unbound symbol: yield -- (yield value) gives a value from a generator, so it must be written inside ...
+```
+
+#### yield-from
+#### `(yield-from source)`
+Yields each element of `source`, which is a list, a vector, or another generator. It is how a generator can call itself, to go
+through a tree:
+
+```lisp
+(generator->list (generator (yield 0) (yield-from '(1 2)) (yield-from #(3 4))))      ; => (0 1 2 3 4)
+
+(define-generator (leaves tree)
+  "Everything in a list of lists that isn't a list itself."
+  (dolist (part tree)
+    (if (list? part)
+        (yield-from (leaves part))
+        (yield part))))
+(generator->list (leaves '(1 (2 (3 4)) () ((5)))))          ; => (1 2 3 4 5)
+```
+
+#### generator-next, generator-done?
+#### `(generator-next g [default])`, `(generator-done? g)`
+`generator-next` gives the next value of the generator `g`. When there are no more, it gives `default`; without a default, that is an
+error. `(generator-done? g)` is `#t` if there are no more values. A generator can yield any value, even `#f` or `'()`, so test for the
+end with `generator-done?`, and not by looking at the value:
+
+```lisp
+(define answers (generator (yield #f) (yield '())))
+(list (generator-done? answers) (generator-next answers))   ; => (#f #f)
+(list (generator-done? answers) (generator-next answers))   ; => (#f ())
+(generator-done? answers)                                   ; => #t
+(generator-next answers 'no-more)                           ; => no-more
+(generator-next answers)
+; an error: generator-next: the generator has no more values -- ...
+```
+
+To know whether there is another value, `generator-done?` has to run the body as far as the next `yield`. The value that it finds is
+kept, and `generator-next` gives it.
+
+#### generator->list
+#### `(generator->list g [n])`
+The values that `g` still has, as a list; or with `n`, the first `n` of them (fewer, if it finishes first). An endless generator needs
+the `n`: without it, this never ends (in a notebook, Kernel > Interrupt stops it). A value is given only once, so what comes after
+carries on from there:
+
+```lisp
+(define evens (generator (loop for i from 0 by 2 do (yield i))))
+(generator->list evens 3)                                   ; => (0 2 4)
+(generator->list evens 3)                                   ; => (6 8 10)
+```
+
+The functions that take a list, such as `map`, `filter`, `reduce`, and `length`, don't take a generator: give them
+`(generator->list g)`.
+
+#### generator?
+#### `(generator? x)`
+`#t` if `x` is a generator. (`(typep x 'generator)` is the same.) A generator prints as what it is doing:
+
+```lisp
+(define two (generator (yield 1) (yield 2)))
+two                                                         ; => #<generator, not started>
+(generator-next two)                                        ; => 1
+two                                                         ; => #<generator, paused after 1 value>
+(generator->list two)                                       ; => (2)
+two                                                         ; => #<generator, finished after 2 values>
+```
+
+#### generator-close!
+#### `(generator-close! g)`
+You can simply stop using a generator before it finishes: nothing goes on running, and its memory is freed as any other value's is. The
+exception is one that is paused inside an `unwind-protect`, or a macro that is made with one, such as `with-sqlite`. Its cleanup is
+still to come, so the database stays open. `generator-close!` runs the cleanups, and the generator has no more values:
+
+```lisp
+(define cleaned? #f)
+(define careful (generator (unwind-protect
+                             (loop for i from 1 do (yield i))
+                             (set! cleaned? #t))))
+(generator->list careful 2)                                 ; => (1 2)
+cleaned?                                                    ; => #f
+(generator-close! careful)
+cleaned?                                                    ; => #t
+```
+
+A generator that runs to its end, or is stopped by an error, does its cleanups itself.
+
+#### What to know about generators
+
+**Errors.** An error in the body reaches whoever asked for the value, with its usual message, and the generator can't go on after it.
+Asking it again is an error that repeats the first one, so that a generator that failed isn't taken for one that finished:
+
+```lisp
+(define ratios (generator (dolist (x '(2 0 4)) (yield (/ 1 x)))))
+(generator-next ratios)                                     ; => 0.5
+(catch-error (generator-next ratios) (message) message)     ; => "/: division by zero"
+(generator-next ratios)
+; an error: the generator was stopped by an error, so it can't give any more values. The error was: /: division by zero
+```
+
+**A `yield` can't be in a function that a builtin calls**, such as the `lambda` given to `map`, `for-each`, `sort`, or `apply`. The
+builtin is written in Python, and can't be paused in the middle. (Nor can a backquote, so a `yield` can't be after one of its
+commas.) Use a loop:
+
+```lisp
+(generator->list (generator (for-each (lambda (x) (yield x)) '(1 2 3))))
+; an error: yield: the generator can't pause here, where something else is waiting for a value: ...
+(generator->list (generator (dolist (x '(1 2 3)) (yield x))))      ; => (1 2 3)
+```
+
+**A special variable** (see `defvar`) that a generator binds with `let` keeps the new value while the generator is paused inside that
+`let`, for the rest of the program too, until the generator goes on and leaves it. (The same is true of `with-vector-precision`.) So
+yield after the `let`, and not inside it.
+
+**What it costs.** Little: a `dolist` over a generator of 20,000 numbers takes about 13 microseconds a number, less than making a
+list of them and then going through that. But each generator that a value passes through adds about 8 microseconds, which counts
+in a recursion with `yield-from`, where a value from ten levels down passes through ten of them. If that is too slow, make a single
+generator, with a function inside it that calls itself; for the 2,048 leaves of a tree 11 levels deep, that takes less than a tenth of the time:
+
+```lisp
+(define-generator (leaves-of tree)
+  (define (visit part)
+    (cond ((pair? part) (visit (car part)) (visit (cdr part)))
+          ((not (null? part)) (yield part))))
+  (visit tree))
+(generator->list (leaves-of '(1 (2 (3 4)) () ((5)))))       ; => (1 2 3 4 5)
+```
+
 ### Structs
 
 `defstruct` defines a record type with named slots (and its constructor,
@@ -1573,7 +1829,7 @@ a builtin (`sqrt` of a negative number, an out-of-range `vector-ref`, ...)
 — propagates all the way to the top and ends the script; this is the only
 way Lisp code itself can catch one and keep going. Running out of memory,
 the process being interrupted, or a program nested too deeply (see "How
-deep they can nest", below) isn't caught: those keep propagating
+deep evaluations can nest", below) isn't caught: those keep propagating
 exactly as if this weren't here. To evaluate more than one protected
 expression, wrap them in a `begin`.
 
@@ -1719,19 +1975,14 @@ are simpler: see "Leaving early".)
 (throw 'nowhere 1)          ; an error: nothing catches nowhere
 ```
 
-**How deep they can nest.** Like `catch-error`, `catch` and
-`unwind-protect` run their body in a nested evaluation, which uses some of
-Python's own stack while it's running. So they can be nested inside each
-other only a few thousand deep: a function that calls itself *through* a
-`catch`, starting a new `catch` on every call, stops with the error "the
-program is nested too deeply" after about 2,000 levels (about 3,000 for
-`unwind-protect` and `catch-error`). A loop *inside* one `catch`, like the
-examples above, can run any number of times.
-
-The same goes for a function that calls itself *through* `map`, `filter`,
-`apply`, `eval`, or `load`: the function that `map` calls is run in a
-nested evaluation too, and such calls can go about 1,500 deep. (An
-ordinary call of a function by itself can go as deep as memory allows.)
+**How deep evaluations can nest.** An ordinary call of a function by itself
+can go as deep as memory allows, and so can one inside a `catch-error`, a
+`catch`, or an `unwind-protect`. But the function that `map` calls is run in
+an evaluation of its own, inside the one that is running, and that uses some
+of Python's own stack. So a function that calls itself *through* `map`,
+`filter`, `apply`, `eval`, or `load` can go only about 1,500 deep, and so can
+a generator that asks another for a value, which asks another, and so on.
+After that it stops with the error "the program is nested too deeply".
 `catch-error` doesn't catch this error: a handler that did would carry on
 with a wrong value from the middle of the calls.
 
@@ -2586,7 +2837,7 @@ below.
 `number`, `integer`, `float`, `string`, `symbol` (not a keyword),
 `keyword`, `boolean`, `null` (`'()`), `pair` (or `cons`), `list` (`'()` or
 a pair), `vector`, `date`, `hash-table`, `procedure` (or `function`),
-`struct`, or the name of a struct type -- an instance of it, or of a type
+`generator`, `struct`, or the name of a struct type -- an instance of it, or of a type
 that includes it. `typecase` uses it.
 
 ```lisp
@@ -2918,7 +3169,8 @@ The lists `(f x)` returns, for each element `x`, appended into one.
 
 #### `(for-each f seq ...)`
 Calls `(f x)` for each element, for what it does; returns `'()`. (`dolist`
-does the same with the body written in place.)
+does the same with the body written in place.) A `seq` can also be a
+generator, which is asked for each value when `f` is ready for it.
 
 ```lisp
 (for-each print (list "a" "b"))   ; prints a, then b
@@ -7082,13 +7334,14 @@ The Python files:
 | `lisp_time_series.py` | Month numbers and monthly series: `yyyymm->month-number`, `series-monthly`, `series-table`, ... |
 | `lisp_help.py` | `help`'s documentation, `documentation`, `apropos`, and the notebook's Tab and Shift-Tab: where the documentation of a name comes from |
 | `lisp_profile.py` | `profile`, `unprofile`, `profile-reset!`, `profile-results`, `show-profile`: the profiling functions (the machinery is in `lisp_core.py`) |
+| `lisp_generators.py` | `generator-next`, `generator-done?`, `generator->list`, `generator-close!`: the functions for generators (their macros are in `macros_init.lsp`, and the machinery is in `lisp_core.py`) |
 | `lisp_debug.py` | `break`, `unbreak`, `set-debug-hook!`, `abort`, `locals`, `break-on-error`, ...: the debugging functions (the machinery is in `lisp_core.py`) |
 | `lisp_regression.py` | `linear-regression`, `lad-regression`, `quantile-regression`, `logistic-regression`, `poisson-regression`, `ridge-regression`, `lasso-regression`, `nonlinear-regression`, `spline-regression`, `spline-lad`, `spline-quantile`, `spline-logistic`, `spline-poisson`, `model-report`, ... (the [regression manual](lisp_regression_manual.md)) |
 | `lisp_save.py` | `save-variables` (with its macro in `macros_init.lsp`) and `load-variables`: variables in a JSON file |
 | `lisp_simplex.py` | `lp-read-file`, `lp-solve`: linear programming (uses `simplex/`) |
 | `lisp_clock.py` | The clock: `current-time`, `today`, `time-add`, `sleep`, `sleep-until`, ... |
 | `lisp_options.py` | `bsm-price`, `implied-vol`, the Greeks (`bsm-delta`, ...), `bsm-probability-in-the-money`, `black-price`, `american-price`, `binomial-tree`, `binomial-probability-in-the-money`, ...: option prices |
-| `lisp_finance.py` | Day counts (`day-count`, `year-fraction`) and cash-flow math: `npv`, `irr`, `xnpv`, `xirr`, `payment`, `present-value`, `yield`, `duration`, `convexity`, ... |
+| `lisp_finance.py` | Day counts (`day-count`, `year-fraction`) and cash-flow math: `npv`, `irr`, `xnpv`, `xirr`, `payment`, `present-value`, `bond-yield`, `duration`, `convexity`, ... |
 | `lisp_charts.py` | The `plot-` builtins and `save-chart` (the charts themselves are in `lisp_plot_chart.py` and `lisp_maps.py`) |
 | `lisp_plot_chart.py` | `plot-chart`, `plot-histogram`, `plot-panels`: charts of several series, with bars, areas, a secondary axis, reference lines, and panels |
 | `lisp_maps.py` | `census-shapes`, `plot-map`: the Census's boundaries of states, counties, tracts, ZIP code areas, ..., and maps of them with an equal-area projection |
@@ -7175,6 +7428,7 @@ interpreter, about 4,000 of them. The main ones:
 | `test_models.py` | regression, linear programming, the solver, day counts and cash flows, and the template and column-engine libraries |
 | `test_investments.py` | option prices, futures curves, the volatility smile, simulated prices, option chains checked against them, and portfolios |
 | `test_debugging.py` | tracing, stack traces, breakpoints, and the debug REPL, in the console and in Jupyter |
+| `test_generators.py` | generators: a `yield` in every kind of form, the loops that use one, several at once, errors, and leaving one part way |
 | `test_profiling.py` | `profile` and its results: counts, times, self time, recursion, tail calls, and built-in functions |
 | `test_parser.py` | the parser framework, `lib/parser.lsp`: tokens, each kind of item, errors, and two grammars compared with Python's own parsing |
 | `test_programs.py` | the command line, the console (its display, and Control-C), the chess, KenKen, and SQL programs, and the example scripts |

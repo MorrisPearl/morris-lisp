@@ -1419,12 +1419,23 @@ class TestErrorsAndCatchError(LispTestCase):
         self.assertShows("(+ 1 2)", "3")                    # and the interpreter carries on
 
     def test_catch_error_does_not_catch_nesting_too_deeply(self):
-        # it used to: the handler ran somewhere in the middle of the calls, and (deep 2000) was 329
-        self.run_lisp("(define (deep n) (if (= n 0) 0 (+ 1 (catch-error (deep (- n 1)) (e) -1))))")
-        self.assertShows("(deep 2000)", "2000")
+        # it used to: the handler ran somewhere in the middle of the calls
+        self.run_lisp("(define (deep n) (if (= n 0) 0 (+ 1 (catch-error (apply deep (list (- n 1))) (e) -1))))")
+        self.assertShows("(deep 500)", "500")
         self.assertLispError("(deep 100000)", "nested too deeply")
         self.run_lisp("(define (forever) (+ 1 (apply forever '())))")
         self.assertLispError("(catch-error (forever) (e) 'caught)", "nested too deeply")
+
+    def test_catch_error_catch_and_unwind_protect_nest_as_deeply_as_calls(self):
+        self.run_lisp("""
+            (define cleanups 0)
+            (define (through-catch-error n) (if (= n 0) 0 (+ 1 (catch-error (through-catch-error (- n 1)) (e) -1))))
+            (define (through-catch n) (if (= n 0) (throw 'bottom 5) (+ 1 (catch n (through-catch (- n 1))))))
+            (define (through-unwind-protect n)
+              (if (= n 0) (error "the bottom") (unwind-protect (through-unwind-protect (- n 1)) (incf cleanups))))""")
+        self.assertShows("(through-catch-error 20000)", "20000")
+        self.assertShows("(catch 'bottom (through-catch 20000))", "5")
+        self.assertShows("(list (catch-error (through-unwind-protect 20000) (e) e) cleanups)", '("the bottom" 20000)')
 
     def test_a_special_forms_name_cannot_be_a_variables(self):
         message = "can't be used as a name -- it is a special form"
@@ -2521,7 +2532,7 @@ class TestLoop(LispTestCase):
         cases = [
             ("(loop for x in '(1 2) frobnicate x)", "don't know the loop word frobnicate"),
             ("(loop for x in '(1 2) (print x))", "needs do in front of it"),
-            ("(loop for x in)", "the clauses ended where a list after in was expected"),
+            ("(loop for x in)", "the clauses ended where a list or a generator after in was expected"),
             ("(loop for x)", "the clauses ended where"),
             ("(loop for)", "the clauses ended where a variable after for was expected"),
             ("(loop for x in '(1 2) collect)", "an expression after collect was expected"),

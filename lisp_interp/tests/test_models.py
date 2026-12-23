@@ -81,7 +81,7 @@ class TestCashFlowMath(LispTestCase):
         self.assertShows("flows", "#(3.0 3.0 3.0 3.0 3.0 3.0 3.0 3.0 3.0 103.0)")
         price = self.value("(present-value 0.05 2 flows)")
         self.assertAlmostEqual(price, 104.3760319655, places=8)
-        self.assertAlmostEqual(self.value("(yield %r 2 flows)" % price), 0.05, places=10)
+        self.assertAlmostEqual(self.value("(bond-yield %r 2 flows)" % price), 0.05, places=10)
         self.assertAlmostEqual(self.value("(present-value 0.06 2 flows)"), 100, places=10)   # par, at the coupon
 
     def test_duration_and_convexity(self):

@@ -1330,6 +1330,20 @@ class TestKernelCells(unittest.TestCase):
         self.assertTrue(cell.error_traceback[2].startswith("  (spin "))
         self.assertEqual(fe.run("(+ 1 2)").results, ["3"])          # and the kernel carries on
 
+    def test_a_generator_is_shown_and_can_be_interrupted(self):
+        fe = self.frontend
+        self.assertEqual(fe.run("(define-generator (endless) (while #t (yield 1)))\n(define g (endless))\ng").results[-1],
+                         "#<generator endless, not started>")
+        for program, call in [("(generator->list g)", "  (generator endless)"),                  # its values go on without end
+                              ("(generator-next (generator (while #t 1)))", "  (generator)")]:      # it never comes to a yield
+            cell = fe.start(program)
+            fe.wait_for(lambda: False, timeout=2)
+            fe.km.interrupt_kernel()
+            self.assertTrue(fe.wait_for(lambda: cell.done, timeout=30))
+            self.assertEqual(cell.errors, ["Interrupted: the cell was stopped (Kernel > Interrupt)"])
+            self.assertEqual(cell.error_traceback[:2], ["Interrupted while running (most recent call last):", call])
+        self.assertEqual(fe.run("(generator->list (endless) 3)").results, ["(1 1 1)"])
+
 
 class TestJupyterDebugger(unittest.TestCase):
     """The debug REPL in a real Jupyter kernel, with a scripted frontend: a stop

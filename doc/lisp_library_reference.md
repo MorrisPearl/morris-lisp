@@ -125,7 +125,7 @@ The functions for investment analysis, in the order an analysis uses them.
 3. **Dates.** "Dates", in the language manual. Here: "Trading days (the
    NYSE's calendar)", "Monthly time series" (daily data made monthly, and
    several series lined up), and "Day counts and cash flows" (`npv`, `irr`,
-   `yield`, `duration`, ...).
+   `bond-yield`, `duration`, ...).
 4. **Simulated prices.** An investment's returns, with its dividends, and
    paths of its price made from its own history, started as calm or as wild
    as the market is today: Part 4 of [lisp_paths_manual.md](lisp_paths_manual.md).
@@ -5551,7 +5551,7 @@ or lower case — `"30/360"`, `'act/360`, ...:
 **Cash flows** are a list or a vector of amounts, one per period, the
 periods equally spaced (`xnpv` and `xirr` take a date for each amount
 instead). `npv` and `irr` count the first amount as now; `present-value`,
-`yield`, `duration`, and `convexity` count the first as one period from
+`bond-yield`, `duration`, and `convexity` count the first as one period from
 now, as a bond's cash flows are. A **rate** is per period; a **yield** is
 per year, compounded `periods-per-year` times a year.
 
@@ -5658,13 +5658,13 @@ for a bond, its price.
 (present-value 0.05 2 flows)   ; => 104.37603196548555
 ```
 
-#### `(yield price periods-per-year cashflows)`
+#### `(bond-yield price periods-per-year cashflows)`
 The annual yield, compounded `periods-per-year` times a year, at which
 the cash flows' `present-value` is `price` — found as `irr` finds a rate.
 
 ```lisp
 (define flows (bond-cashflows 0.06 5 2))
-(yield 104.376 2 flows)        ; => 0.050000071207177824
+(bond-yield 104.376 2 flows)   ; => 0.050000071207177824
 ```
 
 #### `(duration yield periods-per-year cashflows)`, `(modified-duration yield periods-per-year cashflows)`, `(convexity yield periods-per-year cashflows)`

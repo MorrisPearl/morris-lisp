@@ -636,7 +636,7 @@ class TestSequenceFunctions(LispTestCase):
 
     def test_dolist_over_a_vector(self):
         self.assertShows("(let ((s 0)) (dolist (x #(1 2 3) s) (set! s (+ s x))))", "6")
-        self.assertLispError("(dolist (x 5) x)", "dolist: expected a list or a vector, not 5")
+        self.assertLispError("(dolist (x 5) x)", "dolist: expected a list, a vector, or a generator, not 5")
 
 
 class TestSortKeys(LispTestCase):

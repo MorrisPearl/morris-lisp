@@ -21,13 +21,13 @@ A basis is written as a string or a symbol, in upper or lower case:
 
 CASH FLOWS: a list or a vector of amounts, one per period, the periods
 equally spaced (xnpv and xirr take a date for each amount instead). npv and
-irr count the first amount as now; present-value, yield, duration, and
+irr count the first amount as now; present-value, bond-yield, duration, and
 convexity count the first as one period from now, as a bond's cash flows
 are. A rate is per period; a yield is per year, compounded periods-per-year
 times a year.
 
 The math is done with numpy in double precision, however the cash flows
-are stored. irr, xirr, and yield find their rate by bisection -- halving an
+are stored. irr, xirr, and bond-yield find their rate by bisection -- halving an
 interval that contains it until it's pinned down to 12 decimal places --
 which is slower than cleverer methods, but always works once it has an
 interval, and is easy to follow (see solve_rate).
@@ -325,13 +325,13 @@ def present_value(yield_, periods_per_year, cashflows):
     return discounted_total(flows, per_period, times)
 
 
-def yield_of(price, periods_per_year, cashflows):
-    """(yield price periods-per-year cashflows) -- the annual yield,
+def bond_yield(price, periods_per_year, cashflows):
+    """(bond-yield price periods-per-year cashflows) -- the annual yield,
     compounded periods-per-year times a year, at which the cash flows'
     present value is `price`."""
-    check_number(price, "the price", "yield")
-    flows, times, _ = periodic_flows(0, periods_per_year, cashflows, "yield")
-    per_period = solve_rate(lambda rate: discounted_total(flows, rate, times) - price, "yield")
+    check_number(price, "the price", "bond-yield")
+    flows, times, _ = periodic_flows(0, periods_per_year, cashflows, "bond-yield")
+    per_period = solve_rate(lambda rate: discounted_total(flows, rate, times) - price, "bond-yield")
     return per_period * periods_per_year
 
 
@@ -390,7 +390,7 @@ BUILTINS = {
     "xirr": xirr,
     "payment": payment,
     "present-value": present_value,
-    "yield": yield_of,
+    "bond-yield": bond_yield,
     "duration": duration,
     "modified-duration": modified_duration,
     "convexity": convexity,
