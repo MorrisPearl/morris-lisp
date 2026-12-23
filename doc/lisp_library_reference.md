@@ -1258,6 +1258,43 @@ today would get (the latest one declared only if its ex-date is still to come):
 | `yield if called %` | nearly all may be called at $25 (or a little more, for their first years), most five years after they were sold, and a company calls a bond when it is worth more than its call price. When it can first be called, and at what price, is read from the prospectus it was sold with (`baby-bond-terms`, below): this is the yield if it is called then (or at its next payment, if it can be called now), for one priced above its call price. For one whose prospectus isn't found, or says no call, it is the yield if called at its next payment: the worst case |
 | `yield to worst %` | the lower of the two, and `worst date` the date of that case |
 | `spread to worst` | how much more than Treasuries it pays, in basis points: its z-spread (as `bond-z-spread` has it) over the Treasury's curve of today, of the payments to the worst date. Beyond 30 years the curve is flat |
+| `OAS` | the option-adjusted spread, in basis points: what the bond pays over Treasuries after paying for the company's right to call it (below) |
+| `option cost` | the spread to maturity less the OAS: what that right costs the holder, in basis points a year |
+
+**What the call costs.** A company's right to call a bond is an option its holder has sold it: when rates fall the
+company takes the bond back at $25, and when they rise the holder keeps it. Part of the bond's yield only pays for
+that. Yield to worst doesn't show it: a bond below $25 has its whole yield to maturity there, as if the call were
+worth nothing. The OAS does. The bond is valued on a tree of interest rates that starts on today's Treasury curve,
+backward from maturity: on each payment date from the first call on, the company calls if leaving the bond
+outstanding would cost it more than calling and refinancing. The spread over the tree's rates that gives the
+bond's price is its OAS. It pays for the company's credit and for a bond that is hard to sell, so it is what to compare
+between bonds with different calls, or with a company's bonds that can't be called.
+
+For example, a 6.5% bond of 30 years, callable at $25 after five, on a flat 4.5% curve:
+
+```lisp
+(define curve (curve-forward-rates (make-table "years" (vector 1 30) "zero" (vector 0.045 0.045))))
+(define flows (make-table "years" (/ (+ 1 (vector-range 120)) 4)                        ; every quarter for 30 years
+                          "amount" (vector-append (make-vector 119 0.40625) (vector 25.40625))))
+(define oas (callable-bond-oas curve flows 5 25 24))              ; at a price of $24
+(define z-spread (callable-bond-oas curve flows 5 100000 24))     ; as if it could never be called
+(format "{:.2%} {:.2%}" z-spread oas)                             ; => "2.26% 1.22%"
+(format "{:.2f}" (callable-bond-value curve flows 5 25 0.02))     ; => "22.53"
+(format "{:.2f}" (callable-bond-value curve flows 5 100000 0.02)) ; => "24.83"
+```
+
+What to know about it:
+
+- **The volatility is an assumption**, and the option's cost depends on it. `:volatility` is how much the short rate moves
+  in a year; 0.012 (1.2 points) makes the 10-year yield move about 1 point, near what options on the 10-year note
+  future said in October 2026. Try 0.009 and 0.015 to see how much it matters.
+- **Only rates move.** A company also calls when its own credit gets better, so for a weak company the option is worth
+  more than this says, and the OAS is less.
+- The company is taken to call as soon as it gains by it, with refinancing at a cost of 3%. Companies are often slower.
+- The call price is the first one, on every date after: a price that steps down (102%, 101%, 100%) makes the option worth a
+  little more.
+- It is missing (NaN) for a bond whose first call isn't known, and for `reset` and `fixed-to-floating` ones: a coupon
+  that follows rates makes the option worth much less, and isn't modeled.
 
 **Rank.** `senior` notes are paid before `subordinated` ones if the company fails, and those before `junior
 subordinated` ones, whose interest the company can usually put off for five or ten years; `senior secured` are a
@@ -1278,23 +1315,24 @@ Nasdaq's `F$B` is `F/PRB`), `issuer`, `name`, `coupon` (a decimal), `due-year`, 
 (display-table (table-where bonds "rank" "junior subordinated"))
 ```
 
-#### `(baby-bond-screen creds [:calls c :least-volume v :ranks r :fixed-only #f])`
+#### `(baby-bond-screen creds [:calls c :least-volume v :ranks r :fixed-only #f :volatility 0.012])`
 Every baby bond Schwab prices, with its yields and spreads (above), the highest spread to worst first: a table of
 `ticker`, `issuer`, `coupon %`, `maturity`, `rank`, `kind`, `price`, `current yield %`, `yield to maturity %`,
-`yield if called %`, `yield to worst %`, `worst date`, `spread to worst` and `spread to maturity` (basis points),
+`yield if called %`, `yield to worst %`, `worst date`, `spread to worst` and `spread to maturity` (basis points), `option cost` and `OAS` (basis points),
 `dollar volume a day` (over the last 30 days, from Schwab's daily prices), `bid`, `ask`, and `spread %` (while the
 market is open), `ex-date` (of the latest payment declared), `name`, `first call` and `call price` (the date and
 dollars of the call that `yield if called` is to), and `calls from` (`"prospectus"`, `"given"`, or `"none"`).
 `:calls` is `'prospectus` (the default), to read each bond's first call from its prospectus
 (`baby-bond-prospectus-calls`: a minute or two the first time, and quick for a week after), or an association
 list of ticker and first call date -- or ticker, date, and call price in percent of $25 -- for those you know; `:least-volume` leaves out those that trade fewer dollars a day;
-`:ranks` keeps those of the ranks listed; `:fixed-only #t` leaves out the reset and fixed-to-floating ones. It
+`:ranks` keeps those of the ranks listed; `:fixed-only #t` leaves out the reset and fixed-to-floating ones; `:volatility` is the OAS's. It
 takes about a minute: Schwab's daily prices are asked for one bond at a time.
 
 ```lisp
 (define screen (baby-bond-screen creds :least-volume 250000 :fixed-only #t))
 (display-table (table-select screen '("ticker" "issuer" "maturity" "rank" "price" "yield to worst %"
                                       "spread to worst" "dollar volume a day")))
+(display-table (table-sort screen "OAS" #t))                         ; the highest OAS first
 (baby-bond-screen creds :calls '(("OXLCI" . 2027-06-30)))          ; a first call date you know
 (baby-bond-screen creds :calls '(("ATLCZ" 2026-12-10 102)))         ; callable now, at $25.50
 ```
@@ -1344,7 +1382,7 @@ others' titles aren't in their prospectuses word for word ("6%" for "6.000%", "d
 ```
 
 The parts are functions too: `baby-bond-payments` (the payments a buyer gets, to maturity or a call),
-`baby-bond-yield`, `baby-bond-z-spread`, `baby-bond-measures` (all the yields of one at a price),
+`baby-bond-yield`, `baby-bond-z-spread`, `baby-bond-measures` (all the yields of one at a price), `baby-bond-oas`,
 `baby-bond-maturity`, `baby-bond-dollar-volume`, and `baby-bond-rank`, `baby-bond-kind`, `baby-bond-issuer`,
 `baby-bond-coupon`, and `baby-bond-due`, which read a name.
 
@@ -4757,13 +4795,16 @@ month's 30 stocks bought and sold each month would cost something. Read it as so
 
 (In `lisp_company_brief.py`.) When a screen turns up a company you have never heard of, `company-brief` says what it is, in a page: what it
 does, how big it is and how much of its stock trades, its last four quarters, what it is priced at, what analysts and insiders are doing, and
-the **red flags** found, each with why it may matter. It needs a key from a paid plan of Financial Modeling Prep (`"fmp_api_key"`, see
-"Financial Modeling Prep"), and `"sec_user_agent"` for the SEC's list of the company's filings.
+the **red flags** found, each with why it may matter -- and what has happened around it: **actions by its regulators**, the headlines of
+its **press releases**, its **8-Ks** by item, and the **news**. It needs a key from a paid plan of Financial Modeling Prep (`"fmp_api_key"`,
+see "Financial Modeling Prep"), and `"sec_user_agent"` for the SEC's list of the company's filings. It works for any company; the regulators
+matter most for banks and other financial companies.
 
 <!-- not run by the tests: it needs FMP and the SEC -->
 ```lisp
 (company-brief creds "HFFG")                       ; prints the brief
 (company-red-flags creds "HFFG")                   ; just the red flags, a list of text
+(company-events creds "KEY")                       ; regulators' actions, press releases, 8-Ks and news, a table, newest first
 (map (lambda (ticker) (cons ticker (length (company-red-flags creds ticker)))) '("SFM" "HFFG" "BYND"))
 ```
 
@@ -4779,7 +4820,39 @@ Prints the brief, in sections:
 | What it is priced at | Times its last four quarters' earnings, times next year's estimated earnings, times EBITDA (counting debt less cash), and the dividend |
 | Analysts | How many estimate next year's earnings, the firms that rated it in the last year and how, the average of the price targets set in the last quarter (or year), and the consensus of all of them and its range, the next earnings report, and how often it beat the estimate |
 | Insiders | What its officers and directors bought and sold on the open market in the last year (Form 4) |
+| Actions by regulators | The last three years' (see below): date, regulator, headline, link |
+| Press releases | The headline of each press release filed as an 8-K's exhibit 99.1 in the last six months, linked to the exhibit |
+| 8-Ks | Each 8-K of the last year by its item numbers and what they are, with a link; the serious ones marked `!` |
+| Other filings | Late-filing notices (NT 10-K, NT 10-Q), notices of leaving an exchange or of deregistering, and comment letters from the SEC's staff |
+| In the news | The last 45 days' headlines from FMP, Google News and The Motley Fool, without repeats |
 | Red flags | Each one found, and why it may matter |
+
+Every new section is from a free list or feed, read as anyone could read it: nothing past a paywall, and no sign-in. A source that is down,
+or refuses, is a note at the end of those sections (`Not checked, or only partly: ...`); the rest of the brief is still there.
+
+| Regulators | Where | What is read |
+|---|---|---|
+| SEC | sec.gov's lists of litigation releases, administrative proceedings and trading suspensions | the newest 300, 300 and 100: months, not years, for the first two |
+| Federal Reserve | its feed of press releases about enforcement actions | the feed's recent ones |
+| OCC | its enforcement actions search (apps.occ.gov) | every action against an institution named like the company, linked to its PDF where the OCC has one |
+| CFPB | its list of enforcement actions | the list's first page |
+| Department of Justice | its press releases whose title has the company's name and a word such as *agrees*, *settle*, *penalty*, *charged* | the newest 40 |
+| FDIC, FINRA, the states | **no list a program can read**: orders.fdic.gov's certificate can't be verified, fdic.gov refuses programs, and FINRA's and the states' lists need a browser | the news search below, for the company's name and words such as "consent order" or "civil penalty" |
+
+A regulator's list names a company in its own way, so a name is matched by its words: `Wells Fargo Bank, National Association` is found
+for `Wells Fargo & Company`, and a company with a one-word name (Webster) is found only beside a word such as *Bank* or *Financial*, so that
+a person named Webster isn't. A list that names only people (most of the SEC's litigation releases) will rarely have the company. Look at what
+is shown before you conclude: **none found is not a clean bill of health**.
+
+An 8-K's items are marked as serious (`!`) for 1.02 (a material agreement ended), 1.03 (bankruptcy), 1.05 (a cybersecurity incident), 2.04
+(an event that makes a debt due early), 2.06 (an impairment), 3.01 (a notice of delisting), 4.01 (a change of auditor), 4.02 (earlier statements
+can't be relied on), and 5.01 (a change in control); and for an item 5.02 that, read, has a chief executive or financial officer changing (a
+successor named, or a resignation). The brief shows every serious 8-K and the newest of those that tell of a change (1.01, 2.01, 5.02...),
+twelve in all; `company-events` has all of them.
+
+#### `(company-events creds ticker)`
+What the new sections find, as a table, newest first, for a notebook to sort or filter: `date`, `kind` (`regulator`, `press release`, `8-K`,
+`other filing`, `SEC staff`, or `news`), `source`, `headline`, `link`, and `serious` (`"!"` or `""`).
 
 #### `(company-red-flags creds ticker)`
 The red flags alone, a list of text (`'()` if none), to check several stocks at once. The checks, and where each draws the line:
@@ -5556,7 +5629,7 @@ functions: `treasury-par-curve`, `latest-treasury-points`, `par-curve-zeros`, `t
 `svensson-forward-rates`, `gsw-zero-curve`, `sofr-forward-curve`, `extend-forward-curve`, `tips-curve`;
 `term-premium-decomposition`, `yield-slope-decomposition`, `yield-slope-inflation`;
 `simulate-rate-paths`, `simulate-mortgage-rate-paths`, `simulate-rate-factors`, `rate-curve-on-date`,
-`curve-par-yield`, `path-present-values`, `price-callable-bond`; `calibrate-rate-model`,
+`curve-par-yield`, `path-present-values`, `price-callable-bond`, `callable-bond-value`, `callable-bond-oas`; `calibrate-rate-model`,
 `calibrate-to-note-options`, `note-option-comparison`, `note-option-rows`, `sofr-calibration-data`.
 
 ### Regression models

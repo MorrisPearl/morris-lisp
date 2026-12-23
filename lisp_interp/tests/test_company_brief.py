@@ -10,6 +10,7 @@ import io
 from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
 
 import lisp_company_brief as brief
+import lisp_company_events
 import lisp_fmp
 import lisp_sec_filings
 from lisp_core import LispError
@@ -91,13 +92,22 @@ class BriefTestCase(LispTestCase):
             patcher = mock.patch.object(target, name, fake)
             patcher.start()
             self.addCleanup(patcher.stop)
+        self.setUp_no_network()
+
+    def setUp_no_network(self):
+        """The regulators', news and SEC pages company-brief also reads (lisp_company_events.py; test_company_events.py fakes them) are down."""
+        def down(reader, address, cache_hours=0):
+            raise LispError("test: no network (%s)" % address)
+        for name in ("web", "sec"):
+            patcher = mock.patch.object(lisp_company_events.Reader, name, down)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def fmp_answer(self, credentials_path, path, parameters, who, cache_hours=None):
-        return COMPANIES.get(parameters["symbol"], {}).get(path, [])
+        return COMPANIES.get(parameters.get("symbol") or parameters.get("symbols"), {}).get(path, [])
 
     def sec_answer(self, url, credentials_path, who):
-        ticker = "BAD" if "0000000123" in url and self.asking == "BAD" else "GOOD"
-        filings = FILINGS.get(ticker, FILINGS["GOOD"])
+        filings = FILINGS.get(self.asking, FILINGS["GOOD"])
         return {"filings": {"recent": {"form": [f[0] for f in filings], "filingDate": [f[1] for f in filings], "items": [f[2] for f in filings],
                                        "reportDate": [""] * len(filings), "accessionNumber": ["0000000123-26-%06d" % i for i in range(len(filings))],
                                        "primaryDocument": ["doc.htm"] * len(filings), "primaryDocDescription": [""] * len(filings)}}}

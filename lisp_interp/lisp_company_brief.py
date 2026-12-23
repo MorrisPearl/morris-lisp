@@ -30,6 +30,7 @@ Banks, insurers and other financial companies are not judged by their debt (it i
 import datetime
 import textwrap
 
+import lisp_company_events
 import lisp_company_screen_fmp as screen_fmp
 import lisp_fmp
 import lisp_sec_filings
@@ -355,7 +356,7 @@ def paragraph(text, indent="  "):
     return textwrap.fill(" ".join(str(text).split()), WRAP_WIDTH, initial_indent=indent, subsequent_indent=indent)
 
 
-def brief_lines(c, flags):
+def brief_lines(c, flags, found=None):
     p = c.profile
     lines = ["%s (%s), %s" % (c.name, c.ticker, p.get("exchangeFullName") or p.get("exchange") or "")]
     about = [p.get("industry"), p.get("sector") and "(%s)" % p["sector"]]
@@ -456,6 +457,14 @@ def brief_lines(c, flags):
     lines += [paragraph("Bought %s (%d of them); sold %s (%d of them). (Sales are often planned, or for taxes; purchases are rarer, and "
                         "say more.)" % (money(bought), buyers, money(sold), sellers)), ""]
 
+    if found is not None:
+        lines += lisp_company_events.brief_lines(found, c.name)
+        for note in found.notes:
+            lines.append(paragraph("(Not checked, or only partly: %s.)" % note))
+        lines.append(paragraph("(Looked at: the SEC's, the Federal Reserve's, the OCC's, the CFPB's and the Department of Justice's own lists, "
+                               "and the news for the FDIC, FINRA and the states, whose own lists can't be read by a program.)"))
+        lines.append("")
+
     lines.append("Red flags" if flags else "Red flags: none found")
     for flag in flags:
         lines.append(textwrap.fill(flag, WRAP_WIDTH, initial_indent="  - ", subsequent_indent="    "))
@@ -472,11 +481,27 @@ def company_brief(credentials_path, ticker):
     quarters (revenue and its growth, margins, net income, cash flow, pay in stock, dividends and buybacks, cash and debt), what it is
     priced at (on its earnings, next year's estimate, and EBITDA), what analysts say (how many follow it, their ratings and price target,
     its next earnings report, and how often it beat the estimate), what its insiders bought and sold, and the red flags found, each with
-    why it matters (company-red-flags lists them). From Financial Modeling Prep (an "fmp_api_key") and the SEC's list of filings."""
+    why it matters (company-red-flags lists them). It also lists what has happened around the company: actions by its regulators, the headlines of its press releases, its 8-Ks by item, and the news (company-events gives these as a table). From Financial Modeling Prep (an "fmp_api_key") and the SEC's list of filings, and the free lists and feeds of the regulators and news sources."""
     who = "company-brief"
     company = Company(credentials_path, ticker, who, today())
-    print("\n".join(brief_lines(company, red_flags(company))))
+    print("\n".join(brief_lines(company, red_flags(company), events_of(company, credentials_path, who))))
     return NIL
+
+
+def events_of(company, credentials_path, who):
+    """What has happened around the company (lisp_company_events.py)."""
+    return lisp_company_events.read_events(credentials_path, who, company.name, company.ticker, company.profile.get("cik"),
+                                           company.filings, company.today)
+
+
+def company_events(credentials_path, ticker):
+    """(company-events creds ticker) -- a table of what has happened around a company, newest first: its regulators' actions (the SEC, the
+    Federal Reserve, the OCC, the CFPB, the Department of Justice, and enforcement in the news), the headlines of its press releases, its
+    8-Ks by item, other filings (late notices, comment letters from the SEC's staff), and news (FMP, Google News, The Motley Fool). Columns:
+    date, kind, source, headline, link, serious ("!" for a serious one). company-brief prints the same, in sections."""
+    who = "company-events"
+    company = Company(credentials_path, ticker, who, today())
+    return lisp_company_events.table_of(events_of(company, credentials_path, who))
 
 
 def company_red_flags(credentials_path, ticker):
@@ -490,4 +515,5 @@ def company_red_flags(credentials_path, ticker):
 BUILTINS = {
     "company-brief": company_brief,
     "company-red-flags": company_red_flags,
+    "company-events": company_events,
 }

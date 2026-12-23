@@ -6919,7 +6919,8 @@ The Python files:
 | `lisp_company_screen_prices.py` | how each stock's price has moved (momentum, volatility), from the database's weekly prices, for `company-screen` |
 | `lisp_delisted_stocks.py` | `delisted-stocks-update`: the stocks that no longer trade, their prices, industries, and how each ended, for screens of days in the past |
 | `lisp_company_screen_history.py` | `company-screen-as-of`: the screen as it would have been on a day in the past, from what was known then |
-| `lisp_company_brief.py` | `company-brief`, `company-red-flags`: a brief on a company you don't know (what it does, its numbers, analysts, insiders) and its red flags, from Financial Modeling Prep and the SEC's list of filings |
+| `lisp_company_brief.py` | `company-brief`, `company-red-flags`, `company-events`: a brief on a company you don't know (what it does, its numbers, analysts, insiders), its red flags, and what has happened around it, from Financial Modeling Prep, the SEC and other regulators' lists, and news feeds |
+| `lisp_company_events.py` | the regulators' actions, press release headlines, 8-K items and news of `company-brief` |
 | `lisp_fdic_facts.py` | `fdic-company-facts`: a bank's Call Reports laid out as the SEC's facts, so that `three-statement-model` and `compare-companies` work from the FDIC (`:source`) |
 | `lisp_baby_bond_terms.py` | `baby-bond-terms`: a baby bond's calls, maturity, and interest days, read from the words of its prospectus at the SEC |
 | `lisp_census.py` | `census-get`, `census-profile`, `census-variables`, ...: demographic and economic data from the Census Bureau |
