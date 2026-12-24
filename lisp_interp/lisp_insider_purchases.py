@@ -1,11 +1,14 @@
-"""What the officers and directors of every company have bought of its shares in the open market, for the Lisp interpreter: a file of the
-purchases (insider-purchases-update), from which lisp_insider_screen.py finds the companies whose insiders are buying.
+"""What the officers and directors of every company have bought of its shares in the open market, for the Lisp interpreter: the database of the
+purchases, on Cloudflare, from which lisp_insider_screen.py finds the companies whose insiders are buying.
 
-  (insider-purchases-update creds path [:from date])
+  (insiders-database creds)               the database, for sqlite-open
+
+A job on Cloudflare brings it up to date every day (cloudflare/schwab-updater/src/insider-purchases.js). The job runs the functions here, in a container:
+new_parts reads what the database hasn't yet, a part at a time, and the Worker saves each part.
 
 An insider must report a purchase on a Form 4 within two business days. The SEC publishes every Form 3, 4 and 5 of a quarter as one zip file of
 tables, some days after the quarter ends (https://www.sec.gov/data-research/sec-markets-data/insider-transactions-data-sets): a purchase is a row
-of NONDERIV_TRANS with the code P. The update reads the quarters the file at path doesn't have yet, and keeps the purchases only.
+of NONDERIV_TRANS with the code P. Each quarter from 2016 on is a part, with its purchases only.
 
 For the days since the last of those files, Financial Modeling Prep's list of purchases says which Form 4s to read, and each is read from the
 SEC, since only the form has the footnotes. When the quarter's file comes, it takes the place of those.
@@ -25,48 +28,40 @@ The table insider_purchases has a row for each purchase:
 import csv
 import datetime
 import io
+import math
 import re
-import sqlite3
 import time
 import xml.etree.ElementTree as ElementTree
 import zipfile
 
+import lisp_cloud_database
 import lisp_fmp
 import lisp_http
-from lisp_core import LispError, date_argument, keyword_options
+from lisp_core import LispError
+from lisp_house_prices import rows_of
 from lisp_sec_filings import sec_download
 from lisp_sec_insiders import number_of, text_of
-from lisp_tables import table_from_tuples
 
 SETS_PAGE = "https://www.sec.gov/data-research/sec-markets-data/insider-transactions-data-sets"
 SETS_LINK = re.compile(r'href="([^"]*/(\d{4})q([1-4])_form345\.zip)"')
 SEC_SITE = "https://www.sec.gov"
 PAGE_CACHE_HOURS = 12
 NOT_KEPT = 0                                    # the zip files (9 MB each) aren't kept: what matters in them is in the database
-FIRST_DAY = datetime.date(2016, 1, 1)           # purchases from this day on are read, unless :from says otherwise
+DATABASE_NAME = "insiders"                      # what the Worker's API calls the database
+FIRST_QUARTER = "2016Q1"                        # the oldest that is read
 SECONDS_BETWEEN_REQUESTS = 0.25                 # to the SEC, which allows 10 a second
 PURCHASE_CODE = "P"
 RECENT_PATH = "/stable/insider-trading/search"
 RECENT_ROWS_A_PAGE = 100
 RECENT_MOST_PAGES = 200
 FILING_ADDRESS = re.compile(r"(https://www\.sec\.gov/Archives/edgar/data/\d+/)(?:\d{18}/)?(\d{10}-\d\d-\d{6})")
-SECONDS_A_FORM = 0.35                           # with the wait between requests
-SECONDS_A_MINUTE = 60
+FORMS_PER_PART = 200
+MOST_FAILURES_IN_A_ROW = 5                      # of forms the SEC doesn't give: after these, it is not the forms that are the trouble
 PLAN_WORDS = re.compile(r"10b5-?1", re.I)
 NOT_A_PLAN_WORDS = re.compile(r"not (?:made |effected |purchased )?(?:pursuant to|under) (?:a |any )?(?:rule )?10b5-?1", re.I)
 
 COLUMNS = ["accession", "line", "filed", "traded", "cik", "company", "ticker", "insider_cik", "insider", "role", "title", "owners", "security",
            "shares", "price", "owned_after", "planned", "footnotes"]
-TABLE_SQL = """
-    CREATE TABLE IF NOT EXISTS insider_purchases (
-        accession TEXT, line INTEGER, filed TEXT, traded TEXT, cik INTEGER, company TEXT, ticker TEXT, insider_cik INTEGER, insider TEXT,
-        role TEXT, title TEXT, owners TEXT, security TEXT, shares REAL, price REAL, owned_after REAL, planned INTEGER, footnotes TEXT,
-        PRIMARY KEY (accession, line));
-    CREATE INDEX IF NOT EXISTS insider_purchases_filed ON insider_purchases (filed);
-    CREATE TABLE IF NOT EXISTS insider_quarters (quarter TEXT PRIMARY KEY, purchases INTEGER, last_filed TEXT);
-    CREATE TABLE IF NOT EXISTS insider_forms_read (accession TEXT PRIMARY KEY, filed TEXT);"""
-INSERT_SQL = "INSERT OR REPLACE INTO insider_purchases (%s) VALUES (%s)" % (", ".join(COLUMNS), ", ".join("?" * len(COLUMNS)))
-
 ROLE_NAMES = {"Officer": "officer", "Director": "director", "TenPercentOwner": "ten-percent owner", "Other": "other"}
 
 
@@ -76,10 +71,12 @@ def is_planned(says_so, footnotes):
 
 
 def number(text):
+    """A number from its text; None if it is empty or isn't one."""
     try:
-        return float(text)
+        value = float(text)
     except (TypeError, ValueError):
         return None
+    return value if math.isfinite(value) else None
 
 
 # ---------------------------------------------------------------------------
@@ -137,22 +134,13 @@ def purchases_of_file(data):
     return purchases
 
 
-def update_quarters(conn, credentials_path, first_day, who):
-    """Reads the quarters' files that the database hasn't, from first_day's on, saying so."""
+def published_quarters(credentials_path, who):
+    """The quarters whose files the SEC has published, from FIRST_QUARTER on: {"2026Q3": the file's address}."""
     page = lisp_http.as_text(sec_download(SETS_PAGE, credentials_path, PAGE_CACHE_HOURS, who))
-    links = {"%sQ%s" % (year, quarter): link for link, year, quarter in SETS_LINK.findall(page)}
+    links = {"%sQ%s" % (year, quarter): link if link.startswith("http") else SEC_SITE + link for link, year, quarter in SETS_LINK.findall(page)}
     if not links:
         raise LispError("%s: the SEC's page of insider files has no links to them: %s" % (who, SETS_PAGE))
-    have = {row[0] for row in conn.execute("SELECT quarter FROM insider_quarters")}
-    first = "%dQ%d" % (first_day.year, (first_day.month - 1) // 3 + 1)
-    for quarter in sorted(set(links) - have):
-        if quarter < first:
-            continue
-        link = links[quarter] if links[quarter].startswith("http") else SEC_SITE + links[quarter]
-        purchases = purchases_of_file(sec_download(link, credentials_path, NOT_KEPT, who))
-        save_quarter(conn, quarter, purchases)
-        print("%s: %s purchases" % (quarter, format(len(purchases), ",")), flush=True)
-        time.sleep(SECONDS_BETWEEN_REQUESTS)
+    return {quarter: link for quarter, link in links.items() if quarter >= FIRST_QUARTER}
 
 
 def quarter_days(quarter):
@@ -163,14 +151,11 @@ def quarter_days(quarter):
     return first.isoformat(), after.isoformat()
 
 
-def save_quarter(conn, quarter, purchases):
-    """Puts a quarter's purchases in the database, in place of any read one form at a time."""
+def quarter_part(quarter, purchases):
+    """A quarter, for the database: its purchases, which take the place of any read one form at a time from its first day to the day before "after"."""
     first, after = quarter_days(quarter)
-    with conn:
-        conn.execute("DELETE FROM insider_purchases WHERE filed >= ? AND filed < ?", (first, after))
-        conn.executemany(INSERT_SQL, [[purchase[name] for name in COLUMNS] for purchase in purchases])
-        last_filed = max((purchase["filed"] for purchase in purchases if purchase["filed"]), default=first)
-        conn.execute("INSERT OR REPLACE INTO insider_quarters VALUES (?, ?, ?)", (quarter, len(purchases), last_filed))
+    last_filed = max((purchase["filed"] for purchase in purchases if purchase["filed"]), default=first)
+    return {"quarter": quarter, "first": first, "after": after, "last_filed": last_filed, "purchases": purchases}
 
 
 # ---------------------------------------------------------------------------
@@ -226,45 +211,66 @@ def forms_with_purchases(credentials_path, since, who):
     return forms
 
 
-def update_recent(conn, credentials_path, first_day, who):
-    """Reads the Form 4s with purchases filed since the last quarter's file, those that haven't been read yet."""
-    last_quarter = conn.execute("SELECT MAX(quarter) FROM insider_quarters").fetchone()[0]
-    since = max(quarter_days(last_quarter)[1], first_day.isoformat()) if last_quarter else first_day.isoformat()
-    have = {row[0] for row in conn.execute("SELECT accession FROM insider_forms_read")}
-    forms = sorted((filed, accession, address) for accession, (filed, address) in forms_with_purchases(credentials_path, since, who).items()
-                   if accession not in have)
-    if forms:
-        print("Reading %s Form 4s filed since %s: about %d minutes" % (
-            format(len(forms), ","), since, max(1, round(len(forms) * SECONDS_A_FORM / SECONDS_A_MINUTE))), flush=True)
+def forms_part(credentials_path, forms, who):
+    """Some of the forms, [(day filed, accession, address), ...], for the database: which were read, and their purchases. One that the SEC doesn't give
+    is left out, to be asked for again another day. One that isn't laid out as a Form 4 should be counts as read, and is named in "unreadable": the
+    quarter's file will have it."""
+    read, unreadable, purchases = [], [], []
+    failures_in_a_row = 0
     for filed, accession, address in forms:
-        purchases = purchases_of_form(lisp_http.as_text(sec_download(address, credentials_path, NOT_KEPT, who)), accession, filed)
-        with conn:
-            conn.executemany(INSERT_SQL, [[purchase[name] for name in COLUMNS] for purchase in purchases])
-            conn.execute("INSERT OR REPLACE INTO insider_forms_read VALUES (?, ?)", (accession, filed))
         time.sleep(SECONDS_BETWEEN_REQUESTS)
+        try:
+            text = lisp_http.as_text(sec_download(address, credentials_path, NOT_KEPT, who))
+        except LispError:
+            failures_in_a_row += 1
+            if failures_in_a_row == MOST_FAILURES_IN_A_ROW:
+                raise
+            continue
+        failures_in_a_row = 0
+        try:
+            purchases += purchases_of_form(text, accession, filed)
+        except (ElementTree.ParseError, TypeError, ValueError, IndexError):          # (broken XML, or without its company or its buyer)
+            unreadable.append(accession)
+        read.append([accession, filed])
+    return {"forms": read, "unreadable": unreadable, "purchases": purchases}
 
 
-def insider_purchases_update(credentials_path, path, *options):
-    """(insider-purchases-update creds path [:from date]) -- brings the file of insiders' purchases at path up to today, making it if it isn't there:
-    every purchase in the open market (code P) that the officers, directors and large owners of every company have reported to the SEC since the
-    day :from (2016-01-01, unless you say), for insider-screen and insider-screen-backtest. The quarters come from the SEC's own files (some
-    seconds each); the days since the last one, from the Form 4s that Financial Modeling Prep lists (about three a second, so some minutes the
-    first time). Returns a table of how many purchases there are by year. If it is stopped, run it again: it carries on."""
-    who = "insider-purchases-update"
-    given = keyword_options(options, ("from",), who)
-    first_day = date_argument(given["from"], who, ":from") if "from" in given else FIRST_DAY
-    conn = sqlite3.connect(str(path))
-    try:
-        conn.executescript(TABLE_SQL)
-        update_quarters(conn, credentials_path, first_day, who)
-        update_recent(conn, credentials_path, first_day, who)
-        counts = conn.execute("""SELECT CAST(substr(filed, 1, 4) AS INTEGER), COUNT(*), COUNT(DISTINCT cik), MAX(filed) FROM insider_purchases
-                                 GROUP BY 1 ORDER BY 1""").fetchall()
-    finally:
-        conn.close()
-    return table_from_tuples(counts, ["year", "purchases", "companies", "last filed"])
+# ---------------------------------------------------------------------------
+# The database, and what it hasn't yet
+# ---------------------------------------------------------------------------
+
+def new_parts(credentials_path, database, who):
+    """What the SEC has and the database hasn't, a part at a time: the quarters it hasn't (quarter_part), oldest first, and then the forms filed since
+    the last of the SEC's files (forms_part). Each part can be saved as it comes, and if the rest never does, the next time begins after it."""
+    saved = {quarter for quarter, in rows_of(database, who, "SELECT quarter FROM insider_quarters")}
+    published = published_quarters(credentials_path, who)
+    for quarter in sorted(set(published) - saved):
+        time.sleep(SECONDS_BETWEEN_REQUESTS)
+        yield quarter_part(quarter, purchases_of_file(sec_download(published[quarter], credentials_path, NOT_KEPT, who)))
+    _, since = quarter_days(max(set(published) | saved))
+    read = {accession for accession, in rows_of(database, who, "SELECT accession FROM insider_forms_read WHERE filed >= ?", [since])}
+    forms = sorted((filed, accession, address) for accession, (filed, address) in forms_with_purchases(credentials_path, since, who).items()
+                   if accession not in read)
+    for start in range(0, len(forms), FORMS_PER_PART):
+        yield forms_part(credentials_path, forms[start:start + FORMS_PER_PART], who)
+
+
+def insiders_database(credentials_path, who, given=None):
+    """The database of insiders' purchases: the one given (a path), or the one on Cloudflare that the credentials file names."""
+    if given is not None:
+        return given if isinstance(given, lisp_cloud_database.LispCloudDatabase) else str(given)
+    market = lisp_cloud_database.database_from(credentials_path, who)
+    return lisp_cloud_database.LispCloudDatabase(market.url, market.key, DATABASE_NAME)
+
+
+def insiders_database_fn(credentials_path):
+    """(insiders-database creds) -- the database on Cloudflare of what every company's officers, directors and large owners have bought of its shares in
+    the open market since 2016, to look at with sqlite-open: the table insider_purchases (accession, line, filed, traded, cik, company, ticker,
+    insider_cik, insider, role, title, owners, security, shares, price, owned_after, planned, footnotes). A job there brings it up to date every day,
+    from the SEC's files and forms. insider-screen and insider-screen-backtest read it by themselves."""
+    return insiders_database(credentials_path, "insiders-database")
 
 
 BUILTINS = {
-    "insider-purchases-update": insider_purchases_update,
+    "insiders-database": insiders_database_fn,
 }

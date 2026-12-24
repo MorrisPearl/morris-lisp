@@ -26,7 +26,10 @@ async function setup(states, { signedIn = true } = {}) {
       return true;
     },
     state: async () => (states.length > 1 ? states.shift() : states[0]),
-    screen: async () => JSON.stringify(SCREEN),
+    result: async (path) => {
+      assert.equal(path, "/screen");
+      return JSON.stringify(SCREEN);
+    },
     stop: async () => {
       asked.stops++;
     },

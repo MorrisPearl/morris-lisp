@@ -32,6 +32,6 @@ put FINRA_CLIENT_SECRET finra_client_secret
 put FRED_API_KEY fred_api_key
 put FMP_API_KEY fmp_api_key
 put BLS_API_KEY bureau_of_labor_statistics_api_key
-# For the month's company-screen: who is asking, as the SEC wants every request to say, and this Worker's own address, where the container reads the database
+# For the month's company-screen and the insiders' purchases: who is asking, as the SEC wants every request to say, and this Worker's own address, where the container reads the database
 put SEC_USER_AGENT sec_user_agent
 put WORKER_URL financial_database_url

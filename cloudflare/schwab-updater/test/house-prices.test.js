@@ -68,12 +68,13 @@ test("lines of CSV, and a county's long metro name", () => {
   assert.equal(metroOfLongName("Elsewhere, KY", metros), null);
 });
 
-test("the monthly trigger starts the monthly loads, the daily one the update", async () => {
+test("the monthly trigger starts the monthly loads, the daily one the updates", async () => {
   const started = [];
   const binding = (name) => ({ create: async ({ id }) => started.push(`${name} ${id}`) });
   const worker = makeWorker(() => new Date("2026-12-20T12:00:00Z"));
-  const env = { UPDATER: binding("updater"), HOUSE_PRICES: binding("house"), LOCAL_ECONOMY: binding("economy") };
+  const env = { UPDATER: binding("updater"), HOUSE_PRICES: binding("house"), LOCAL_ECONOMY: binding("economy"), INSIDER_PURCHASES: binding("insiders") };
   await worker.scheduled({ cron: MONTHLY_CRON }, env);
   await worker.scheduled({ cron: "0 11 * * *" }, env);
-  assert.deepEqual(started, ["house house-prices-2026-12-20", "economy local-economy-2026-12-20", "updater daily-2026-12-20"]);
+  assert.deepEqual(started, ["house house-prices-2026-12-20", "economy local-economy-2026-12-20", "updater daily-2026-12-20",
+                             "insiders insider-purchases-2026-12-20"]);
 });

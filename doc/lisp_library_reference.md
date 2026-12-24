@@ -4967,27 +4967,34 @@ pay a tax, to buy a house, not to have everything in one stock. They buy them in
 worth more. They must report it within two business days (Form 4). `sec-insider-trades` lists the trades of one company; these functions
 look at every company at once, down to the smallest.
 
-<!-- not run by the tests: it reads ten years of the SEC's files -->
+<!-- not run by the tests: it reads the database on Cloudflare, and asks Schwab -->
 ```lisp
 (define creds "/path/to/credentials.json")
-(insider-purchases-update creds "insider_purchases.db")            ; ten years of purchases: some minutes the first time, then only what is new
-
-(define buying (insider-screen creds "insider_purchases.db"))      ; the companies whose insiders bought in the last 90 days
+(define buying (insider-screen creds))                             ; the companies whose insiders bought in the last 90 days
 (display-table (table-where buying "market cap ($M)" 100 :test >)) ; those worth less than $100 million
 
 (define stocks (company-screen creds))                             ; beside how cheap and how good each company is
-(define both (insider-screen creds "insider_purchases.db" :stocks stocks))
+(define both (insider-screen creds :stocks stocks))
 (display-table (table-where both "value rank" 75 :test <))         ; (above 75: :test is asked whether 75 is less than the rank)
 ```
 
-#### `(insider-purchases-update creds path [:from date])`
-Brings a SQLite file of insiders' purchases up to today, making it if it isn't there, and returns how many there are by year. The purchases are those with
-the code `P` on every company's Form 4s since `:from` (January 1, 2016, unless you say): about 335,000. Each quarter comes from the SEC's own file of it
-(https://www.sec.gov/data-research/sec-markets-data/insider-transactions-data-sets), some days after the quarter ends; the days since, from the
-Form 4s that Financial Modeling Prep lists as purchases, each read at the SEC for its footnotes: about three a second, so up to 25 minutes if it hasn't been
-run all quarter. A run that is stopped carries on where it was. It needs `sec_user_agent` and `fmp_api_key` in the credentials file.
+#### `(insiders-database creds)`
+The database of the purchases, on Cloudflare: those with the code `P` on every company's Form 4s since January 1, 2016, about 340,000. `insider-screen` and
+`insider-screen-backtest` read it by themselves; this is for looking at it with `sqlite-open`:
 
-#### `(insider-screen creds path [:stocks table :day d :days 90 :least-bought 10000])`
+<!-- not run by the tests: it reads the database on Cloudflare -->
+```lisp
+(define db (sqlite-open (insiders-database creds)))
+(sqlite-query db "SELECT filed, insider, title, shares, price, footnotes FROM insider_purchases WHERE ticker = ? ORDER BY filed DESC LIMIT 10" "DTI")
+```
+
+A job on Cloudflare brings it up to date every morning at 11:00 UTC (6 or 7 in New York), with the forms filed the day before; nothing runs on your computer.
+Each quarter comes from the SEC's own file of it (https://www.sec.gov/data-research/sec-markets-data/insider-transactions-data-sets), some days after the
+quarter ends; until then, each form that Financial Modeling Prep lists as a purchase is read at the SEC, for its footnotes, and the quarter's file takes their
+place when it comes. How each day went is on the updater's page, and in `cloudflare/schwab-updater/README.md` is how to run it at once. The columns are described at
+the top of `lisp_insider_purchases.py`. The credentials file needs `financial_database_url` and `financial_database_key`, as for `cloud-database`.
+
+#### `(insider-screen creds [:stocks table :day d :days 90 :least-bought 10000 :purchases db])`
 A table with a row for each company whose officers and directors bought, by the forms filed in the last `:days`; those with the most buyers first.
 
 | Column | What it is |
@@ -5002,7 +5009,8 @@ A table with a row for each company whose officers and directors bought, by the 
 | `who` | the three largest buyers, with their titles |
 
 With no `:stocks`, every company that the SEC lists can be there, of any size, with Schwab's price, market value and volume. With it, only the table's
-companies. `:day` gives the screen as it would have been on a day in the past, from the forms filed before it.
+companies. `:day` gives the screen as it would have been on a day in the past, from the forms filed before it. `:purchases` gives another database of
+purchases than Cloudflare's: the path of a SQLite file with the same table.
 
 **What is left out**, because it says little about what the buyer thinks:
 
@@ -5015,7 +5023,7 @@ companies. `:day` gives the screen as it would have been on a day in the past, f
 - those reported more than 30 days late, and buyers of less than `:least-bought` dollars in all;
 - a total that can't be right (more than a quarter of the company, or a billion dollars): people type the total where the price should be.
 
-#### `(insider-screen-backtest creds path screens [:database db :days 90 :least-price 1])`
+#### `(insider-screen-backtest creds screens [:database db :days 90 :least-price 1 :purchases db])`
 Whether this has foretold anything. On the first of each month it takes the companies whose insiders had bought, by the forms **filed** in the `:days`
 before (nobody outside knows of a purchase until then), holds their stocks for a month, each counting the same, and compares each with the 100 stocks nearest
 to it in market value. `screens` is a file of past screens (`company-screen-backtest`, with `:least-market-cap 0` for the smallest companies), and

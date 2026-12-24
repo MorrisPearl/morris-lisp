@@ -7400,7 +7400,7 @@ The Python files:
 | `lisp_fmp.py` | `fmp-dividends`, `dividend-history`, `fmp-prices`, `fmp-earnings`, `fmp-price-target`, `fmp-profile`: a stock's dividends, prices, earnings reports, price targets and profile, from Financial Modeling Prep, through `lisp_http.py`; and the total debt `compare-companies` uses |
 | `lisp_finra.py` | `finra-tba-prices`, `finra-mbs-prices`, `finra-arm-prices`, `finra-get`, `finra-datasets`: agency MBS prices reported to FINRA's TRACE, and FINRA's other datasets; `finra-corporate-market`: the corporate bond market each day; `finra-short-interest`: the shares of a stock sold short |
 | `lisp_sec_insiders.py` | `sec-insider-trades`: what a company's officers, directors, and large owners bought and sold (Form 4) |
-| `lisp_insider_purchases.py` | `insider-purchases-update`: a file of what every company's officers, directors, and large owners have bought in the market, from the SEC's quarterly files and the Form 4s since |
+| `lisp_insider_purchases.py` | `insiders-database`: what every company's officers, directors, and large owners have bought in the market, kept on Cloudflare by a daily job there, which runs this file: from the SEC's quarterly files and the Form 4s since |
 | `lisp_insider_screen.py` | `insider-screen`, `insider-screen-backtest`: the companies whose insiders are buying, and whether that has foretold anything |
 | `lisp_special_situations.py` | `special-situations`: tender offers, buyouts, spin-offs, bank conversions, liquidations, and activists, read from the filings at the SEC |
 | `lisp_google.py` | `google-login`, `google-sheet`: tables sent to a new Google spreadsheet |

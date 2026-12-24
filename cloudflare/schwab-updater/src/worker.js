@@ -1,5 +1,5 @@
-// What Cloudflare runs: the Worker (pages and the daily trigger), the Workflows (the updates themselves), and the container's keeper.
+// What Cloudflare runs: the Worker (pages and the daily trigger), the Workflows (the updates themselves), and the containers' keepers.
 
 export { default } from "./index.js";
-export { ScreenContainer } from "./screen-container.js";
-export { CompanyScreenWorkflow, HousePricesWorkflow, LocalEconomyWorkflow, UpdateWorkflow } from "./workflow.js";
+export { InsiderPurchasesContainer, ScreenContainer } from "./containers.js";
+export { CompanyScreenWorkflow, HousePricesWorkflow, InsiderPurchasesWorkflow, LocalEconomyWorkflow, UpdateWorkflow } from "./workflow.js";

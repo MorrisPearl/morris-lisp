@@ -8,7 +8,8 @@
 //                      "database": "fed" asks another database, the Federal Reserve's reports on bank holding companies (fed-schema.sql), and
 //                      "database": "housing" Zillow's house prices (house-schema.sql), and
 //                      "database": "economy" the BLS's jobs and unemployment (local-schema.sql), and
-//                      "database": "screens" the company-screen of each month (company-screen.js)
+//                      "database": "screens" the company-screen of each month (company-screen.js), and
+//                      "database": "insiders" the purchases of companies' insiders (insiders-schema.sql)
 //
 // A query answers a page at a time (a page is about API_PAGE_CELLS values), because a Worker cannot hold the whole of a table of a million rows. The program asks
 // for the next page with "offset" until "next" is null, and checks that "version" is the same in every page: every write to the data changes it, in the
@@ -18,6 +19,9 @@
 import { API_MAX_COLUMNS, API_PAGE_CELLS, DATA_VERSION_SETTING } from "./config.js";
 import { ApiError, checkQuery } from "./readonly.js";
 import { hasKey } from "./session.js";
+
+// The name a query calls each database but the market history, and its binding in wrangler.toml
+const OTHER_DATABASES = new Map([["fed", "FED_DB"], ["housing", "HOUSING_DB"], ["economy", "ECONOMY_DB"], ["screens", "SCREENS_DB"], ["insiders", "INSIDERS_DB"]]);
 
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_BAD_REQUEST = 400;
@@ -54,11 +58,9 @@ async function columnNames(db, sql, params) {
 /** The database a query is of: the market history unless it names another. */
 function databaseNamed(env, name) {
   if (name === undefined || name === null) return env.DB;
-  if (name === "fed" && env.FED_DB) return env.FED_DB;
-  if (name === "housing" && env.HOUSING_DB) return env.HOUSING_DB;
-  if (name === "economy" && env.ECONOMY_DB) return env.ECONOMY_DB;
-  if (name === "screens" && env.SCREENS_DB) return env.SCREENS_DB;
-  throw new ApiError(HTTP_BAD_REQUEST, `there is no database called ${name}`);
+  const db = OTHER_DATABASES.has(name) ? env[OTHER_DATABASES.get(name)] : null;
+  if (!db) throw new ApiError(HTTP_BAD_REQUEST, `there is no database called ${name}`);
+  return db;
 }
 
 async function query(env, body) {

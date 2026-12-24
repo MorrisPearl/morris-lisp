@@ -1,0 +1,2 @@
+# What the jobs need besides Python itself (the rest of the Lisp interpreter needs more, and is not used here).
+numpy==2.4.6

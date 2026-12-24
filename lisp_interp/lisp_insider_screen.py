@@ -1,10 +1,10 @@
 """The companies whose officers and directors are buying their shares, and whether that has foretold anything, for the Lisp interpreter.
 
-  (insider-screen creds path [:stocks table :day d :days 90 :least-bought 10000])
-  (insider-screen-backtest creds path screens [:database db :days 90 :least-price 1])
+  (insider-screen creds [:stocks table :day d :days 90 :least-bought 10000 :purchases db])
+  (insider-screen-backtest creds screens [:database db :days 90 :least-price 1 :purchases db])
 
-Both read the file of purchases that insider-purchases-update makes (lisp_insider_purchases.py). An insider sells for many reasons, and buys for
-one: they expect the shares to be worth more. But most rows of the file say little, and these are left out:
+Both read the database of purchases on Cloudflare (lisp_insider_purchases.py), which a job there brings up to date every day. An insider sells for
+many reasons, and buys for one: they expect the shares to be worth more. But most purchases say little, and these are left out:
 
   - a purchase that isn't of common shares (or units, or an ADS)
   - one by somebody who is neither an officer nor a director. An owner of a tenth of the company is often a fund, with its own reasons; so a fund
@@ -38,6 +38,8 @@ import lisp_company_screen
 import lisp_sec
 from lisp_company_screen_history import close_before, splits_of
 from lisp_core import LispDate, LispError, date_argument, keyword_options
+from lisp_house_prices import rows_of
+from lisp_insider_purchases import insiders_database
 from lisp_tables import column_values, table_columns, table_from_tuples
 
 DAYS_BACK = 90
@@ -67,7 +69,10 @@ CHIEF_EXECUTIVE = re.compile(r"chief\s+exec|\bCEO\b|\bC\.E\.O|principal\s+execut
 CHIEF_FINANCIAL = re.compile(r"chief\s+fin|\bCFO\b|\bC\.F\.O|principal\s+financial", re.I)
 
 PURCHASES_SQL = """SELECT filed, traded, cik, company, insider_cik, insider, role, title, security, shares, price, planned, footnotes FROM insider_purchases
-                   WHERE filed < ? ORDER BY filed"""
+                   WHERE filed >= ? AND filed < ? AND traded IS NOT NULL ORDER BY filed, accession, line"""
+# The months ("2026-05") in which each of the buyers of those days has bought the shares of each company, as far back as the database goes
+MONTHS_SQL = """SELECT DISTINCT insider_cik, cik, substr(traded, 1, 7) FROM insider_purchases WHERE filed < ? AND traded IS NOT NULL
+                AND insider_cik IN (SELECT insider_cik FROM insider_purchases WHERE filed >= ? AND filed < ?)"""
 
 
 # ---------------------------------------------------------------------------
@@ -93,29 +98,23 @@ def says_something(role, insider, security, shares, price, planned, footnotes, d
                 and 0 <= days_late <= MOST_DAYS_LATE and not A_PLAN_OR_AN_OFFERING.search(footnotes or ""))
 
 
-def read_purchases(path, before, who):
-    """The purchases that say something, filed before a day, oldest first, each marked if its buyer is a routine one."""
-    conn = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
-    try:
-        rows = conn.execute(PURCHASES_SQL, (before.isoformat(),)).fetchall()
-    except sqlite3.OperationalError as problem:
-        raise LispError("%s: %s isn't a file of insiders' purchases (%s). Make one with (insider-purchases-update creds path)" % (who, path, problem))
-    finally:
-        conn.close()
-    purchases, seen, months = [], set(), set()
+def read_purchases(database, first, before, who):
+    """The purchases that say something, filed from the first day to the day before the last, oldest first, each marked if its buyer is a routine one."""
+    # (A corrected form repeats a purchase that may have been filed before the first day, but by no more than MOST_DAYS_LATE, or neither counts.)
+    earliest, before = (first - datetime.timedelta(days=MOST_DAYS_LATE)).isoformat(), before.isoformat()
+    rows = rows_of(database, who, PURCHASES_SQL, [earliest, before])
+    months = {(insider_cik, cik, month) for insider_cik, cik, month in rows_of(database, who, MONTHS_SQL, [before, earliest, before])}
+    purchases, seen = [], set()
     for filed, traded, cik, company, insider_cik, insider, role, title, security, shares, price, planned, footnotes in rows:
-        if not filed or not traded:
-            continue
         filed, traded = datetime.date.fromisoformat(filed), datetime.date.fromisoformat(traded)
-        months.add((insider_cik, cik, traded.year, traded.month))           # (a purchase through a plan makes a buyer routine too)
         trade = (insider_cik, cik, traded, shares, price)                   # (the same in a corrected form counts once)
         if trade not in seen and says_something(role or "", insider, security, shares, price, planned, footnotes, (filed - traded).days):
             seen.add(trade)
             purchases.append(Purchase(filed, traded, cik, company, insider_cik, insider, title, shares, price))
-    for purchase in purchases:
-        purchase.routine = all((purchase.insider_cik, purchase.cik, purchase.traded.year - back, purchase.traded.month) in months
+    for purchase in purchases:                                              # (a purchase through a plan makes a buyer routine too)
+        purchase.routine = all((purchase.insider_cik, purchase.cik, "%d-%02d" % (purchase.traded.year - back, purchase.traded.month)) in months
                                for back in range(1, ROUTINE_YEARS + 1))
-    return purchases
+    return [purchase for purchase in purchases if purchase.filed >= first]
 
 
 class Buying:
@@ -214,12 +213,13 @@ def number_or_none(value):
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
 
 
-def insider_screen(credentials_path, path, *options):
-    """(insider-screen creds path [:stocks table :day d :days 90 :least-bought 10000]) -- the companies whose officers and directors have bought its shares in
+def insider_screen(credentials_path, *options):
+    """(insider-screen creds [:stocks table :day d :days 90 :least-bought 10000 :purchases db]) -- the companies whose officers and directors have bought its shares in
     the market with their own money, by the forms filed in the last :days: a table with a row for each company, those with the most buyers first.
-    path is the file that insider-purchases-update makes. Every size of company is there, down to the smallest. The price, market value and trading volume
-    are Schwab's. :stocks, a table from company-screen, gives them instead, with the ranks and the momentum, and keeps its companies only. :day gives the
-    screen as it would have been on a day in the past (then :stocks should be a company-screen-as-of that day, or there are no prices).
+    The purchases are in the database on Cloudflare, which is brought up to date every day (:purchases gives another, as the path of a file). Every size
+    of company is there, down to the smallest. The price, market value and trading volume are Schwab's. :stocks, a table from company-screen, gives them
+    instead, with the ranks and the momentum, and keeps its companies only. :day gives the screen as it would have been on a day in the past (then
+    :stocks should be a company-screen-as-of that day, or there are no prices).
 
     The columns: ticker, company, insiders (how many different ones bought), routine (how many of those buy in the same month every year, which says little),
     bought ($K), of market cap %, CEO or CFO (which of them bought), last filed, average price (what they paid, allowing for splits since), price, price over theirs %, market
@@ -229,14 +229,15 @@ def insider_screen(credentials_path, path, *options):
     Left out: purchases under plans set up in advance or that buy every month, purchases in offerings, those of funds and of owners who are neither
     officers nor directors, those reported more than 30 days late, and buyers of less than :least-bought dollars in all."""
     who = "insider-screen"
-    given = keyword_options(options, ("stocks", "day", "days", "least-bought"), who)
+    given = keyword_options(options, ("stocks", "day", "days", "least-bought", "purchases"), who)
     days = days_argument(given.get("days", DAYS_BACK), who)
     least_bought = amount_argument(given.get("least-bought", LEAST_BOUGHT), who, ":least-bought")
     end = date_argument(given["day"], who, ":day") if "day" in given else datetime.date.today() + datetime.timedelta(days=1)
     stocks = stocks_by_ticker(given["stocks"], who) if "stocks" in given else None
     tickers = tickers_by_company(credentials_path, who)
-    purchases = read_purchases(path, end, who)
-    found = purchases_by_company(purchases, [one.filed for one in purchases], end - datetime.timedelta(days=days), end)
+    first = end - datetime.timedelta(days=days)
+    purchases = read_purchases(insiders_database(credentials_path, who, given.get("purchases")), first, end, who)
+    found = purchases_by_company(purchases, [one.filed for one in purchases], first, end)
     traded = {}                                 # {ticker: its company's purchases}
     for cik, theirs in found.items():
         ticker = next((one for one in tickers.get(cik, []) if stocks is None or one in stocks), None)
@@ -382,20 +383,20 @@ def same_size_returns(screen, returns):
     return peers
 
 
-def insider_screen_backtest(credentials_path, path, screens_path, *options):
-    """(insider-screen-backtest creds path screens [:database db :days 90 :least-price 1]) -- whether the stocks whose insiders were buying did better than others of the same size:
+def insider_screen_backtest(credentials_path, screens_path, *options):
+    """(insider-screen-backtest creds screens [:database db :days 90 :least-price 1 :purchases db]) -- whether the stocks whose insiders were buying did better than others of the same size:
     a table with a row for each rule (one insider or more who bought in the :days before, two, three, the CEO or CFO, routine buyers only) and each size of
     company. On the first of each month the rule chooses by the forms filed before it, and the stocks are held for a month, each counting the same. Stocks
     that sold for under :least-price dollars are left out: for them the step from the bid to the ask alone looks like a large return.
-    path is the file of insider-purchases-update; screens, the file of past screens that company-screen-backtest makes; and database, the file of long weekly prices that
-    it used, for the stocks that left the screens.
+    screens is the file of past screens that company-screen-backtest makes; and :database, the file of long weekly prices that it used, for the stocks that
+    left the screens. The purchases are in the database on Cloudflare, unless :purchases gives another.
 
     The columns: rule, size, months (those with 5 stocks or more), stocks a month, return a month % (what the price gained, without
     dividends), same size % (of the 100 stocks nearest to each in market value), better % (the difference), standard error (of the average
     difference; a difference of less than two of them may be luck), better after costs % (after an assumed cost of trading, from 0.05% of the price for a company over $5
     billion to 4% for one under $25 million, each way), and months better %."""
     who = "insider-screen-backtest"
-    given = keyword_options(options, ("database", "days", "least-price"), who)
+    given = keyword_options(options, ("database", "days", "least-price", "purchases"), who)
     days = days_argument(given.get("days", DAYS_BACK), who)
     least_price = amount_argument(given.get("least-price", LEAST_PRICE), who, ":least-price")
     if "database" not in given:
@@ -405,7 +406,8 @@ def insider_screen_backtest(credentials_path, path, screens_path, *options):
     tickers = tickers_by_company(credentials_path, who)
     for cik, theirs in gone.items():
         tickers.setdefault(cik, []).extend(theirs)
-    purchases = read_purchases(path, screens[-1].day, who)
+    purchases = read_purchases(insiders_database(credentials_path, who, given.get("purchases")), screens[0].day - datetime.timedelta(days=days),
+                               screens[-1].day, who)
     filed_days = [one.filed for one in purchases]
     results = {(rule, size): RuleResults() for rule, _ in RULES for size, _, _ in SIZES}
     for screen, following in zip(screens, screens[1:]):

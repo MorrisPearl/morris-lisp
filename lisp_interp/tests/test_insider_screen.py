@@ -1,4 +1,4 @@
-"""The purchases of companies' officers and directors: the file of them (lisp_insider_purchases.py: insider-purchases-update), the companies whose
+"""The purchases of companies' officers and directors: reading them for the database on Cloudflare (lisp_insider_purchases.py), the companies whose
 insiders are buying, and the test of whether that foretold anything (lisp_insider_screen.py: insider-screen, insider-screen-backtest) -- with a
 small file like the SEC's, a fake SEC and a fake Financial Modeling Prep, and no network."""
 
@@ -9,11 +9,17 @@ import zipfile
 
 from support import *  # noqa: F401,F403 -- the interpreter's modules, mock, and LispTestCase
 
+import lisp_cloud_database
 import lisp_company_screen
 import lisp_fmp
 import lisp_insider_purchases as purchases
 import lisp_insider_screen as screen
 import lisp_sec
+from lisp_core import LispError
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "cloudflare", "schwab-updater", "insiders-schema.sql")) as f:
+    TABLES_SQL = f.read()                           # the tables of the database on Cloudflare, which these tests make in a file
+INSERT_SQL = "INSERT INTO insider_purchases (%s) VALUES (%s)" % (", ".join(purchases.COLUMNS), ", ".join("?" * len(purchases.COLUMNS)))
 
 SUBMISSION = """ACCESSION_NUMBER\tFILING_DATE\tISSUERCIK\tISSUERNAME\tISSUERTRADINGSYMBOL\tAFF10B5ONE
 A-1\t04-MAY-2026\t100\tAcme Corp\tacme\t0
@@ -59,65 +65,99 @@ def quarter_file():
     return data.getvalue()
 
 
-class TestTheFileOfPurchases(LispTestCase):
+class TestReadingThePurchases(LispTestCase):
 
     def setUp(self):
         super().setUp()
         self.asked = []
+        self.refused = set()                        # addresses the SEC doesn't give
         page = 'files: <a href="/files/2026q2_form345.zip">2026 Q2</a> <a href="/files/2015q4_form345.zip">2015 Q4</a>'
         form = "https://www.sec.gov/Archives/edgar/data/100/%s/%s-index.htm"
-        rows = [{"filingDate": "2026-07-02", "url": form % ("000000000126000009", "0000000001-26-000009")},
-                {"filingDate": "2026-06-30", "url": form % ("000000000126000008", "0000000001-26-000008")}]
+        self.listed = [{"filingDate": "2026-07-%02d" % (10 - number), "url": form % ("0000000001260000%02d" % number, "0000000001-26-0000%02d" % number)}
+                       for number in range(1, 9)]
+        self.listed.append({"filingDate": "2026-06-30", "url": form % ("000000000126000009", "0000000001-26-000009")})
+        self.form = FORM_4
 
         def sec_download(url, creds, cache_hours, who):
             self.asked.append(url)
-            return (page if url == purchases.SETS_PAGE else quarter_file() if url.endswith(".zip") else FORM_4)
+            if url in self.refused:
+                raise LispError("the SEC said no")
+            return page if url == purchases.SETS_PAGE else quarter_file() if url.endswith(".zip") else self.form
 
         for target, name, fake in [(purchases, "sec_download", sec_download), (purchases.time, "sleep", lambda seconds: None),
-                                   (lisp_fmp, "fmp_list", lambda creds, path, parameters, who, **more: rows if parameters["page"] == 0 else []),
+                                   (lisp_fmp, "fmp_list", lambda creds, path, parameters, who, **more: self.listed if parameters["page"] == 0 else []),
                                    (lisp_http, "as_text", lambda data: data if isinstance(data, str) else data.decode())]:
             patcher = mock.patch.object(target, name, fake)
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def update(self, folder):
-        path = os.path.join(folder, "purchases.db")
-        with mock.patch("builtins.print"):
-            self.run_lisp('(insider-purchases-update "creds.json" "%s")' % path)
-        conn = sqlite3.connect(path)
-        self.addCleanup(conn.close)
-        conn.row_factory = sqlite3.Row
-        return [dict(row) for row in conn.execute("SELECT * FROM insider_purchases ORDER BY filed, accession")]
+    def new_parts(self, quarters=(), forms=()):
+        """What there is that a database with these quarters, and these forms read since, hasn't."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "purchases.db")
+            conn = sqlite3.connect(path)
+            conn.executescript(TABLES_SQL)
+            conn.executemany("INSERT INTO insider_quarters VALUES (?, 0, '')", [(quarter,) for quarter in quarters])
+            conn.executemany("INSERT INTO insider_forms_read VALUES (?, ?)", forms)
+            conn.commit()
+            conn.close()
+            return list(purchases.new_parts("creds.json", path, "test"))
+
+    def addresses(self, *numbers):
+        return {"https://www.sec.gov/Archives/edgar/data/100/0000000001-26-0000%02d.txt" % number for number in numbers}
 
     def test_the_quarters_and_then_the_forms_since(self):
-        with tempfile.TemporaryDirectory() as folder:
-            rows = self.update(folder)
-            self.assertEqual([row["accession"] for row in rows], ["A-1", "A-2", "A-3", "0000000001-26-000009"])
-            first, second, _, last = rows
-            self.assertEqual((first["filed"], first["traded"], first["ticker"], first["role"], first["title"]),
-                             ("2026-05-04", "2026-05-01", "ACME", "officer, director", "CEO"))
-            self.assertEqual((first["shares"], first["price"], first["owned_after"]), (1000, 20.5, 5000))
-            self.assertEqual(first["footnotes"], "Bought through a dividend reinvestment plan.")
-            self.assertEqual((first["planned"], second["planned"]), (0, 1))
-            self.assertEqual((last["filed"], last["traded"], last["cik"], last["insider_cik"], last["role"], last["shares"], last["price"], last["footnotes"]),
-                             ("2026-07-02", "2026-07-01", 100, 1, "officer, director", 500, 19.5, "An average price."))
-            self.assertFalse(any("2015q4" in url for url in self.asked))
+        with mock.patch.object(purchases, "FORMS_PER_PART", 5):
+            quarter, some, others = self.new_parts()
+        self.assertFalse(any("2015q4" in url for url in self.asked))
+        self.assertEqual((quarter["quarter"], quarter["first"], quarter["after"], quarter["last_filed"]), ("2026Q2", "2026-04-01", "2026-07-01", "2026-05-06"))
+        first, second, third = quarter["purchases"]
+        self.assertEqual([row["accession"] for row in quarter["purchases"]], ["A-1", "A-2", "A-3"])
+        self.assertEqual((first["filed"], first["traded"], first["ticker"], first["role"], first["title"]),
+                         ("2026-05-04", "2026-05-01", "ACME", "officer, director", "CEO"))
+        self.assertEqual((first["shares"], first["price"], first["owned_after"]), (1000, 20.5, 5000))
+        self.assertEqual(first["footnotes"], "Bought through a dividend reinvestment plan.")
+        self.assertEqual((first["planned"], second["planned"]), (0, 1))
+        self.assertEqual((len(some["forms"]), len(others["forms"])), (5, 3))                        # (not the one filed in June: the quarter has it)
+        self.assertEqual(some["forms"][0], ["0000000001-26-000008", "2026-07-02"])                  # (the oldest first)
+        last = some["purchases"][0]
+        self.assertEqual((last["filed"], last["traded"], last["cik"], last["insider_cik"], last["role"], last["shares"], last["price"], last["footnotes"]),
+                         ("2026-07-02", "2026-07-01", 100, 1, "officer, director", 500, 19.5, "An average price."))
 
-    def test_again_reads_nothing_twice(self):
-        with tempfile.TemporaryDirectory() as folder:
-            self.update(folder)
-            self.asked.clear()
-            self.assertEqual(len(self.update(folder)), 4)
-            self.assertEqual(self.asked, [purchases.SETS_PAGE])
+    def test_nothing_is_read_twice(self):
+        forms = [("0000000001-26-0000%02d" % number, "2026-07-%02d" % (10 - number)) for number in range(1, 9)]
+        self.assertEqual(self.new_parts(["2026Q2"], forms), [])
+        self.assertEqual(self.asked, [purchases.SETS_PAGE])
+        part, = self.new_parts(["2026Q2"], forms[1:])
+        self.assertEqual(part["forms"], [["0000000001-26-000001", "2026-07-09"]])
 
-    def test_the_quarters_file_takes_the_place_of_the_forms_read_before_it(self):
-        conn = sqlite3.connect(":memory:")
-        self.addCleanup(conn.close)
-        conn.executescript(purchases.TABLE_SQL)
-        early = purchases.purchases_of_form(FORM_4, "EARLY", "2026-05-07")[0]
-        conn.execute(purchases.INSERT_SQL, [early[name] for name in purchases.COLUMNS])
-        purchases.save_quarter(conn, "2026Q2", purchases.purchases_of_file(quarter_file()))
-        self.assertEqual([row[0] for row in conn.execute("SELECT accession FROM insider_purchases ORDER BY 1")], ["A-1", "A-2", "A-3"])
+    def test_forms_that_can_not_be_had_are_left_for_another_day(self):
+        self.refused = self.addresses(2, 5)
+        part, = self.new_parts(["2026Q2"])
+        self.assertEqual(len(part["forms"]), 6)
+        self.refused = self.addresses(2, 3, 4, 5, 6)                         # (five in a row: the SEC isn't answering)
+        with self.assertRaisesRegex(LispError, "the SEC said no"):
+            self.new_parts(["2026Q2"])
+
+    def test_a_form_that_makes_no_sense_does_not_stop_the_others(self):
+        for broken in (FORM_4.replace("</issuer>", ""), FORM_4.replace("<issuerCik>0000000100</issuerCik>", "")):
+            self.form = broken
+            part, = self.new_parts(["2026Q2"])
+            self.assertEqual((len(part["forms"]), len(part["unreadable"]), part["purchases"]), (8, 8, []))
+
+    def test_an_address_of_the_sec_without_files(self):
+        with mock.patch.object(purchases, "SETS_LINK", purchases.re.compile("(no)(such)(link)")):
+            with self.assertRaisesRegex(LispError, "no links"):
+                self.new_parts()
+
+    def test_numbers(self):
+        self.assertEqual([purchases.number(text) for text in ("20.5", "", None, "n/a", "NaN", "inf")], [20.5, None, None, None, None, None])
+
+    def test_the_database_on_cloudflare(self):
+        market = lisp_cloud_database.LispCloudDatabase("https://worker.test", "key")
+        with mock.patch.object(lisp_cloud_database, "database_from", lambda creds, who: market):
+            database = self.run_lisp('(insiders-database "creds.json")')
+        self.assertEqual((database.url, database.name), ("https://worker.test", "insiders"))
 
     def test_a_plan(self):
         self.assertEqual(purchases.is_planned(False, "Made pursuant to a Rule 10b5-1 trading plan."), 1)
@@ -150,10 +190,10 @@ class ScreenTestCase(LispTestCase):
 
     def save(self, rows):
         conn = sqlite3.connect(self.path)
-        conn.executescript(purchases.TABLE_SQL)
+        conn.executescript(TABLES_SQL)
         for number, row in enumerate(rows):
             row["accession"] = "A-%d" % number
-            conn.execute(purchases.INSERT_SQL, [row[name] for name in purchases.COLUMNS])
+            conn.execute(INSERT_SQL, [row[name] for name in purchases.COLUMNS])
         conn.commit()
         conn.close()
 
@@ -162,7 +202,7 @@ class ScreenTestCase(LispTestCase):
         return [dict(zip(columns, row)) for row in zip(*columns.values())]
 
     def screen(self, options='(date 2026 5 1)'):
-        return self.rows_of(self.run_lisp('(insider-screen "creds.json" "%s" :day %s)' % (self.path, options)))
+        return self.rows_of(self.run_lisp('(insider-screen "creds.json" :purchases "%s" :day %s)' % (self.path, options)))
 
 
 class TestWhichPurchasesCount(ScreenTestCase):
@@ -189,6 +229,11 @@ class TestWhichPurchasesCount(ScreenTestCase):
         self.assertEqual(len(self.screen("(date 2026 4 30)")), 0)
         self.assertEqual(len(self.screen("(date 2026 5 1)")), 1)
         self.assertEqual(len(self.screen("(date 2026 8 1)")), 0)            # (more than 90 days ago)
+
+    def test_a_corrected_form_of_a_purchase_filed_before_the_period(self):
+        self.save([a_row(filed="2026-04-10", traded="2026-04-09"), a_row(filed="2026-04-28", traded="2026-04-09")])
+        self.assertEqual(len(self.screen("(date 2026 5 1) :days 30")), 1)
+        self.assertEqual(len(self.screen("(date 2026 5 1) :days 10")), 0)            # (it was known on April 10: nothing new was said on the 28th)
 
     def test_a_routine_buyer(self):
         years = [a_row(filed="%d-04-30" % year, traded="%d-04-15" % year) for year in (2023, 2024, 2025, 2026)]
@@ -247,7 +292,7 @@ class TestTheScreen(ScreenTestCase):
         quotes = {"ACME": {"quote": {"lastPrice": 25.0}}}
         with mock.patch.object(lisp_company_screen, "schwab_quotes", lambda creds, tickers, who: quotes), \
                 mock.patch.object(lisp_company_screen, "schwab_fundamentals", lambda creds, tickers, who: {"ACME": {"marketCap": 2e6, "avg10DaysVolume": 300}}):
-            row, = self.rows_of(self.run_lisp('(insider-screen "creds.json" "%s")' % self.path))
+            row, = self.rows_of(self.run_lisp('(insider-screen "creds.json" :purchases "%s")' % self.path))
         self.assertEqual((row["price"], row["market cap ($M)"], row["dollar volume a day"]), (25.0, 2.0, 7500))
 
     def test_a_purchase_of_too_much_of_the_company_is_a_mistake(self):
@@ -257,12 +302,12 @@ class TestTheScreen(ScreenTestCase):
 
     def test_what_it_refuses(self):
         self.save([a_row()])
-        self.assertLispError('(insider-screen "c" "%s" :days 0)' % self.path, "from 1 to")
-        self.assertLispError('(insider-screen "c" "%s" :least-bought -1)' % self.path, "0 or more")
-        self.assertLispError('(insider-screen "c" "%s" :stocks (make-table "ticker" (vector "A")))' % self.path, "company-screen")
+        self.assertLispError('(insider-screen "c" :purchases "%s" :days 0)' % self.path, "from 1 to")
+        self.assertLispError('(insider-screen "c" :purchases "%s" :least-bought -1)' % self.path, "0 or more")
+        self.assertLispError('(insider-screen "c" :purchases "%s" :stocks (make-table "ticker" (vector "A")))' % self.path, "company-screen")
         empty = os.path.join(self.folder, "empty.db")
         sqlite3.connect(empty).close()
-        self.assertLispError('(insider-screen "c" "%s")' % empty, "insider-purchases-update")
+        self.assertLispError('(insider-screen "c" :purchases "%s")' % empty, "no such table: insider_purchases")
 
 
 class TestTheBacktest(ScreenTestCase):
@@ -304,7 +349,7 @@ class TestTheBacktest(ScreenTestCase):
         filings = [(day - datetime.timedelta(days=5)).isoformat() for day in self.days()]
         self.save([a_row(cik=1000 + number, insider_cik=number, title="Director", role="director", filed=filed, traded=filed)
                    for number in range(self.BOUGHT) for filed in filings])
-        table = self.run_lisp('(insider-screen-backtest "creds.json" "%s" "%s" :database "%s" :days 20)' % (self.path, screens, self.make_prices()))
+        table = self.run_lisp('(insider-screen-backtest "creds.json" "%s" :purchases "%s" :database "%s" :days 20)' % (screens, self.path, self.make_prices()))
         return {(row["rule"], row["size"]): row for row in self.rows_of(table)}
 
     def test_what_the_chosen_returned_beside_stocks_of_the_same_size(self):
@@ -348,14 +393,14 @@ class TestTheBacktest(ScreenTestCase):
         conn = sqlite3.connect(old)
         conn.execute('ALTER TABLE "screen %s" DROP COLUMN "price as it traded"' % self.days()[0])
         conn.close()
-        self.assertLispError('(insider-screen-backtest "c" "%s" "%s" :database "%s")' % (self.path, old, self.make_prices()), "Make it again")
+        self.assertLispError('(insider-screen-backtest "c" "%s" :purchases "%s" :database "%s")' % (old, self.path, self.make_prices()), "Make it again")
 
     def test_too_few_screens(self):
         self.save([a_row()])
         empty = os.path.join(self.folder, "none.db")
         sqlite3.connect(empty).close()
-        self.assertLispError('(insider-screen-backtest "c" "%s" "%s" :database "x")' % (self.path, empty), "company-screen-backtest")
-        self.assertLispError('(insider-screen-backtest "c" "%s" "%s")' % (self.path, empty), ":database")
+        self.assertLispError('(insider-screen-backtest "c" "%s" :database "x")' % empty, "company-screen-backtest")
+        self.assertLispError('(insider-screen-backtest "c" "%s")' % empty, ":database")
 
 
 if __name__ == "__main__":

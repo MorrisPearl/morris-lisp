@@ -2,8 +2,9 @@ name = "schwab-updater"
 main = "src/worker.js"
 compatibility_date = "2026-11-01"
 
-# Every morning (11:00 UTC, which is 6 or 7 in New York), start the day's update. The update is a Workflow, so it can take as long as it needs: Schwab can
-# be asked only about 120 times a minute, and a week's prices for 4,685 stocks are 4,685 requests, which is over 40 minutes.
+# Every morning (11:00 UTC, which is 6 or 7 in New York), start the day's update, and that of the insiders' purchases (src/insider-purchases.js). Each is a
+# Workflow, so it can take as long as it needs: Schwab can be asked only about 120 times a minute, and a week's prices for 4,685 stocks are 4,685 requests,
+# which is over 40 minutes.
 [triggers]
 # The second is for the monthly loads, house prices (house-prices.js) and jobs and unemployment (local-economy.js): the 20th of each month.
 crons = ["0 11 * * *", "0 12 20 * *"]
@@ -22,6 +23,11 @@ class_name = "LocalEconomyWorkflow"
 name = "schwab-updater-company-screen"
 binding = "COMPANY_SCREEN"
 class_name = "CompanyScreenWorkflow"
+
+[[workflows]]
+name = "schwab-updater-insider-purchases"
+binding = "INSIDER_PURCHASES"
+class_name = "InsiderPurchasesWorkflow"
 
 [[workflows]]
 name = "schwab-updater-update"
@@ -61,10 +67,23 @@ binding = "SCREENS_DB"
 database_name = "company-screens"
 database_id = "81b1d0c3-872c-4aa1-8aae-2722d038c4ac"
 
-# The computer that makes it: a container with Python, started when it is needed and stopped when it is done (src/screen-container.js). The screen takes
-# about 400 MB; "basic" has 1 GB and a quarter of a processor. The image is Docker Hub's own, so deploying needs no Docker here.
+# What companies' insiders have bought of their shares (insiders-schema.sql), brought up to date every day by src/insider-purchases.js, served by the same API
+[[d1_databases]]
+binding = "INSIDERS_DB"
+database_name = "insider-purchases"
+database_id = "b9963c09-2578-4be6-b3ee-8699ec8f37d2"
+
+# The computers that make the company-screen and read the insiders' purchases: containers with Python, each started when it is needed and stopped when it is
+# done (src/containers.js). The screen takes about 400 MB; "basic" has 1 GB and a quarter of a processor. The image is Docker Hub's own, so deploying needs no
+# Docker here.
 [[containers]]
 class_name = "ScreenContainer"
+image = "docker.io/library/python:3.14-slim"
+instance_type = "basic"
+max_instances = 1
+
+[[containers]]
+class_name = "InsiderPurchasesContainer"
 image = "docker.io/library/python:3.14-slim"
 instance_type = "basic"
 max_instances = 1
@@ -73,9 +92,17 @@ max_instances = 1
 name = "SCREEN_CONTAINER"
 class_name = "ScreenContainer"
 
+[[durable_objects.bindings]]
+name = "INSIDER_CONTAINER"
+class_name = "InsiderPurchasesContainer"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["ScreenContainer"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["InsiderPurchasesContainer"]
 
 [vars]
 # How many requests to Schwab one batch (one step of the update) makes, and how many seconds are left between requests. 100 requests at 0.6 seconds is a minute.

@@ -2,12 +2,13 @@
 // that in time one can see how the companies chosen from it did. After each day's update, if the database company-screens has no screen of the month yet,
 // one is made: so it is the first of the month, or as soon after as the Schwab sign-in allows.
 //
-// The screen is Python, and takes more memory than a Worker has, so it is made in a container (screen-container.js), which runs the program
-// screen-container/company_screen_job.py. The container is given what it needs to read, but nothing that writes: it holds the finished table, and this
+// The screen is Python, and takes more memory than a Worker has, so it is made in a container (containers.js), which runs the program
+// container-jobs/company_screen_job.py. The container is given what it needs to read, but nothing that writes: it holds the finished table, and this
 // Workflow fetches it and saves it, as a table of its own, "screen 2027-01-02". What happened is a line in the log of updates.
 
 import { SCREEN_FEWEST_STOCKS, SCREEN_LOOKS, SCREEN_MINUTES, SCREEN_ROWS_PER_STATEMENT, SCREEN_TRIES, SCREEN_WAIT, SECONDS_PER_MINUTE,
          MILLISECONDS_PER_SECOND } from "./config.js";
+import { runJob } from "./container-job.js";
 import { marketToday } from "./dates.js";
 import { SignInError, accessToken, loadTokens } from "./schwab.js";
 import { bumpVersion, noteRun } from "./store.js";
@@ -73,38 +74,23 @@ async function startContainer(env, container, clock) {
   return started ? null : "another screen is being made";
 }
 
-/** Asks the container how far it is until it has finished, one way or another. Returns null if the screen is done, or what went wrong. */
-async function waitForScreen(step, container, attempt) {
-  for (let look = 1; look <= SCREEN_LOOKS; look++) {
-    await step.sleep(`wait ${attempt}.${look}`, SCREEN_WAIT);
-    const { state, error, stocks } = await step.do(`look ${attempt}.${look}`, async () => container.state());
-    if (state === "done") return stocks >= SCREEN_FEWEST_STOCKS ? null : `the screen has only ${stocks} stocks, so it was not saved: something is missing from it`;
-    if (state === "failed") return error;
-    if (state === "stopped") return `the container stopped before it had finished${error ? ` (${error})` : ""}: its log on Cloudflare says more`;
-  }
-  return "the container took too long";
-}
-
 /** Makes the screen and saves it. Returns a line on how it went. */
 async function makeScreen(env, step, day, clock) {
   const missing = SECRETS_NEEDED.filter((name) => !env[name]);
   if (missing.length > 0) return `skipped, not set: ${missing.join(", ")}`;
   const container = env.SCREEN_CONTAINER.getByName("company-screen");
-  let problem;
-  for (let attempt = 1; attempt <= SCREEN_TRIES; attempt++) {
-    const refused = await step.do(`start ${attempt}`, async () => startContainer(env, container, clock));
-    if (refused) return `FAILED: ${refused}`;
-    try {
-      problem = await waitForScreen(step, container, attempt);
-      if (problem === null) {
-        const stocks = await step.do("save", async () => saveScreen(env.SCREENS_DB, day, JSON.parse(await container.screen())));
-        return `saved the screen of ${stocks.toLocaleString("en-US")} stocks`;
-      }
-    } finally {
-      await step.do(`stop ${attempt}`, async () => container.stop());
-    }
-  }
-  return `FAILED: ${problem}`;
+  let saved;
+  const problem = await runJob(step, container, {
+    tries: SCREEN_TRIES, looks: SCREEN_LOOKS, wait: SCREEN_WAIT,
+    start: async () => startContainer(env, container, clock),
+    collect: async ({ state, stocks }) => {
+      if (state !== "done") return null;
+      if (stocks < SCREEN_FEWEST_STOCKS) return `the screen has only ${stocks} stocks, so it was not saved: something is missing from it`;
+      saved = await step.do("save", async () => saveScreen(env.SCREENS_DB, day, JSON.parse(await container.result("/screen"))));
+      return null;
+    },
+  });
+  return problem === null ? `saved the screen of ${saved.toLocaleString("en-US")} stocks` : `FAILED: ${problem}`;
 }
 
 /** The Workflow: the month's screen, unless it is saved already (or `again` asks for today's all the same). Writes a line in the log of updates, and
