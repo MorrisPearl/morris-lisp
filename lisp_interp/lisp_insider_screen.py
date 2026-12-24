@@ -1,7 +1,7 @@
 """The companies whose officers and directors are buying their shares, and whether that has foretold anything, for the Lisp interpreter.
 
   (insider-screen creds [:stocks table :day d :days 90 :least-bought 10000 :purchases db])
-  (insider-screen-backtest creds screens [:database db :days 90 :least-price 1 :purchases db])
+  (insider-screen-backtest creds [:days 90 :least-price 1 :screens s :database db :purchases db])
 
 Both read the database of purchases on Cloudflare (lisp_insider_purchases.py), which a job there brings up to date every day. An insider sells for
 many reasons, and buys for one: they expect the shares to be worth more. But most purchases say little, and these are left out:
@@ -23,7 +23,7 @@ Everything goes by the day a purchase was FILED. Nobody outside knew of it befor
 
 The backtest asks: on the first of each month, take the companies that a rule chooses from the purchases filed in the :days before; what did
 their stocks do in the next month, beside the NEAREST_IN_SIZE stocks nearest to each in market value? The stocks, and their market values and
-prices on the day, are those of the past screens that company-screen-backtest saves, which have the stocks that stopped trading since. A stock that
+prices on the day, are those of the past screens on Cloudflare (past-screens-database), which have the stocks that stopped trading since. A stock that
 isn't in the next screen (it stopped trading, or became too small) is followed to the price its holders got, or to its price in the database.
 """
 
@@ -31,9 +31,9 @@ import bisect
 import datetime
 import math
 import re
-import sqlite3
 import statistics
 
+import lisp_cloud_database
 import lisp_company_screen
 import lisp_sec
 from lisp_company_screen_history import close_before, splits_of
@@ -317,35 +317,27 @@ class PastScreen:
                        for ticker, market_cap, price, as_it_traded, stopped, value_at_end in rows if market_cap is not None and price}
 
 
-def read_screens(path, who):
-    """The screens that company-screen-backtest has saved in the file, oldest first."""
-    conn = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+def read_screens(screens, who):
+    """The past screens of a database (a file's path, or the one on Cloudflare), oldest first."""
+    names = [name for name, in rows_of(screens, who, "SELECT name FROM sqlite_master WHERE type = 'table'")]
+    days = sorted(found.group(1) for found in map(SCREEN_TABLE.match, names) if found)
+    if len(days) <= FEWEST_MONTHS:
+        raise LispError("%s: %s has %d past screens, and it takes more than %d. Make them with company-screen-backtest" % (who, screens, len(days), FEWEST_MONTHS))
     try:
-        names = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-        days = sorted(found.group(1) for found in map(SCREEN_TABLE.match, names) if found)
-        screens = [PastScreen(datetime.date.fromisoformat(day),
-                              conn.execute(SCREEN_SQL % day).fetchall())
-                   for day in days]
-    except sqlite3.OperationalError as problem:
-        raise LispError("%s: %s was made by an older company-screen-backtest (%s). Make it again" % (who, path, problem))
-    finally:
-        conn.close()
-    if len(screens) <= FEWEST_MONTHS:
-        raise LispError("%s: %s has %d past screens, and it takes more than %d. Make them with company-screen-backtest" % (who, path, len(screens), FEWEST_MONTHS))
-    return screens
+        return [PastScreen(datetime.date.fromisoformat(day), rows_of(screens, who, SCREEN_SQL % day)) for day in days]
+    except LispError as problem:
+        if "no such column" in str(problem):
+            raise LispError("%s: %s was made by an older company-screen-backtest (%s). Make it again" % (who, screens, problem))
+        raise
 
 
-def read_prices_and_gone(database):
+def read_prices_and_gone(database, who):
     """The database's weekly closes, {ticker: {Monday: close}}, and the companies of the stocks that no longer trade, {cik: [ticker, ...]}."""
     closes, gone = {}, {}
-    conn = sqlite3.connect("file:%s?mode=ro" % database, uri=True)
-    try:
-        for ticker, week, close in conn.execute("SELECT ticker, period, close FROM weekly_prices WHERE close > 0"):
-            closes.setdefault(ticker, {})[datetime.date.fromisoformat(week)] = close
-        for ticker, cik in conn.execute("SELECT ticker, cik FROM delisted_stocks"):
-            gone.setdefault(int(cik), []).append(ticker)
-    finally:
-        conn.close()
+    for ticker, week, close in rows_of(database, who, "SELECT ticker, period, close FROM weekly_prices WHERE close > 0"):
+        closes.setdefault(ticker, {})[datetime.date.fromisoformat(week)] = close
+    for ticker, cik in rows_of(database, who, "SELECT ticker, cik FROM delisted_stocks"):
+        gone.setdefault(int(cik), []).append(ticker)
     return closes, gone
 
 
@@ -383,26 +375,24 @@ def same_size_returns(screen, returns):
     return peers
 
 
-def insider_screen_backtest(credentials_path, screens_path, *options):
-    """(insider-screen-backtest creds screens [:database db :days 90 :least-price 1 :purchases db]) -- whether the stocks whose insiders were buying did better than others of the same size:
-    a table with a row for each rule (one insider or more who bought in the :days before, two, three, the CEO or CFO, routine buyers only) and each size of
+def insider_screen_backtest(credentials_path, *options):
+    """(insider-screen-backtest creds [:days 90 :least-price 1 :screens s :database db :purchases db]) -- whether the stocks whose insiders were buying did
+    better than others of the same size: a table with a row for each rule (one insider or more who bought in the :days before, two, three, the CEO or CFO, routine buyers only) and each size of
     company. On the first of each month the rule chooses by the forms filed before it, and the stocks are held for a month, each counting the same. Stocks
     that sold for under :least-price dollars are left out: for them the step from the bid to the ask alone looks like a large return.
-    screens is the file of past screens that company-screen-backtest makes; and :database, the file of long weekly prices that it used, for the stocks that
-    left the screens. The purchases are in the database on Cloudflare, unless :purchases gives another.
+    It reads the past screens, the weekly prices (for the stocks that left the screens) and the purchases on Cloudflare; :screens (a file that
+    company-screen-backtest has made), :database (the one with the prices it used) and :purchases give others.
 
     The columns: rule, size, months (those with 5 stocks or more), stocks a month, return a month % (what the price gained, without
     dividends), same size % (of the 100 stocks nearest to each in market value), better % (the difference), standard error (of the average
     difference; a difference of less than two of them may be luck), better after costs % (after an assumed cost of trading, from 0.05% of the price for a company over $5
     billion to 4% for one under $25 million, each way), and months better %."""
     who = "insider-screen-backtest"
-    given = keyword_options(options, ("database", "days", "least-price", "purchases"), who)
+    given = keyword_options(options, ("days", "least-price", "screens", "database", "purchases"), who)
     days = days_argument(given.get("days", DAYS_BACK), who)
     least_price = amount_argument(given.get("least-price", LEAST_PRICE), who, ":least-price")
-    if "database" not in given:
-        raise LispError("%s: :database is the file of weekly prices that company-screen-backtest used" % who)
-    screens = read_screens(str(screens_path), who)
-    closes, gone = read_prices_and_gone(str(given["database"]))
+    screens = read_screens(given.get("screens") or lisp_company_screen.past_screens_database(credentials_path), who)
+    closes, gone = read_prices_and_gone(given.get("database") or lisp_cloud_database.database_from(credentials_path, who), who)
     tickers = tickers_by_company(credentials_path, who)
     for cik, theirs in gone.items():
         tickers.setdefault(cik, []).extend(theirs)

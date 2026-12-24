@@ -9,6 +9,7 @@
 //                      "database": "housing" Zillow's house prices (house-schema.sql), and
 //                      "database": "economy" the BLS's jobs and unemployment (local-schema.sql), and
 //                      "database": "screens" the company-screen of each month (company-screen.js), and
+//                      "database": "past-screens" the screens of the first of each month since 2019, as they would have been (past-screens-schema.sql), and
 //                      "database": "insiders" the purchases of companies' insiders (insiders-schema.sql)
 //
 // A query answers a page at a time (a page is about API_PAGE_CELLS values), because a Worker cannot hold the whole of a table of a million rows. The program asks
@@ -21,7 +22,8 @@ import { ApiError, checkQuery } from "./readonly.js";
 import { hasKey } from "./session.js";
 
 // The name a query calls each database but the market history, and its binding in wrangler.toml
-const OTHER_DATABASES = new Map([["fed", "FED_DB"], ["housing", "HOUSING_DB"], ["economy", "ECONOMY_DB"], ["screens", "SCREENS_DB"], ["insiders", "INSIDERS_DB"]]);
+const OTHER_DATABASES = new Map([["fed", "FED_DB"], ["housing", "HOUSING_DB"], ["economy", "ECONOMY_DB"], ["screens", "SCREENS_DB"],
+                                 ["past-screens", "PAST_SCREENS_DB"], ["insiders", "INSIDERS_DB"]]);
 
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_BAD_REQUEST = 400;

@@ -47,6 +47,7 @@ several statements of one company downloads its facts once.
 
 import datetime
 import gzip
+import io
 import json
 import time
 
@@ -262,11 +263,13 @@ def filing_index(credentials_path, first_day, last_day, who):
     while (year, quarter) <= (last_day.year, (last_day.month - 1) // 3 + 1) and datetime.date(year, 3 * quarter - 2, 1) <= today:
         over = (year, quarter) < (today.year, (today.month - 1) // 3 + 1)
         data = lisp_http.download(FILING_INDEX_URL % (year, quarter), FINISHED_INDEX_CACHE_HOURS if over else CACHE_HOURS, headers, who)
-        # Each line is CIK|Company Name|Form Type|Date Filed|Filename, after a heading that ends with a line of dashes.
-        for line in gzip.decompress(data).decode("latin-1").splitlines():
-            fields = line.split("|")
-            if len(fields) == 5 and fields[0].isdigit():
-                yield int(fields[0]), fields[1], fields[2], fields[3], fields[4]
+        # Each line is CIK|Company Name|Form Type|Date Filed|Filename, after a heading that ends with a line of dashes. (Read a line at a time: a
+        # whole index takes hundreds of megabytes.)
+        with gzip.open(io.BytesIO(data), "rt", encoding="latin-1") as lines:
+            for line in lines:
+                fields = line.rstrip("\n").split("|")
+                if len(fields) == 5 and fields[0].isdigit():
+                    yield int(fields[0]), fields[1], fields[2], fields[3], fields[4]
         year, quarter = (year + 1, 1) if quarter == 4 else (year, quarter + 1)
 
 

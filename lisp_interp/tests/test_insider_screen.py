@@ -2,6 +2,7 @@
 insiders are buying, and the test of whether that foretold anything (lisp_insider_screen.py: insider-screen, insider-screen-backtest) -- with a
 small file like the SEC's, a fake SEC and a fake Financial Modeling Prep, and no network."""
 
+import contextlib
 import datetime
 import io
 import sqlite3
@@ -349,7 +350,7 @@ class TestTheBacktest(ScreenTestCase):
         filings = [(day - datetime.timedelta(days=5)).isoformat() for day in self.days()]
         self.save([a_row(cik=1000 + number, insider_cik=number, title="Director", role="director", filed=filed, traded=filed)
                    for number in range(self.BOUGHT) for filed in filings])
-        table = self.run_lisp('(insider-screen-backtest "creds.json" "%s" :purchases "%s" :database "%s" :days 20)' % (screens, self.path, self.make_prices()))
+        table = self.run_lisp('(insider-screen-backtest "creds.json" :screens "%s" :purchases "%s" :database "%s" :days 20)' % (screens, self.path, self.make_prices()))
         return {(row["rule"], row["size"]): row for row in self.rows_of(table)}
 
     def test_what_the_chosen_returned_beside_stocks_of_the_same_size(self):
@@ -393,14 +394,27 @@ class TestTheBacktest(ScreenTestCase):
         conn = sqlite3.connect(old)
         conn.execute('ALTER TABLE "screen %s" DROP COLUMN "price as it traded"' % self.days()[0])
         conn.close()
-        self.assertLispError('(insider-screen-backtest "c" "%s" :purchases "%s" :database "%s")' % (old, self.path, self.make_prices()), "Make it again")
+        self.assertLispError('(insider-screen-backtest "c" :screens "%s" :purchases "%s" :database "%s")' % (old, self.path, self.make_prices()), "Make it again")
 
     def test_too_few_screens(self):
         self.save([a_row()])
         empty = os.path.join(self.folder, "none.db")
         sqlite3.connect(empty).close()
-        self.assertLispError('(insider-screen-backtest "c" "%s" :database "x")' % empty, "company-screen-backtest")
-        self.assertLispError('(insider-screen-backtest "c" "%s")' % empty, ":database")
+        self.assertLispError('(insider-screen-backtest "c" :screens "%s" :database "x")' % empty, "company-screen-backtest")
+
+    def test_it_reads_cloudflare_unless_told_otherwise(self):
+        """The same figures from the three databases on Cloudflare (stand-ins, which read the files) as from the files."""
+        screens = self.make_screens()
+        from_files = self.run_backtest(screens)
+        files = {"past-screens": screens, None: os.path.join(self.folder, "prices.db"), "insiders": self.path}
+
+        def run(database, sql, values=()):
+            with contextlib.closing(sqlite3.connect(files[database.name])) as conn:
+                return conn.execute(sql, list(values)).fetchall()
+        market = lisp_cloud_database.LispCloudDatabase("https://worker.test", "key")
+        with mock.patch.object(lisp_cloud_database, "run", run), mock.patch.object(lisp_cloud_database, "database_from", lambda creds, who: market):
+            table = self.run_lisp('(insider-screen-backtest "creds.json" :days 20)')
+        self.assertEqual(repr({(row["rule"], row["size"]): row for row in self.rows_of(table)}), repr(from_files))       # (some are nan)
 
 
 if __name__ == "__main__":

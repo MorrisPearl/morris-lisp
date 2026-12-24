@@ -70,7 +70,7 @@ HOW THE CODE IS ORGANIZED
     lisp_company_screen_fmp.py  what FMP says of each stock, as the database has it, for company-screen
     lisp_company_screen_prices.py  how each stock's price has moved, from the database's weekly prices, for company-screen
     lisp_company_screen_history.py  company-screen-as-of: the screen as it would have been on a day in the past
-    lisp_delisted_stocks.py  delisted-stocks-update: the stocks that no longer trade, for screens of days in the past
+    lisp_delisted_stocks.py  the stocks that no longer trade, for screens of days in the past: found by a job on Cloudflare that runs this file
     lisp_company_brief.py   company-brief, company-red-flags (a brief on a company you don't know, and its red flags)
     lisp_company_brief_bank.py  what the brief says of a bank, from its Call Reports to the FDIC
     lisp_fdic_facts.py    fdic-company-facts (a bank's Call Reports as the SEC's facts: three-statement-model and compare-companies from the FDIC)

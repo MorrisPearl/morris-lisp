@@ -94,6 +94,9 @@ class TestSavedScreens(ScreensTestCase):
             self.assertEqual(self.column('(saved-company-screen screens "2026-11-16")', "ticker"), ["GOOD", "B"])
             self.assertAlmostEqual(self.column("(company-screen-results screens)", "chosen return %")[0], 5.0)
             self.assertEqual({database.name for database in asked}, {"screens"})
+            asked.clear()
+            self.run_lisp('(company-screen-results (past-screens-database "creds.json"))')
+            self.assertEqual({database.name for database in asked}, {"past-screens"})
             self.assertLispError("(save-company-screen (company-screen-candidates stocks) screens)", "read-only")
 
     def test_how_the_chosen_did(self):
@@ -173,7 +176,7 @@ class TestBacktest(ScreensTestCase):
         with in_a_temporary_folder():
             self.run_lisp('(company-screen-backtest "creds" "past.db" :from (date 2024 12 1) :to (date 2025 2 1))')
             self.assertEqual(self.made, ["2024-12-01", "2025-01-01", "2025-02-01"])
-            days = self.column('(company-screen-backtest "creds" "past.db")', "day")
+            days = self.column('(company-screen-backtest "creds" "past.db" :from (date 2024 12 1))', "day")
             self.assertEqual(days, ["2024-12-01", "2025-01-01", "2025-02-01", "2025-03-01"])
             self.assertEqual(self.made[3:], ["2025-03-01"], "only the day not saved yet, and none after today")
             self.assertEqual([round(r, 6) for r in self.column('(company-screen-results "past.db")', "chosen return %")], [1.0, 1.0, 1.0])
@@ -183,7 +186,7 @@ class TestBacktest(ScreensTestCase):
         self.define("company-screen-as-of", lambda creds, day, *options: given.append([str(o) for o in options]) or stocks_table({}))
         with in_a_temporary_folder():
             self.run_lisp('(company-screen-backtest "creds" "past.db" :from (date 2025 3 1) :database "prices.db")')
-        self.assertEqual(given, [[":least-market-cap", "300000000.0", ":dividends", "True", ":database", "prices.db"]])
+        self.assertEqual(given, [[":least-market-cap", "0", ":dividends", "True", ":database", "prices.db"]])
 
     def test_every_few_months(self):
         with in_a_temporary_folder():

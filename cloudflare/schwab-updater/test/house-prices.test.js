@@ -72,9 +72,10 @@ test("the monthly trigger starts the monthly loads, the daily one the updates", 
   const started = [];
   const binding = (name) => ({ create: async ({ id }) => started.push(`${name} ${id}`) });
   const worker = makeWorker(() => new Date("2026-12-20T12:00:00Z"));
-  const env = { UPDATER: binding("updater"), HOUSE_PRICES: binding("house"), LOCAL_ECONOMY: binding("economy"), INSIDER_PURCHASES: binding("insiders") };
+  const env = { UPDATER: binding("updater"), HOUSE_PRICES: binding("house"), LOCAL_ECONOMY: binding("economy"), INSIDER_PURCHASES: binding("insiders"),
+                DELISTED_STOCKS: binding("delisted") };
   await worker.scheduled({ cron: MONTHLY_CRON }, env);
   await worker.scheduled({ cron: "0 11 * * *" }, env);
-  assert.deepEqual(started, ["house house-prices-2026-12-20", "economy local-economy-2026-12-20", "updater daily-2026-12-20",
+  assert.deepEqual(started, ["house house-prices-2026-12-20", "economy local-economy-2026-12-20", "delisted delisted-stocks-2026-12-20", "updater daily-2026-12-20",
                              "insiders insider-purchases-2026-12-20"]);
 });

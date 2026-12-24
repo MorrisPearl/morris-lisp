@@ -8,10 +8,9 @@
 // way, from 2016: about 60 parts, in some 40 minutes. What happened is a line in the log of updates.
 
 import { INSIDER_LOOKS, INSIDER_TRIES, INSIDER_WAIT } from "./config.js";
-import { runJob } from "./container-job.js";
-import { bumpVersion, noteRun } from "./store.js";
+import { counted, runAndLog, runReadingJob } from "./container-job.js";
+import { bumpVersion } from "./store.js";
 
-const SECRETS_NEEDED = ["SEC_USER_AGENT", "FMP_API_KEY", "WORKER_URL", "DATABASE_KEY"];
 const COLUMNS = ["accession", "line", "filed", "traded", "cik", "company", "ticker", "insider_cik", "insider", "role", "title", "owners", "security", "shares",
                  "price", "owned_after", "planned", "footnotes"];
 
@@ -37,61 +36,22 @@ export async function savePart(db, part) {
   await db.batch([...statements, bumpVersion(db)]);
 }
 
-/** "3 forms", "1 quarter" */
-function counted(number, name) {
-  return `${number.toLocaleString("en-US")} ${name}${number === 1 ? "" : "s"}`;
-}
-
 /** What was saved, in words, from what each part was. */
 function described(saved) {
   const total = (name) => saved.reduce((sum, one) => sum + one[name], 0);
-  if (saved.length === 0) return "nothing new";
   const quarters = saved.filter((one) => one.quarter).length;
   const pieces = [...(quarters ? [counted(quarters, "quarter")] : []), ...(total("forms") ? [counted(total("forms"), "form")] : [])];
   const unreadable = total("unreadable");
   return `saved ${counted(total("count"), "purchase")}, from ${pieces.join(" and ") || "no forms"}${unreadable ? ` (${counted(unreadable, "form")} could not be read)` : ""}`;
 }
 
-async function readPurchases(env, step) {
-  const missing = SECRETS_NEEDED.filter((name) => !env[name]);
-  if (missing.length > 0) return `skipped, not set: ${missing.join(", ")}`;
-  const container = env.INSIDER_CONTAINER.getByName("insider-purchases");
-  const saved = [];                          // what each part was
-  let next = { attempt: 1, part: 0 };        // the part to save next, of which container
-  const problem = await runJob(step, container, {
-    tries: INSIDER_TRIES, looks: INSIDER_LOOKS, wait: INSIDER_WAIT,
-    start: async () => {
-      const started = await container.start({
-        SEC_USER_AGENT: env.SEC_USER_AGENT, FMP_API_KEY: env.FMP_API_KEY, DATABASE_URL: env.WORKER_URL, DATABASE_KEY: env.DATABASE_KEY,
-      });
-      return started ? null : "another update is running";
-    },
-    collect: async ({ parts = 0 }, attempt) => {
-      if (attempt !== next.attempt) next = { attempt, part: 0 };        // (a second container has only what the database still hasn't, from its part 0 on)
-      for (; next.part < parts; next.part++) {
-        const path = `/parts/${next.part}`;
-        saved.push(await step.do(`save ${attempt}${path}`, async () => {
-          const part = JSON.parse(await container.result(path));
-          await savePart(env.INSIDERS_DB, part);
-          return { quarter: part.quarter ?? null, forms: part.forms?.length ?? 0, unreadable: part.unreadable?.length ?? 0, count: part.count };
-        }));
-      }
-      return null;
-    },
-  });
-  if (problem === null) return described(saved);
-  return `FAILED: ${problem}${saved.length > 0 ? ` (but ${described(saved)})` : ""}`;
-}
-
 /** The Workflow: saves what the database hasn't. Writes a line in the log of updates, and returns it. */
 export async function updateInsiderPurchases(env, step, { clock = () => new Date() } = {}) {
-  const started = await step.do("begin", async () => clock().toISOString());
-  let line;
-  try {
-    line = await readPurchases(env, step);
-  } catch (error) {
-    line = `FAILED: ${error.message}`;
-  }
-  await step.do("write it down", async () => noteRun(env.DB, started, "insider purchases", line));
-  return line;
+  const save = async (part) => {
+    await savePart(env.INSIDERS_DB, part);
+    return { quarter: part.quarter ?? null, forms: part.forms?.length ?? 0, unreadable: part.unreadable?.length ?? 0, count: part.count };
+  };
+  const container = env.INSIDER_CONTAINER.getByName("insider-purchases");
+  const job = { tries: INSIDER_TRIES, looks: INSIDER_LOOKS, wait: INSIDER_WAIT, save, describe: described };
+  return runAndLog(env, step, "insider purchases", async () => runReadingJob(env, step, container, job), clock);
 }

@@ -19,30 +19,14 @@ It is told what it needs in its environment:
   DATABASE_KEY
 """
 
-import json
 import tempfile
 
-from job_server import serve, write_credentials           # (first: it says where the interpreter's modules are)
+from job_server import blocks_of, serve, write_credentials           # (first: it says where the interpreter's modules are)
 
 import lisp_cloud_database
 import lisp_insider_purchases
 
 WHO = "the daily insider purchases"
-MOST_BLOCK_CHARACTERS = 1_000_000               # D1 takes no more than 2 MB as one value
-
-
-def blocks_of(rows):
-    """The rows as JSON lists of no more than MOST_BLOCK_CHARACTERS each."""
-    blocks, block, length = [], [], 0
-    for text in (json.dumps(row, allow_nan=False) for row in rows):
-        if block and length + len(text) > MOST_BLOCK_CHARACTERS:
-            blocks.append("[%s]" % ",".join(block))
-            block, length = [], 0
-        block.append(text)
-        length += len(text) + 1                 # (and a comma)
-    if block:
-        blocks.append("[%s]" % ",".join(block))
-    return blocks
 
 
 def part_for_the_worker(part):

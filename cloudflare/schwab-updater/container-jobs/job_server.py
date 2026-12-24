@@ -21,10 +21,25 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 PORT = 8080
 HTTP_OK = 200
 HTTP_NOT_FOUND = 404
+MOST_BLOCK_CHARACTERS = 1_000_000               # D1 takes no more than 2 MB as one value
 
 
 def as_json(value):
     return json.dumps(value, allow_nan=False).encode("utf-8")
+
+
+def blocks_of(rows):
+    """Rows for the database, as JSON lists of no more than MOST_BLOCK_CHARACTERS each: the Worker hands each on to a statement as it is."""
+    blocks, block, length = [], [], 0
+    for text in (json.dumps(row, allow_nan=False) for row in rows):
+        if block and length + len(text) > MOST_BLOCK_CHARACTERS:
+            blocks.append("[%s]" % ",".join(block))
+            block, length = [], 0
+        block.append(text)
+        length += len(text) + 1                 # (and a comma)
+    if block:
+        blocks.append("[%s]" % ",".join(block))
+    return blocks
 
 
 def write_credentials(folder, entries):

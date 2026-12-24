@@ -124,6 +124,7 @@ export function makeWorker(clock = () => new Date()) {
       if (event.cron === MONTHLY_CRON) {
         await startWorkflow(env.HOUSE_PRICES, "house-prices-" + marketToday(clock()));
         await startWorkflow(env.LOCAL_ECONOMY, "local-economy-" + marketToday(clock()));
+        await startWorkflow(env.DELISTED_STOCKS, "delisted-stocks-" + marketToday(clock()));
       } else {
         await startUpdate(env, "daily-" + marketToday(clock()));
         await startWorkflow(env.INSIDER_PURCHASES, "insider-purchases-" + marketToday(clock()));

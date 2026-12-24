@@ -1,7 +1,7 @@
 // The weekly and monthly prices of each stock, from Schwab: which stocks are behind, asking for them, and the statements that save the answers.
 // (splits.js uses the same to read a stock's whole prices again after it has split.)
 
-import { FREQUENCIES, TABLE_OF, YEARS_OF_PRICES } from "./config.js";
+import { FIRST_WEEK, FREQUENCIES, TABLE_OF, YEARS_OF_MONTHLY_PRICES } from "./config.js";
 import { dayOfMilliseconds, endOfPeriod, firstPeriod, lastWholePeriod, milliseconds } from "./dates.js";
 import { SignInError, schwabGet } from "./schwab.js";
 import { STOCKS_WHERE, inParallel, kindOfError, marketDataSymbol, pause } from "./shared.js";
@@ -48,7 +48,7 @@ async function askForPrices(token, frequency, ticker, first, last) {
 }
 
 /** The statements that save what Schwab said about one stock. A stock that has prices already gets only the periods it lacks, so that a week's run writes
- *  a row a stock, not a whole history (D1's free plan allows only 100,000 rows written a day). Prices older than the years kept are dropped. */
+ *  a row a stock, not a whole history (D1's free plan allows only 100,000 rows written a day). Prices older than those kept are dropped. */
 export function priceStatements(db, job, answer) {
   const { prices, asked } = TABLE_OF[job.frequency];
   const hadPrices = job.previous !== null && job.previousPeriods > 0;
@@ -106,7 +106,7 @@ export async function updatePrices(env, token, jobs) {
 /** The first and last periods of the prices that are kept, as of today. */
 export function periodsKept(frequency, today) {
   const last = lastWholePeriod(frequency, today);
-  return { first: firstPeriod(frequency, last, YEARS_OF_PRICES[frequency]), last };
+  return { first: frequency === "weekly" ? FIRST_WEEK : firstPeriod(frequency, last, YEARS_OF_MONTHLY_PRICES), last };
 }
 
 /** The stocks to ask for prices in this run: the weekly ones that are behind first, then the monthly ones, up to the room the run has. */

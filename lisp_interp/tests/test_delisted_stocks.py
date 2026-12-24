@@ -1,5 +1,5 @@
-"""delisted-stocks-update (lisp_delisted_stocks.py): the stocks that no longer trade, with FMP, the SEC and the database on Cloudflare made up -- no
-network."""
+"""The stocks that no longer trade (lisp_delisted_stocks.py), as the monthly job on Cloudflare finds them, with FMP, the SEC and the database made up --
+no network."""
 
 import datetime
 import os
@@ -8,7 +8,6 @@ import tempfile
 
 from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
 
-import lisp_cloud_database
 import lisp_delisted_stocks as delisted
 import lisp_sec
 import lisp_sec_filings
@@ -99,7 +98,7 @@ class TestTheExchangesNotice(unittest.TestCase):
         filings = [filing("25-NSE", day(2024, 6, 4))]
         for kind, raises in ((None, False), (lisp_core.NETWORK, True)):
             problem = mock.Mock(side_effect=lisp_core.lisp_error_of_kind("no such page", kind))
-            with mock.patch.object(lisp_sec_filings, "sec_download", problem):
+            with mock.patch.object(lisp_sec_filings, "sec_download", problem), mock.patch.object(delisted.time, "sleep"):
                 if raises:
                     self.assertRaises(lisp_core.LispError, delisted.notices_of, "creds", 1, filings, day(2018, 1, 1), "test")
                 else:
@@ -128,31 +127,42 @@ class TestTheCover(unittest.TestCase):
         self.assertEqual((found["2834"], found["2836"], found["28"]), ("Drug", "Biotechnology", "Drug"))
 
 
-class TestTheUpdate(LispTestCase):
+TODAY = day(2024, 7, 20)
+SCHEMA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "cloudflare", "schwab-updater", "schema.sql")
+
+
+class TestTheMonthlyJob(unittest.TestCase):
     """Four companies filed reports and aren't listed now: 1 was bought, 2 went bankrupt, 3 never traded on an exchange, and 5, which FMP has no
     profile of, was bought, as its SEC filings say (its ticker from its report's cover, and its industry from its SIC code, which is 1's). 4 is
     listed now."""
 
     def setUp(self):
-        super().setUp()
         self.profiles = {1: {"symbol": "ONE", "companyName": "ONE INC", "exchange": "NASDAQ", "isActivelyTrading": False, "industry": "Software"},
                          2: {"symbol": "TWO", "companyName": "TWO INC", "exchange": "NYSE", "isActivelyTrading": False, "industry": "Software"},
                          3: {"symbol": "THREE", "exchange": "OTC", "isActivelyTrading": False, "industry": "Software"}}
-        self.prices = {"ONE": [(day(2024, 1, 2), 10.0), (day(2024, 1, 5), 12.0)], "TWO": [(day(2024, 1, 2), 5.0), (day(2024, 1, 9), 4.0)]}
-        self.prices["FIVE"] = [(day(2020, 3, 2), 50.0)]
-        self.filings = {1: [day(2023, 11, 1)], 2: [day(2023, 11, 1)], 3: [day(2023, 11, 1)], 4: [day(2023, 11, 1)], 5: [day(2019, 11, 1)]}
+        self.prices = {"ONE": [(day(2024, 1, 2), 10.0), (day(2024, 1, 5), 12.0)], "TWO": [(day(2024, 1, 2), 5.0), (day(2024, 1, 9), 4.0)],
+                       "FIVE": [(day(2020, 3, 2), 50.0)]}
+        self.reports = {1: [day(2023, 11, 1)], 2: [day(2023, 11, 1)], 3: [day(2023, 11, 1)], 4: [day(2023, 11, 1)], 5: [day(2019, 11, 1)]}
         self.covers = {5: {"symbol": "FIVE", "companyName": "FIVE INC", "exchange": "NYSE", "sic": "7372", "isActivelyTrading": False}}
+        self.filings = {1: ("25-NSE", "2024-06-20", ""), 2: ("8-K", "2024-01-10", "1.03"), 5: ("8-K", "2020-03-05", "2.01,5.01")}
         self.asked_for_profiles = []
         self.price_ends = {}                        # {symbol: the last day its prices were asked for}
+        self.path = os.path.join(self.enterContext(tempfile.TemporaryDirectory()), "history.db")
+        self.database = sqlite3.connect(self.path)
+        self.addCleanup(self.database.close)
+        with open(SCHEMA) as schema:
+            self.database.executescript(schema.read())
+        self.database.executescript("""INSERT INTO ticker_industry VALUES ('NOW', 'Computer Software');
+                                       INSERT INTO stock_profiles (ticker, industry) VALUES ('NOW', 'Software');
+                                       INSERT INTO weekly_prices VALUES ('NOW', '2024-07-08', 7.0)""")
         fakes = ((delisted, "profile", lambda creds, cik, who: self.asked_for_profiles.append(cik) or self.profiles.get(cik)),
                  (delisted, "prices_of", self.prices_until),
                  (delisted, "submissions", self.submissions),
-                 (lisp_sec_filings, "sec_download", self.notice),
+                 (delisted, "sec_page", self.notice),
                  (delisted, "from_the_sec", lambda creds, cik, who: self.covers.get(cik)),
-                 (lisp_cloud_database, "database_from", lambda creds, who: "cloud"),
-                 (lisp_cloud_database, "run", lambda database, sql: [("Software", "Computer Software")] if "stock_profiles" in sql else [("NOW",)]),
+                 (delisted, "today", lambda: TODAY),
                  (lisp_sec, "sec_download", lambda url, creds, who: {"data": [[4, "NOW INC", "NOW", "NYSE"]]}),
-                 (lisp_sec, "report_filing_days", lambda creds, first, last, who: self.filings))
+                 (lisp_sec, "report_filing_days", lambda creds, first, last, who: self.reports))
         for target, name, fake in fakes:
             patcher = mock.patch.object(target, name, fake)
             patcher.start()
@@ -164,62 +174,103 @@ class TestTheUpdate(LispTestCase):
 
     def submissions(self, creds, cik, who):
         """The SEC's list of filings: 1 was bought, by its exchange's notice; 2's 8-K says it is bankrupt, and 5's that its control changed."""
-        form, filed, items = {1: ("25-NSE", "2024-06-20", ""), 2: ("8-K", "2024-01-10", "1.03"),
-                              5: ("8-K", "2020-03-05", "2.01,5.01")}.get(cik, ("8-K", "2024-01-10", ""))
+        form, filed, items = self.filings.get(cik, ("8-K", "2024-01-10", ""))
         return {"sic": "7372" if cik == 1 else "6022",
                 "filings": {"recent": {"form": [form], "filingDate": [filed], "items": [items], "accessionNumber": ["0001-24-000007"]}}}
 
-    def notice(self, url, creds, cache_hours, who):
+    def notice(self, url, creds, who):
         self.assertEqual(url, "https://www.sec.gov/Archives/edgar/data/1/000124000007/primary_doc.xml")
-        return (b"<descriptionClassSecurity>Common Stock</descriptionClassSecurity>"
-                b"<ruleProvision>17 CFR 240.12d2-2(a)(3)</ruleProvision>")
+        return ("<descriptionClassSecurity>Common Stock</descriptionClassSecurity>"
+                "<ruleProvision>17 CFR 240.12d2-2(a)(3)</ruleProvision>")
+
+    def run_job(self):
+        """A run of the job: its parts, saved as the Worker saves them (delisted-stocks.js). Returns {cik: note} of what it sent."""
+        self.asked_for_profiles.clear()
+        sent = {}
+        for part in delisted.new_parts("creds", self.path, "test"):
+            sent.update({cik: note for cik, note in part["asked"]})
+            marks = [(cik,) for cik, _ in part["asked"]]
+            self.database.executemany("DELETE FROM weekly_prices WHERE ticker IN (SELECT ticker FROM delisted_stocks WHERE cik = ?)", marks)
+            self.database.executemany("DELETE FROM delisted_stocks WHERE cik = ?", marks)
+            self.database.executemany("INSERT OR REPLACE INTO delisted_asked VALUES (?, ?)", part["asked"])
+            self.database.executemany("INSERT INTO delisted_stocks VALUES (%s)" % ",".join("?" * len(delisted.STOCK_COLUMNS)), part["stocks"])
+            self.database.executemany("INSERT OR REPLACE INTO weekly_prices VALUES (?, ?, ?)", part["prices"])
+            self.database.commit()
+        return sent
+
+    def rows(self, sql):
+        return self.database.execute(sql).fetchall()
+
+    def test_the_stocks_their_prices_and_how_they_ended(self):
+        notes = {1: "kept: bought", 2: "kept: bankrupt", 3: "not on an exchange: OTC", 5: "kept from the SEC: bought"}
+        self.assertEqual(self.run_job(), notes)
+        self.assertEqual(self.asked_for_profiles, [1, 2, 3, 5], "not the company listed now")
+        self.assertEqual(self.rows("SELECT ticker, cik, industry, fmp_industry, last_day, last_close, ended, value_at_end, sic FROM delisted_stocks ORDER BY cik"),
+                         [("ONE", 1, "Computer Software", "Software", "2024-01-05", 12.0, "bought", 12.0, "7372"),
+                          ("TWO", 2, "Computer Software", "Software", "2024-01-09", 4.0, "bankrupt", 0.0, "6022"),
+                          ("FIVE", 5, "Computer Software", "SIC 6022", "2020-03-02", 50.0, "bought", 50.0, "6022")])
+        self.assertEqual(self.rows("SELECT ticker, period, close FROM weekly_prices WHERE ticker != 'NOW' ORDER BY ticker, period"),
+                         [("FIVE", "2020-03-02", 50.0), ("ONE", "2024-01-01", 12.0), ("TWO", "2024-01-01", 5.0), ("TWO", "2024-01-08", 4.0)])
+
+    def test_another_month_asks_only_what_may_have_changed_and_sends_only_what_has(self):
+        self.profiles[3]["isActivelyTrading"] = True
+        self.run_job()
+        self.assertEqual(self.run_job(), {}, "nothing has changed")
+        self.assertEqual(self.asked_for_profiles, [1, 2, 3], "those that stopped in the last year, and the one that still traded; not 5")
+        self.profiles[3] = dict(self.profiles[3], isActivelyTrading=False, exchange="NYSE")          # it has stopped since
+        self.prices["THREE"], self.reports[3] = [(day(2024, 7, 1), 3.0)], [day(2024, 5, 1)]
+        self.filings[2] = ("8-K", "2024-07-10", "5.01")                                             # the bankrupt one was bought
+        self.assertEqual(self.run_job(), {2: "kept: bought", 3: "kept: other"})
+        self.assertEqual(self.rows("SELECT ticker, ended FROM delisted_stocks ORDER BY cik"),
+                         [("ONE", "bought"), ("TWO", "bought"), ("THREE", "other"), ("FIVE", "bought")])
+
+    def test_a_stock_found_before_goes_only_if_it_trades_after_all(self):
+        self.run_job()
+        self.profiles[1] = dict(self.profiles[1], isActivelyTrading=True)
+        self.prices["TWO"] = []                                                     # (FMP has lost them)
+        self.assertEqual(self.run_job(), {1: "it still trades"})
+        self.assertEqual(self.rows("SELECT ticker FROM delisted_stocks ORDER BY cik"), [("TWO",), ("FIVE",)])
+
+    def test_a_stock_with_no_profile_and_a_price_of_this_month_still_trades(self):
+        self.prices["FIVE"], self.reports[5] = [(day(2024, 7, 18), 50.0)], [day(2024, 5, 1)]
+        self.assertEqual(self.run_job()[5], "it still trades")
+
+    def test_a_ticker_that_another_stock_has_now(self):
+        self.database.executescript("""INSERT INTO ticker_industry VALUES ('ONE', 'Drug'), ('TWO', 'Drug');
+                                       INSERT INTO weekly_prices VALUES ('ONE', '2024-07-08', 99.0), ('TWO', '2024-01-08', 4.0)""")
+        self.database.commit()
+        sent = self.run_job()
+        self.assertEqual((sent[1], sent[2]), ("its ticker is a stock's of today", "kept: bankrupt"), "TWO has no price of the last month: it is the same stock")
 
     def test_prices_go_on_to_the_exchanges_notice(self):
         # 1's last report was on November 1, 2023, so its prices would have stopped on May 2, seven weeks before it was bought
         self.prices["ONE"].append((day(2024, 6, 18), 30.0))
-        with tempfile.TemporaryDirectory() as folder:
-            path = os.path.join(folder, "prices.db")
-            self.run_lisp('(delisted-stocks-update "creds" "%s")' % path)
-            connection = sqlite3.connect(path)
-            stock = connection.execute("SELECT last_day, ended, value_at_end FROM delisted_stocks WHERE ticker = 'ONE'").fetchone()
-            connection.close()
+        self.run_job()
         self.assertEqual(self.price_ends["ONE"], day(2024, 6, 20))
         self.assertEqual(self.price_ends["TWO"], day(2023, 11, 1) + delisted.PRICES_AFTER_LAST_REPORT)
-        self.assertEqual(stock, ("2024-06-18", "bought", 30.0))
+        self.assertEqual(self.rows("SELECT last_day, ended, value_at_end FROM delisted_stocks WHERE ticker = 'ONE'"), [("2024-06-18", "bought", 30.0)])
+
+    def failing_for(self, tickers):
+        """prices_of, but the network fails for these."""
+        def prices(creds, symbol, start, end, who):
+            if symbol in tickers:
+                raise lisp_core.lisp_error_of_kind("couldn't reach FMP", lisp_core.NETWORK)
+            return self.prices_until(creds, symbol, start, end, who)
+        return mock.patch.object(delisted, "prices_of", prices)
 
     def test_a_company_the_network_failed_for_is_looked_at_again(self):
-        failing = [True]
+        with self.failing_for({"TWO"}):
+            self.assertNotIn(2, self.run_job())
+        self.assertEqual(self.run_job(), {2: "kept: bankrupt"})
 
-        def prices(creds, symbol, start, end, who):
-            if symbol == "TWO" and failing[0]:
-                raise lisp_core.lisp_error_of_kind("couldn't reach FMP", lisp_core.NETWORK)
-            return self.prices.get(symbol, [])
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(delisted, "prices_of", prices):
-            path = os.path.join(folder, "prices.db")
-            self.run_lisp('(delisted-stocks-update "creds" "%s")' % path)
-            asked = lambda: dict(sqlite3.connect(path).execute("SELECT cik, note FROM delisted_asked").fetchall())
-            self.assertNotIn(2, asked())
-            failing[0] = False
-            self.run_lisp('(delisted-stocks-update "creds" "%s")' % path)
-            self.assertEqual(asked()[2], "kept: bankrupt")
+    def test_a_network_that_keeps_failing_stops_the_job(self):
+        with self.failing_for({"ONE", "TWO"}), mock.patch.object(delisted, "MOST_FAILURES_IN_A_ROW", 2):
+            self.assertRaisesRegex(lisp_core.LispError, "couldn't reach FMP", self.run_job)
 
-    def test_the_stocks_their_prices_and_how_they_ended(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = os.path.join(folder, "prices.db")
-            self.run_lisp('(define summary (delisted-stocks-update "creds" "%s"))' % path)
-            connection = sqlite3.connect(path)
-            stocks = connection.execute("SELECT ticker, cik, industry, last_day, last_close, ended, value_at_end FROM delisted_stocks ORDER BY cik").fetchall()
-            prices = connection.execute("SELECT ticker, period, close FROM weekly_prices ORDER BY ticker, period").fetchall()
-            asked = dict(connection.execute("SELECT cik, note FROM delisted_asked").fetchall())
-            connection.close()
-            self.assertEqual(stocks, [("ONE", 1, "Computer Software", "2024-01-05", 12.0, "bought", 12.0),
-                                      ("TWO", 2, "Computer Software", "2024-01-09", 4.0, "bankrupt", 0.0),
-                                      ("FIVE", 5, "Computer Software", "2020-03-02", 50.0, "bought", 50.0)])
-            self.assertEqual(prices, [("FIVE", "2020-03-02", 50.0), ("ONE", "2024-01-01", 12.0), ("TWO", "2024-01-01", 5.0), ("TWO", "2024-01-08", 4.0)])
-            self.assertEqual(asked, {1: "kept: bought", 2: "kept: bankrupt", 3: "not on an exchange: OTC", 5: "kept from the SEC: bought"})
-            self.assertEqual(self.asked_for_profiles, [1, 2, 3, 5], "not the company listed now")
-            self.run_lisp('(delisted-stocks-update "creds" "%s")' % path)
-            self.assertEqual(self.asked_for_profiles, [1, 2, 3, 5], "nor, on another run, those already looked at")
+    def test_a_part_has_no_more_companies_than_it_may(self):
+        with mock.patch.object(delisted, "COMPANIES_PER_PART", 3):
+            parts = list(delisted.new_parts("creds", self.path, "test"))
+        self.assertEqual([[cik for cik, _ in part["asked"]] for part in parts], [[1, 2, 3], [5]])
 
 
 if __name__ == "__main__":

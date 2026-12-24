@@ -117,6 +117,7 @@ from lisp_data_common import text_list
 from lisp_tables import table_from_tuples
 
 SCREENS_DATABASE_NAME = "screens"      # what the Worker's API calls the database of saved screens
+PAST_SCREENS_DATABASE_NAME = "past-screens"
 MILLION = 1e6
 QUARTERS_PER_YEAR = 4
 QUARTERS_READ = 9                       # the quarter it is now, and the two years before: each quarter and the same a year before
@@ -832,8 +833,17 @@ def screens_database(credentials_path):
     return lisp_cloud_database.LispCloudDatabase(market.url, market.key, SCREENS_DATABASE_NAME)
 
 
+def past_screens_database(credentials_path):
+    """(past-screens-database creds) -- the database on Cloudflare of the screens of days in the past: the first of each month from January 2019 to
+    December 2026, of companies of every size, as company-screen-as-of made them. A value to give where the path of a file of screens goes, as in
+    (company-screen-results (past-screens-database creds)). It is read-only."""
+    market = lisp_cloud_database.database_from(credentials_path, "past-screens-database")
+    return lisp_cloud_database.LispCloudDatabase(market.url, market.key, PAST_SCREENS_DATABASE_NAME)
+
+
 BUILTINS = {
     "company-screen": company_screen,
     "screens-database": screens_database,
+    "past-screens-database": past_screens_database,
     "rank-in-groups": rank_in_groups,
 }

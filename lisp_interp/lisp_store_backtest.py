@@ -27,6 +27,7 @@ import time
 import numpy
 
 import lisp_bank_backtest
+import lisp_cloud_database
 import lisp_company_screen
 import lisp_fmp
 import lisp_house_prices
@@ -41,7 +42,6 @@ from lisp_tables import table_from_tuples
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
 DEFAULT_PATH = os.path.join(DATA, "store_locations.db")
-DELISTED_PATH = os.path.join(DATA, "delisted_stocks.db")
 INDUSTRIES = ("Restaurants", "Specialty Retail", "Apparel - Retail", "Grocery Stores", "Department Stores", "Discount Stores", "Home Improvement",
               "Auto - Dealerships", "Gambling, Resorts & Casinos", "Medical - Care Facilities", "Education & Training Services", "Leisure",
               "Residential Construction", "Waste Management", "Rental & Leasing Services", "Travel Lodging", "Personal Products & Services",
@@ -86,11 +86,10 @@ def universe(credentials_path, who):
         cik = ciks.get(ticker.upper().replace(".", "-"))
         if cik and cik not in found:
             found[cik] = (ticker, name, industry, 0)
-    if os.path.exists(DELISTED_PATH):
-        dead = sqlite3.connect(DELISTED_PATH).execute(
-            "SELECT ticker, cik, name, fmp_industry FROM delisted_stocks WHERE fmp_industry IN (%s)" % marks, INDUSTRIES)
-        for ticker, cik, name, industry in dead:
-            found.setdefault(cik, (ticker, name, industry, 1))
+    dead = rows_of(lisp_cloud_database.database_from(credentials_path, who), who,
+                   "SELECT ticker, cik, name, fmp_industry FROM delisted_stocks WHERE fmp_industry IN (%s)" % marks, INDUSTRIES)
+    for ticker, cik, name, industry in dead:
+        found.setdefault(cik, (ticker, name, industry, 1))
     return found
 
 
@@ -222,9 +221,9 @@ def fundamentals(credentials_path, cik, who):
 
 
 def closes_by_date(credentials_path, ticker, delisted, who):
-    """{date: close} of a stock's prices: the dead stocks' saved weekly closes, or FMP's daily ones ({} if there are none)."""
+    """{date: close} of a stock's prices: the dead stocks' weekly closes on Cloudflare, or FMP's daily ones ({} if there are none)."""
     if delisted:
-        rows = sqlite3.connect(DELISTED_PATH).execute("SELECT period, close FROM weekly_prices WHERE ticker = ?", [ticker])
+        rows = rows_of(lisp_cloud_database.database_from(credentials_path, who), who, "SELECT period, close FROM weekly_prices WHERE ticker = ?", [ticker])
         return {datetime.date.fromisoformat(period): close for period, close in rows if close}
     try:
         records = lisp_fmp.fmp_list(credentials_path, "/stable/historical-price-eod/light",

@@ -72,3 +72,8 @@ export class ScreenContainer extends JobContainer {
 export class InsiderPurchasesContainer extends JobContainer {
   program = "insider_purchases_job.py";
 }
+
+/** Looks for the stocks that no longer trade (delisted-stocks.js). */
+export class DelistedStocksContainer extends JobContainer {
+  program = "delisted_stocks_job.py";
+}

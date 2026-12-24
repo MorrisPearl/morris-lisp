@@ -7,8 +7,9 @@ const HTTP_TOO_MANY_REQUESTS = 429;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_SERVER_ERROR = 500;
 
-// The stocks Schwab is asked about: those in ticker_industry, but for the Canadian ones.
-export const STOCKS_WHERE = "t.ticker NOT LIKE '%.TO'";
+// The stocks Schwab is asked about: those in ticker_industry, but for the Canadian ones, and those that no longer trade (delisted-stocks.js), whose prices
+// are FMP's.
+export const STOCKS_WHERE = "t.ticker NOT LIKE '%.TO' AND t.ticker NOT IN (SELECT ticker FROM delisted_stocks)";
 
 /** A stock with classes of shares is BRK.B in our tables, but BRK/B in Schwab's market data. */
 export function marketDataSymbol(symbol) {

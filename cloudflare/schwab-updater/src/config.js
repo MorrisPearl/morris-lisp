@@ -16,8 +16,10 @@ export const SECONDS_BETWEEN_CALLS = 0.6;
 export const CONCURRENT_CALLS = 4;          // how many requests to Schwab are in the air at once
 export const DIVIDEND_BATCH = 400;          // how many stocks one request for dividends asks about
 
-// How many whole years of prices to keep, by how often the prices are.
-export const YEARS_OF_PRICES = { weekly: 3, monthly: 2 };
+// The prices that are kept: the weekly ones from the week of FIRST_WEEK on, and the monthly ones of some years. (The screens of days in the past, and what is
+// tested on them, begin in January 2019: lisp_company_screen_history.py.)
+export const FIRST_WEEK = "2018-12-03";
+export const YEARS_OF_MONTHLY_PRICES = 2;
 export const FREQUENCIES = ["weekly", "monthly"];
 
 // Splits (splits.js). Each day FMP is asked for the splits of this many days back, so that days the updater missed are made up; FMP's plan goes back 91.
@@ -87,6 +89,11 @@ export const CONTAINER_IDLE_MINUTES = 20;              // a container that nobod
 export const INSIDER_TRIES = 2;                        // containers started in a day, if the first does not finish
 export const INSIDER_LOOKS = 240;                      // how many times a container is asked how far it is, this long apart: 2 hours, for the first fill
 export const INSIDER_WAIT = "30 seconds";
+
+// The stocks that no longer trade (delisted-stocks.js), looked for once a month in a container.
+export const DELISTED_TRIES = 2;                       // containers started in a month, if the first does not finish
+export const DELISTED_LOOKS = 360;                     // how many times a container is asked how far it is, this long apart: 3 hours, for a first fill
+export const DELISTED_WAIT = "30 seconds";
 
 // The month's company-screen (company-screen.js), made in a container.
 export const SCREEN_TRIES = 2;                         // containers started in a day, if the first does not finish

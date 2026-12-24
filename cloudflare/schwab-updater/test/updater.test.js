@@ -8,7 +8,7 @@ import { makeWorker } from "../src/index.js";
 import { decrypt, encrypt, signInStatus } from "../src/schwab.js";
 import { isLoggedIn, loginCookie, passwordIsRight } from "../src/session.js";
 import { runDay } from "../src/daily.js";
-import { FMP_CYCLE_DAYS } from "../src/config.js";
+import { FIRST_WEEK, FMP_CYCLE_DAYS } from "../src/config.js";
 import { ASKED_OF_EACH_STOCK, createTableSql, fmpSymbol, ratingCounts, runFmpBatch } from "../src/fmp.js";
 import { runBatch, summary } from "../src/updates.js";
 import { FMP_KEY, fakeD1, fakeMarket, fakeSchwab } from "./fakes.js";
@@ -214,9 +214,9 @@ describe("the updates", () => {
     assert.equal(db.sqlite.prepare("SELECT MIN(last_period) AS m, MAX(last_period) AS x FROM weekly_prices_asked").get().x, "2026-11-23");
     assert.equal(db.sqlite.prepare("SELECT MIN(last_period) AS m FROM monthly_prices_asked").get().m, "2026-11-01");
     const weekly = db.sqlite.prepare("SELECT MIN(period) AS first, MAX(period) AS last, COUNT(*) AS n FROM weekly_prices WHERE ticker = 'T01'").get();
-    assert.equal(weekly.first, "2023-11-20");
+    assert.equal(weekly.first, FIRST_WEEK);
     assert.equal(weekly.last, "2026-11-23");
-    assert.equal(weekly.n, 158);                                          // (the same as the Mac's database has for each stock)
+    assert.equal(weekly.n, 417);
     assert.equal(count("SELECT COUNT(*) AS n FROM monthly_prices WHERE ticker = 'T01'"), 25);
 
     // each stock's return over the year that ends on the last day of the last whole week: the Mac's formula, Schwab's market cap and dividend
@@ -255,7 +255,7 @@ describe("the updates", () => {
     const kinds = Object.fromEntries(status.coverage.map((kind) => [kind.key, kind]));
     const direct = db.sqlite.prepare("SELECT MIN(period) AS first, MAX(period) AS last, COUNT(*) AS rows FROM weekly_prices").get();
     assert.deepEqual({ first: kinds.weekly.first, last: kinds.weekly.last, rows: kinds.weekly.rows }, { ...direct });
-    assert.equal(kinds.weekly.first, "2023-11-20");
+    assert.equal(kinds.weekly.first, FIRST_WEEK);
     assert.equal(kinds.weekly.last, "2026-11-23");
     assert.equal(kinds.monthly.last, "2026-11-01");
     assert.equal(kinds.returns.last, "2026-11-27");
@@ -267,7 +267,7 @@ describe("the updates", () => {
 
     const page = await (await worker.fetch(new Request("https://updater.example/", { headers: { Cookie: cookie } }), env)).text();
     assert.match(page, /<th>Earliest<\/th><th>Latest<\/th>/);
-    assert.match(page, /<td>Weekly prices<\/td><td>2023-11-20<\/td><td>2026-11-29<\/td><td class="number">[\d,]+<\/td>/);
+    assert.match(page, /<td>Weekly prices<\/td><td>2018-12-03<\/td><td>2026-11-29<\/td><td class="number">[\d,]+<\/td>/);
     assert.match(page, /<td>TBA prices \(FINRA\)<\/td><td>none<\/td><td>none<\/td>/);
     assert.match(page, /up to date \(whole weeks only; the one starting 2026-11-30 is not over\)/);
     assert.match(page, /asked for on 2026-12-05/);
@@ -301,6 +301,15 @@ describe("the updates", () => {
     assert.equal(count("SELECT COUNT(*) AS n FROM stock_returns WHERE year_end = '2026-12-06'"), 5);
   });
 
+  test("Schwab isn't asked about a stock that no longer trades, and its prices stay", async () => {
+    db.sqlite.exec(`INSERT INTO delisted_stocks (ticker, cik) VALUES ('T01', 1); INSERT INTO weekly_prices VALUES ('T01', '2024-01-01', 12)`);
+    await signIn();
+    await runUntilDone(SATURDAY);
+    assert.deepEqual(db.sqlite.prepare("SELECT period, close FROM weekly_prices WHERE ticker = 'T01'").all().map((row) => ({ ...row })),
+                     [{ period: "2024-01-01", close: 12 }]);
+    assert.equal(count("SELECT COUNT(*) AS n FROM weekly_prices_asked WHERE ticker = 'T01'"), 0);
+  });
+
   test("a week later only the new week is written", async () => {
     await signIn();
     await runUntilDone(SATURDAY);
@@ -314,7 +323,9 @@ describe("the updates", () => {
       if (entry.sql.includes("weekly_prices")) assert.equal(JSON.parse(entry.params[1]).length, 1, "only the new week");
     }
     const weekly = db.sqlite.prepare("SELECT MIN(period) AS first, MAX(period) AS last, COUNT(*) AS n FROM weekly_prices WHERE ticker = 'T01'").get();
-    assert.deepEqual({ ...weekly }, { first: "2023-11-27", last: "2026-11-30", n: 158 });     // (the oldest week dropped, the new one added)
+    assert.deepEqual({ ...weekly }, { first: FIRST_WEEK, last: "2026-11-30", n: 418 });
+    const monthly = db.sqlite.prepare("SELECT MIN(period) AS first FROM monthly_prices WHERE ticker = 'T01'").get();
+    assert.equal(monthly.first, "2024-11-01", "two years of months");
     assert.equal(db.sqlite.prepare("SELECT last_seen FROM stock_dividend_history WHERE ticker = 'T01'").get().last_seen, "2026-12-12");
   });
 

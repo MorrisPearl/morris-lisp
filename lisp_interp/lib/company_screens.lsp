@@ -13,8 +13,8 @@
 ;   (define results (company-screen-results screens))         ; how the candidates of each saved screen did by the next one
 ;   (show-company-screen-results results)
 ;
-;   (company-screen-backtest creds "past.db")                ; screens as they would have been on the first of each month since
-;   (show-company-screen-results (add-benchmark-returns (company-screen-results "past.db") creds "SPY"))   ; January 2025
+;   (define past (past-screens-database creds))              ; screens as they would have been on the first of each month since
+;   (show-company-screen-results (add-benchmark-returns (company-screen-results past) creds "SPY"))        ; January 2019
 ;
 ; A rule for choosing can look good because it was fitted to the past. The saved screens are the honest test: each has
 ; only what was known on its day, so nothing that happened later can have crept into the choice.
@@ -95,7 +95,8 @@ just the candidates: the rest are what they are compared with."
   (saved-company-screens path))
 
 (define (saved-company-screens path)
-  "The days of the screens saved in the file at path (or on Cloudflare: (screens-database creds)), oldest first, and how many stocks each has: a table of day and stocks."
+  "The days of the screens saved in the file at path (or on Cloudflare: (screens-database creds) or (past-screens-database creds)), oldest
+first, and how many stocks each has: a table of day and stocks."
   (with-sqlite (conn path)
     (let ((names (vector->list (table-column
                    (sqlite-query conn "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ? ORDER BY name" '() '()
@@ -109,8 +110,8 @@ just the candidates: the rest are what they are compared with."
         '("day" "stocks")))))
 
 (define (saved-company-screen path day)
-  "The screen saved on the day (a date, or YYYY-MM-DD text) in the file at path (or on Cloudflare: (screens-database creds)): a table,
-as company-screen made it."
+  "The screen saved on the day (a date, or YYYY-MM-DD text) in the file at path (or on Cloudflare: (screens-database creds) or
+(past-screens-database creds)): a table, as company-screen made it."
   (with-sqlite (conn path)
     (sqlite-query conn (string-append "SELECT * FROM \"" company-screens--prefix (company-screens--day-text day) "\""))))
 
@@ -123,8 +124,8 @@ as company-screen made it."
 ; of a day in the past (company-screen-as-of, which has the column "stopped trading") has prices that allow for splits already,
 ; and its market values are worked out from them, so there the price alone is right. Every stock chosen counts the same.
 ;
-; A stock that stopped trading in between isn't in the next screen. A screen of a day in the past (company-screen-as-of, given
-; delisted-stocks-update's table) says what became of it: its return is what a holder got for a share ("value when it stopped":
+; A stock that stopped trading in between isn't in the next screen. A screen of a day in the past (company-screen-as-of, with
+; the database on Cloudflare, which has those stocks) says what became of it: its return is what a holder got for a share ("value when it stopped":
 ; nothing if it went bankrupt, its last price if it was bought, 70% of it otherwise), and its dividends to its last day.
 
 (define company-screens--split-factor 1.3)       ; the number of shares changes by more than this only in a split (or a merger)
@@ -178,12 +179,11 @@ percent, with those that stopped trading in between (company-screens--ended-retu
          (count (table-row-count known)))
     (list (if (= count 0) nan (vector-mean (table-column known "return %"))) count)))
 
-(define (company-screens--one-period path from to choose among)
-  "A row of company-screen-results: how the stocks chosen from the screen saved on one day had done by the next."
-  (let* ((before (saved-company-screen path from))
-         (compared (among before))
+(define (company-screens--one-period before after from to choose among)
+  "A row of company-screen-results: how the stocks chosen from the screen before, saved on the day from, had done by the next, after."
+  (let* ((compared (among before))
          (chosen (choose before))
-         (returns (company-screens--returns before (saved-company-screen path to) from to))
+         (returns (company-screens--returns before after from to))
          (ours (company-screens--average-return returns (table-column chosen "ticker")))
          (everyones (company-screens--average-return returns (table-column compared "ticker"))))
     (list from to (table-row-count chosen) (- (table-row-count chosen) (second ours))
@@ -203,9 +203,11 @@ to compare with instead of every stock, such as the companies over $1 billion."
     (when (< (length days) 2)
       (error "company-screen-results: there must be two saved screens or more, to see how the stocks of one had done by the next;"
              path "has" (length days)))
-    (table-from-rows (map (lambda (from to) (company-screens--one-period path from to choose among))
-                          (reverse (cdr (reverse days))) (cdr days))
-                     company-screen-results-columns)))
+    (let loop ((from (first days)) (before (saved-company-screen path (first days))) (later (cdr days)) (rows '()))
+      (if (null? later)
+          (table-from-rows (reverse rows) company-screen-results-columns)
+          (let* ((to (first later)) (after (saved-company-screen path to)))
+            (loop to after (cdr later) (cons (company-screens--one-period before after from to choose among) rows)))))))
 
 (define (company-screens--compound returns)
   "What returns in percent, one after another, come to, in percent."
@@ -256,11 +258,12 @@ to compare with instead of every stock, such as the companies over $1 billion."
 ; Screens of days in the past
 ; ---------------------------------------------------------------------------
 ; company-screen-as-of makes the screen of a day in the past from what was known then (see lisp_company_screen_history.py for what
-; it can't know, and for its survivors: companies that failed or were bought since aren't in it). Saved a month apart, such
-; screens are tested by company-screen-results as saved screens are.
+; it can't know). Those of the first of each month from January 2019 to December 2026 are on Cloudflare, (past-screens-database
+; creds), and company-screen-results tests them as it does saved screens. company-screen-backtest makes others, in a file: with a
+; change to company-screen, say. (cloudflare/schwab-updater/load-past-screens.py puts a file's on Cloudflare, in place of those.)
 
-(define company-screens--backtest-start (date 2025 1 1))       ; the first first-of-a-month with a year of the database's weekly prices before it
-(define company-screens--backtest-least-market-cap 300e6)
+(define company-screens--backtest-start (date 2020 1 1))       ; the first first-of-a-month with a year of the database's weekly prices before it
+(define company-screens--backtest-least-market-cap 0)
 
 (define (company-screens--months-from start end months)
   "The first days of every months-th month from start's month to end (inclusive), oldest first."
@@ -275,8 +278,9 @@ to compare with instead of every stock, such as the companies over $1 billion."
   "Make the screen of the first day of every months-th month from from to to, as it would have been then (company-screen-as-of),
 and save each in the SQLite file at path; a day already saved there is skipped, so a run that was stopped carries on. Returns the
 days saved (saved-company-screens); then company-screen-results shows how a choice from them would have done. The first time it
-takes some minutes a screen, and about 15 more for the dividends; much less on another run the same day. :database is the one with
-the weekly prices (the one on Cloudflare, unless you say), which must go back a year before from, for momentum."
+takes some minutes a screen, and about 45 more for the splits and dividends; much less on another run the same day. :database is the
+one with the weekly prices (the one on Cloudflare, unless you say), which must go back a year before from, for momentum. Make all the
+screens you mean to compare in one go: the prices in each are on the footing of the shares of the day it was made."
   (let ((saved (vector->list (vector-map date->string (table-column (saved-company-screens path) "day")))))
     (dolist (day (filter (lambda (day) (< day (today))) (company-screens--months-from from to months)))
       (unless (member (date->string day) saved)

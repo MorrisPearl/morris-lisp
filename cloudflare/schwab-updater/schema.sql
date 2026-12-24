@@ -8,6 +8,12 @@ CREATE TABLE IF NOT EXISTS weekly_prices_asked (ticker TEXT PRIMARY KEY, last_pe
 CREATE TABLE IF NOT EXISTS monthly_prices (ticker TEXT, period TEXT, close REAL, PRIMARY KEY (ticker, period));
 CREATE TABLE IF NOT EXISTS monthly_prices_asked (ticker TEXT PRIMARY KEY, last_period TEXT, periods INTEGER, note TEXT);
 
+-- The stocks that no longer trade, whose weekly prices are in weekly_prices too: what they were, their last day, how they ended and what a holder then had; and
+-- each company that was looked at, by its SEC number, and what became of it (src/delisted-stocks.js; lisp_interp/lisp_delisted_stocks.py says how they are found).
+CREATE TABLE IF NOT EXISTS delisted_stocks (ticker TEXT PRIMARY KEY, cik INTEGER, name TEXT, industry TEXT, fmp_industry TEXT, last_day TEXT,
+                                            last_close REAL, ended TEXT, value_at_end REAL, sic TEXT);
+CREATE TABLE IF NOT EXISTS delisted_asked (cik INTEGER PRIMARY KEY, note TEXT);
+
 CREATE TABLE IF NOT EXISTS stock_dividends (ticker TEXT PRIMARY KEY, annual_dividend REAL, payments_per_year INTEGER, ex_date TEXT);
 CREATE TABLE IF NOT EXISTS stock_dividend_history (ticker TEXT, ex_date TEXT, payment REAL, annual_dividend REAL, payments_per_year INTEGER,
                                                    first_seen TEXT, last_seen TEXT, PRIMARY KEY (ticker, ex_date));

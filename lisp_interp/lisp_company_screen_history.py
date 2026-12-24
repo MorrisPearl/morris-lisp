@@ -9,7 +9,7 @@ The table has company-screen's columns, worked out only from what was known on t
       report the company filed after it ended, as EDGAR's index of filings has it. For a company not in the index, from a week after the
       deadline: 45 days after a quarter, 90 after a year (lisp_company_screen.AsOf). (The SEC's frames have each figure as it was last
       filed, so a figure restated since then is the new one.)
-  The price: the close of the last week that ended before the day, from the database's weekly prices (which go back three years).
+  The price: the close of the last week that ended before the day, from the database's weekly prices (which go back to December 2018).
   The market value: today's, moved by the price since the day, and by the change in the number of shares (the SEC's diluted shares of the
       latest quarter known on the day, against the latest now, allowing for the splits since, as Financial Modeling Prep lists them: only
       those after the filing that the SEC has the count from, since a count filed after a split allows for it already). A company with more than 4 times
@@ -20,7 +20,7 @@ The table has company-screen's columns, worked out only from what was known on t
       one worth less than a twentieth of its stockholders' equity (another mistake, nearly always). If FMP can't say what splits there were, a
       change of more than a third is taken for a split, and not counted.
   Splits Schwab missed: when a week's move is about what a split FMP lists would make it, the prices before it are put on the footing of
-      the shares after it, as the updater on Cloudflare does for the last three years.
+      the shares after it, as the updater on Cloudflare does for the splits it has seen (since September 2026).
   Momentum and volatility: as company-screen has them, from the prices up to the day.
   The dividend yield: the dividends of the year before the day (Financial Modeling Prep's, adjusted for splits), over the price.
 
@@ -30,8 +30,8 @@ gross margin, the current ratio and beta (Schwab's, of today), and the income ch
 The prices are on the footing of today's shares, so that they can be compared with those of other days. What a share sold for on the day is in one more
 column, "price as it traded": a stock that has done a reverse split since sold for much less than its "price".
 
-The stocks that no longer trade: if the database has the table delisted_stocks (delisted-stocks-update, in lisp_delisted_stocks.py, makes it,
-with their weekly prices), each of them that still traded on the day is in the table too, valued at the SEC's shares then times the price, and
+The stocks that no longer trade: if the database has the table delisted_stocks (the one on Cloudflare has: see lisp_delisted_stocks.py), with their
+weekly prices, each of them that still traded on the day is in the table too, valued at the SEC's shares then times the price, and
 three columns say what became of it: "stopped trading" (its last day), "how it ended" ("bankrupt", "bought", "renamed" or "other"), and "value when it
 stopped" (what a holder got for a share). They are hindsight, for company-screen-results to count its return, and not for choosing. Without
 the table, only today's stocks are in it: their returns are of the survivors, better than anyone could have had.
@@ -277,7 +277,7 @@ def company_screen_as_of(credentials_path, day, *options):
     """(company-screen-as-of creds date [:least-market-cap 0 :dividends #t :database path]) -- the table company-screen would have made on a day
     in the past, from what was known then (see lisp_company_screen_history.py): the SEC's figures of the periods whose reports had been filed
     before it (by EDGAR's index of filings; a week after the deadline, for a company not in it), the close of the week before it, and momentum and volatility to then; with the stocks that no longer trade, if the database has
-    them (delisted-stocks-update), and three columns of how each ended, which are hindsight, for company-screen-results; and empty columns for what can't be known (analysts, the volume, and Schwab's ratios and income check). The
+    them (the one on Cloudflare has), and three columns of how each ended, which are hindsight, for company-screen-results; and empty columns for what can't be known (analysts, the volume, and Schwab's ratios and income check). The
     momentum needs a year of the database's weekly prices before the day. :least-market-cap is in dollars, of the day; :dividends #f leaves out
     the dividend yields, which take a request to Financial Modeling Prep for each stock (kept for a day). You need to be signed in to Schwab."""
     who = "company-screen-as-of"
@@ -300,6 +300,8 @@ def company_screen_as_of(credentials_path, day, *options):
 
     companies = []
     for ticker, fundamental in now.fundamentals.items():
+        if ticker in now.delisted:
+            continue                                # (below)
         price_then = close_before(now.closes.get(ticker, {}), day)
         price_now, value_now = now.price_now(ticker), screen.positive(fundamental.get("marketCap"))
         if price_then is None or price_now is None or value_now is None or not now.fits_the_range(ticker) or wild(closes_then[ticker], day):

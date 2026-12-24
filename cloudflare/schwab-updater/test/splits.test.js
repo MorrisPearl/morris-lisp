@@ -17,7 +17,7 @@ const DAY_AFTER = "2026-12-08";
 const TWO_DAYS_AFTER = "2026-12-09";
 const A_WEEK_AFTER = "2026-12-14";
 const WEEK_BEFORE_SPLIT = "2026-11-30";
-const WEEKS_KEPT = 158;
+const WEEKS_KEPT = 418;            // (from the week of 2018-12-03, FIRST_WEEK)
 const MONTHS_KEPT = 25;
 
 let db;

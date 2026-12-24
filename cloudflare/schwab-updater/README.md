@@ -1,6 +1,6 @@
 # Schwab updater
 
-A small Cloudflare Worker with six jobs:
+A small Cloudflare Worker with seven jobs:
 
 1. **A page you sign in from, anywhere.** Open it, enter its password, click *Sign in to Schwab*, and sign in on Schwab's own page. The Worker keeps the
    tokens (encrypted) in the database. A Schwab sign-in lasts 7 days, so do this at least once a week. (Or sign in on the Mac, with `(schwab-login creds)`:
@@ -19,6 +19,7 @@ A small Cloudflare Worker with six jobs:
 4. **The Schwab sign-in, for the Lisp programs** (`/schwab/token`, below), with another key, so that the Mac and the Worker have one sign-in between them.
 5. **The company-screen of each month** (below): the table of every company, made in a container, and kept.
 6. **The purchases of companies' insiders** (below): the shares that officers, directors and large owners have bought, brought up to date every morning.
+7. **The stocks that no longer trade** (below): their prices, and how each ended, brought up to date every month.
 
 It does not touch accounts, positions or orders itself: it asks only for `/marketdata/v1/pricehistory` and `/marketdata/v1/instruments`. But the sign-in it
 keeps, and the tokens it gives the Lisp programs, can: see "The Schwab sign-in, shared with the Mac".
@@ -107,9 +108,53 @@ npx wrangler workflows trigger schwab-updater-company-screen '{"again": true}'
 The Workers Paid plan includes 25 GB-hours of containers a month, far more than this uses. The database was made with
 `wrangler d1 create company-screens` and `wrangler d1 execute company-screens --remote --file=screens-schema.sql`; its id is in `wrangler.toml`.
 
+## The screens of days in the past
+
+Another D1 database, `past-screens` (`past-screens-schema.sql`), has the company-screen as it would have been on the first of each month from January 2019 to
+December 2026, 96 tables such as `screen 2019-01-01`, made by `company-screen-as-of` (`lisp_interp/lisp_company_screen_history.py`) from what was known then. The
+API serves it to a query whose body has `"database": "past-screens"`; `(past-screens-database creds)` in Lisp is that database.
+
+**No job adds to it.** The prices in every screen, and what became of each stock since, are as of the day the screens were made, so screens made in different
+months don't fit together. The months from December 2026 on are in `company-screens` (above). To make them all again, after a change to `company-screen-as-of`
+(it takes hours, and about 1.3 GB of memory), in Lisp and then here:
+
+```lisp
+(company-screen-backtest creds "past.db" :from (date 2019 1 1))
+```
+
+```bash
+python3 load-past-screens.py past.db
+```
+
+## The stocks that no longer trade
+
+A test of a way of choosing stocks needs the ones that failed or were bought since. The database `finance` has them in two tables:
+
+| Table | What |
+|---|---|
+| `delisted_stocks` | a row for each stock of the New York Stock Exchange, Nasdaq or the American Stock Exchange that has stopped trading since 2018: ticker, the company's number at the SEC (`cik`), name, industry, last day, last close, how it ended (`bankrupt`, `bought`, `renamed` or `other`), and what a share was worth then |
+| `delisted_asked` | every company that was looked at, and what was found: `kept: bought`, `it still trades`, `not on an exchange: OTC` |
+
+Their weekly prices are in `weekly_prices` with the others. The updater never asks Schwab about these stocks (`STOCKS_WHERE` in `src/shared.js`): Schwab has no
+prices for a stock some weeks after it stops, and the update would delete those that are here.
+
+The Workflow `schwab-updater-delisted-stocks` (`src/delisted-stocks.js`) looks for more at 12:00 UTC on the 20th of each month. It starts a container, which runs
+`container-jobs/delisted_stocks_job.py`: that finds, with `lisp_interp/lisp_delisted_stocks.py`, the companies that have filed reports with the SEC and aren't in
+its list of those that trade, and asks Financial Modeling Prep and the SEC's filings what became of each. It looks at a company never looked at; at one that still
+traded, or whose ticker was in use, the last time; and again at one that stopped in the last year, since later filings tell better how it ended. The Workflow saves the
+answers in parts as they come, so a run that stops halfway has kept what it had. The container is given what the insiders' job is.
+
+To run it at once:
+
+```bash
+npx wrangler workflows trigger schwab-updater-delisted-stocks
+```
+
+The first 1,726 stocks were loaded from a computer, on December 24, 2026.
+
 ## The purchases of companies' insiders
 
-A sixth D1 database, `insider-purchases` (`insiders-schema.sql`), has every purchase in the open market that an officer, a director or an owner of a tenth of a
+The D1 database `insider-purchases` (`insiders-schema.sql`), has every purchase in the open market that an officer, a director or an owner of a tenth of a
 company has reported to the SEC since 2016: about 340,000, and some 230 MB. The API serves it to a query whose body has `"database": "insiders"`;
 `(insiders-database creds)` in Lisp is that database, and `insider-screen` reads it.
 
@@ -208,10 +253,10 @@ stock never asked about is asked the day it is seen: the first time, that is all
 history, about 300 KB for the largest companies, so a cycle reads about 150 MB of FMP's monthly 20 GB. It needs no Schwab sign-in, and runs after
 the stocks even when the sign-in has run out. The tables are made the first time it runs.
 
-After a gap (a week without signing in), the next update catches up: the prices of the missed weeks come with the request for the stock's last three
-years. The dividends are a picture of the day they are asked for, so a missed day's picture cannot be made later.
+After a gap (a week without signing in), the next update catches up: the prices of the missed weeks come with the request for the stock's prices since
+December 2018. The dividends are a picture of the day they are asked for, so a missed day's picture cannot be made later.
 
-A stock that already has prices gets only the periods it lacks (about one row), not its whole three years again. (`stock-prices-update`, in Lisp, replaces all of it.) The
+A stock that already has prices gets only the periods it lacks (about one row), not all its weeks again. (`stock-prices-update`, in Lisp, replaces all of it.) The
 result is the same unless Schwab revises old prices, which it does when a stock splits:
 
 **Splits.** When a stock splits 3 for 1, Schwab divides all its earlier prices by 3. The prices already in the database would stay as they were, beside new
@@ -221,7 +266,7 @@ ones a third as high, so a stock that split has its whole weekly and monthly pri
    back 91 days). Those of our stocks that are new go in the table `stock_splits`: `ticker`, `date`, `numerator`, `denominator` (1 and 20 for a reverse
    split, 1 for 20), `asked`, `settled`, `result`. FMP's `BRK-B` is our `BRK.B` or `BRKB`. It stops at yesterday because early on the day of a split
    Schwab may not have changed its prices yet.
-2. Schwab is asked for the three years of weeks and two of months of each stock with a split that is not settled, and the stock's rows are replaced, all at
+2. Schwab is asked for all the weeks and the two years of months of each stock with a split that is not settled, and the stock's rows are replaced, all at
    once. If Schwab has no prices for the stock, the old rows are kept.
 3. The split is settled, and not handled again, if Schwab's old prices have changed by it (the oldest week's price is compared with the one we had). If
    they have not, Schwab may be late, and is asked again each day until 7 days after the split.
@@ -294,9 +339,9 @@ wrangler secret put ADMIN_PASSWORD
 | `SCHWAB_CLIENT_ID`, `SCHWAB_CLIENT_SECRET` | signing in to Schwab | `Schwab_Client_ID`, `Schwab_Client_Secret` |
 | `FINRA_CLIENT_ID`, `FINRA_CLIENT_SECRET` | the TBA prices | `finra_client_id`, `finra_client_secret` |
 | `FRED_API_KEY` | Freddie Mac's mortgage rates | `fred_api_key` |
-| `FMP_API_KEY` | what Financial Modeling Prep (a paid plan) says of each stock, the splits, and which forms have insiders' purchases | `fmp_api_key` |
+| `FMP_API_KEY` | what Financial Modeling Prep (a paid plan) says of each stock, the splits, which forms have insiders' purchases, and the stocks that no longer trade | `fmp_api_key` |
 | `BLS_API_KEY` | unemployment by state and county | `bureau_of_labor_statistics_api_key` |
-| `SEC_USER_AGENT` | the month's company-screen and the insiders' purchases: the name and address the SEC wants with every request | `sec_user_agent` |
+| `SEC_USER_AGENT` | the month's company-screen, the insiders' purchases and the stocks that no longer trade: the name and address the SEC wants with every request | `sec_user_agent` |
 | `WORKER_URL` | the same: this Worker's own address, where the container reads the database (written by `set-database-key.sh`, below) | `financial_database_url` |
 
 A source whose secrets are not set is skipped, and the log says which.
@@ -376,6 +421,10 @@ the Worker on a port of this computer, from a SQLite file, and the Lisp interpre
 | `src/market.js`, `src/sources/` | FINRA, the Treasury, the New York Fed, FRED, and the current coupons |
 | `src/house-prices.js` | the monthly load of Zillow's house prices |
 | `src/local-economy.js`, `load-local-economy.py` | the monthly load of the BLS's jobs and unemployment, and the load of their history |
+| `src/company-screen.js`, `src/insider-purchases.js`, `src/delisted-stocks.js` | the three jobs whose work is Python, in a container: starting it, and saving what it found |
+| `src/containers.js`, `src/container-job.js` | the containers, and what those jobs share |
+| `container-jobs/` | the Python that runs in the containers, which uses the Lisp interpreter's own modules |
+| `past-screens-schema.sql`, `load-past-screens.py` | the database of the screens of days in the past, and the load of it from a file |
 | `src/coverage.js` | what the database has of each kind of data: earliest day, latest day, rows |
 | `src/returns.js` | each stock's return over a year, with its market cap and dividend |
 | `src/api.js`, `src/readonly.js` | the read-only API, and the check that a statement only reads |
@@ -389,5 +438,5 @@ the Worker on a port of this computer, from a SQLite file, and the Lisp interpre
 | `src/store.js` | settings, the lock, the log |
 | `src/page.js` | the HTML |
 | `src/config.js` | the numbers, with names |
-| `schema.sql` | the tables |
+| `schema.sql` | the tables of `finance`; the other databases' are in the other `-schema.sql` files |
 | `test/` | the tests and the fakes |

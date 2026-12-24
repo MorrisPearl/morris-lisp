@@ -4743,33 +4743,39 @@ that average would vary from one run of luck to another). An average less than t
 tested on old prices leaves out the ones that failed. A saved screen has only what was known on its day. It takes patience: with returns as uneven
 as stocks' are, two years of months only begins to tell skill from luck.
 
-#### Screens of days in the past: `company-screen-backtest`
-Until there are years of saved screens, the screens of past days can be made again, from what was known then, and tested the same way:
+#### Screens of days in the past: `(past-screens-database creds)`
+Until there are years of saved screens, a rule can be tested on screens of past days, made again from what was known then. Those of the first of each month
+from January 2019 to December 2026, 96 of them, with companies of every size, are in a database on Cloudflare. `(past-screens-database creds)` is that
+database, to give where the path of a file of screens goes:
 
-<!-- not run by the tests: it needs a Schwab sign-in, and takes most of an hour the first time -->
+<!-- not run by the tests: it reads the databases on Cloudflare -->
 ```lisp
-(company-screen-backtest creds "past.db")                  ; the first of each month, from January 2025 to now
-(define results (add-benchmark-returns (company-screen-results "past.db") creds "SPY"))
+(define past (past-screens-database creds))
+(define results (add-benchmark-returns (company-screen-results past) creds "SPY"))
 (show-company-screen-results results)
-(show-company-screen-results (company-screen-results "past.db" :choose (lambda (screen) (company-screen-candidates screen :least-momentum-rank 0))))
+(show-company-screen-results (company-screen-results past :choose (lambda (screen) (company-screen-candidates screen :least-momentum-rank 0))))
 ```
 
-`(company-screen-backtest creds path [:from d :to d :months 1 :least-market-cap 300e6 :dividends #t :database db])` saves in the file the screen of the first day of
-every `:months`-th month from `:from` (January 1, 2025, the first such day with a year of weekly prices before it, for momentum) to `:to` (today), as
-`(company-screen-as-of creds day)` makes it. A day already in the file is skipped, so a stopped run carries on. The first run takes a few minutes a
-screen, and about 15 more for the dividends and the splits; another the same day, much less. (EDGAR's index of the filings of a quarter that is over is kept for a year.)
+The screens of 2019 have no momentum rank, since the prices begin in December 2018, so `company-screen-candidates` finds nobody by momentum before 2020.
 
-The database on Cloudflare has three years of weekly prices, so its screens begin in January 2025. To go further back, make a database of your own with
-more years of them, and give it as `:database`; the SEC's figures go back to about 2010:
+No screens are added to this database. The prices in each are on the footing of the shares of the day they were made, December 24, 2026, and so is what
+became of each stock, so a screen made in a later month wouldn't fit with them. From December 2026 on there are the screens that Cloudflare saves each month
+(`screens-database`, above), which are better evidence: they have nothing in them that wasn't known on the day.
 
-<!-- not run by the tests: it asks Schwab for every stock's prices, an hour and a half -->
+#### `(company-screen-backtest creds path [:from d :to d :months 1 :least-market-cap 0 :dividends #t :database db])`
+Makes such screens yourself, in a file: after a change to `company-screen`, say, or of other days. It saves the screen of the first day of
+every `:months`-th month from `:from` (January 1, 2020, the first such day with a year of weekly prices before it, for momentum) to `:to` (today), as
+`company-screen-as-of` makes it. A day already in the file is skipped, so a stopped run carries on. The first run takes a few minutes a
+screen, and about 45 more for the dividends and the splits; another the same day, much less. (EDGAR's index of the filings of a quarter that is over is kept
+for a year.) Make all the screens you mean to compare in one go. `:database` is one with the weekly prices, if not the one on Cloudflare.
+
+<!-- not run by the tests: it takes hours -->
 ```lisp
-(with-sqlite (conn "price_history.db")
-  (sqlite-write-table conn "ticker_industry" (sqlite-query (sqlite-open (cloud-database creds)) "SELECT ticker, industry FROM ticker_industry") 'replace))
-(stock-prices-update creds "price_history.db" :years 8)
-(delisted-stocks-update creds "price_history.db")
-(company-screen-backtest creds "past.db" :from (date 2019 1 1) :database "price_history.db")
+(company-screen-backtest creds "past.db" :from (date 2019 1 1))
+(show-company-screen-results (company-screen-results "past.db"))
 ```
+
+To put them on Cloudflare in place of those that are there, run `python3 load-past-screens.py past.db` in `cloudflare/schwab-updater`.
 
 `(add-benchmark-returns results creds "SPY")` adds a column of what
 a fund returned in each period, dividends and all, and `show-company-screen-results` compounds it with the rest.
@@ -4783,21 +4789,22 @@ what was known then:
 | The price | The close of the last week that ended before it, from the database's weekly prices |
 | The market value | Today's, moved by the price since, and by the change in the number of shares: the SEC's diluted shares then and now, allowing for the splits between, as Financial Modeling Prep lists them (only those after the filing that has the count: one filed after a split allows for it already). A company with more than 4 times as many shares now is valued at its shares then times the price then; one with more than 4 times as many then is left out, as a mistake. A count under 500,000 was filed in thousands. For a stock FMP has no splits for, a change of more than a third is taken for a split, and not counted |
 | `price` and `price as it traded` | `price` is on the footing of today's shares, to compare with other days'. What a share sold for that day is in the other: a stock that has done a reverse split of 1 for 10 since sold for a tenth of its `price` |
-| Splits Schwab missed | When a week's move is about what a split FMP lists would make it, the prices before it are put on the footing of the shares after it, as the updater on Cloudflare does for its last three years |
+| Splits Schwab missed | When a week's move is about what a split FMP lists would make it, the prices before it are put on the footing of the shares after it, as the updater on Cloudflare does for the splits since September 2026 |
 | Momentum and volatility | As `company-screen` has them, to the day |
 | The dividend yield | The dividends of the year before it (Financial Modeling Prep's), over the price |
 | Analysts, the next earnings, the volume, gross margin, current ratio, beta, the income check | Empty: there is no record of them then |
 
-**The stocks that no longer trade.** The database has prices only for the stocks that trade now. A test of those alone leaves out every
-company that failed since, and every one that was bought, so its returns are of survivors, better than anyone could have had.
-`(delisted-stocks-update creds path [:from d])` finds the others, and keeps them in the same SQLite file as the longer prices (below), where
-`company-screen-as-of` finds them:
+**The stocks that no longer trade.** A test of the stocks that trade now leaves out every company that failed since, and every one that was
+bought, so its returns are of survivors, better than anyone could have had. The database on Cloudflare has the others too (about 1,700), in its table
+`delisted_stocks`, with their weekly prices to their last day, and `company-screen-as-of` finds them there. A job on Cloudflare looks for more on the 20th
+of each month, and looks again at those that stopped in the last year, since later filings tell better how a stock ended:
 
-1. **Who.** Every company that filed a quarterly or annual report since `:from` (January 1, 2018), by EDGAR's index, that isn't in the SEC's list of
+1. **Who.** Every company that filed a quarterly or annual report since January 1, 2018, by EDGAR's index, that isn't in the SEC's list of
    companies whose stock trades today.
 2. **Which were stocks.** Financial Modeling Prep's profile of each, found by its SEC number: kept if its stock was on the New York Stock Exchange,
    Nasdaq, or the American Stock Exchange and no longer trades, and it wasn't a blank-check company, an ETF, or a fund. One whose old ticker has since been
-   given to a stock in the database's list is left out.
+   given to another stock is left out. Of a company that Financial Modeling Prep doesn't know, the ticker and the exchange are read from the
+   cover of its last reports.
 3. **Its prices** (FMP's, to its last day, as weekly closes) and **its industry**: the one the database's list gives most often to today's companies in
    the same FMP industry.
 4. **How it ended**, from the filings of the year before and after its last day, by the first of these that fits:
@@ -4812,7 +4819,6 @@ company that failed since, and every one that was bought, so its returns are of 
 A screen of a day in the past then has each of them that still traded on the day, valued at the SEC's shares times its price, with those three
 columns, which are hindsight, and not for choosing. `company-screen-results` counts a chosen stock that stopped trading at what its holders got.
 The endings are rough: a company that sold its business and paid its shareholders out comes out as `other`, and so is counted at 70% of its price.
-The first run of `delisted-stocks-update` takes an hour or more (some thousands of companies to look up), and a stopped one carries on.
 
 **What else makes such a test look better than it was.**
 - **Restated figures.** The SEC's frames have each figure as it was last filed: one a company restated later is the new one.
@@ -4822,7 +4828,7 @@ The first run of `delisted-stocks-update` takes an hour or more (some thousands 
 
 **What it found, run on December 24, 2026.** The screens of the first of each month from January 2020 (the first with a year of prices
 before it, for momentum) to December 2026, 83 months, from eight years of Schwab's weekly prices and the stocks that stopped trading
-(`delisted-stocks-update`), each choice held a month, every stock counting the same, compared with every stock over $1 billion that the screen
+(above), each choice held a month, every stock counting the same, compared with every stock over $1 billion that the screen
 could value (equally weighted, as the chosen are) and with SPY (dividends included):
 
 | Chosen | Stocks | A year | Better a month than all over $1 billion | Better a month than SPY |
@@ -5023,11 +5029,12 @@ purchases than Cloudflare's: the path of a SQLite file with the same table.
 - those reported more than 30 days late, and buyers of less than `:least-bought` dollars in all;
 - a total that can't be right (more than a quarter of the company, or a billion dollars): people type the total where the price should be.
 
-#### `(insider-screen-backtest creds screens [:database db :days 90 :least-price 1 :purchases db])`
+#### `(insider-screen-backtest creds [:days 90 :least-price 1 :screens s :database db :purchases db])`
 Whether this has foretold anything. On the first of each month it takes the companies whose insiders had bought, by the forms **filed** in the `:days`
 before (nobody outside knows of a purchase until then), holds their stocks for a month, each counting the same, and compares each with the 100 stocks nearest
-to it in market value. `screens` is a file of past screens (`company-screen-backtest`, with `:least-market-cap 0` for the smallest companies), and
-`:database` the file of long weekly prices they were made from. A stock that stopped trading counts at what its holders got, and one that isn't in the next
+to it in market value. The companies of each month, with their market values and prices, are those of the past screens on Cloudflare
+(`past-screens-database`, above); `:screens` gives others, such as a file that `company-screen-backtest` made, and `:database` the database with the weekly
+prices they were made from, if not the one on Cloudflare. A stock that stopped trading counts at what its holders got, and one that isn't in the next
 month's screen is followed in the database, so that companies that failed or shrank aren't forgotten.
 
 The table has a row for each rule (one insider or more, two, three, the CEO or CFO, only routine buyers) and each size of company: how many months had five

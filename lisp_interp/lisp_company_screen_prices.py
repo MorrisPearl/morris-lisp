@@ -1,6 +1,6 @@
 """How each stock's price has moved, from the database's weekly prices, for company-screen (lisp_company_screen.py).
 
-The updater on Cloudflare (cloudflare/schwab-updater) keeps the closing price of each stock at the end of each week of the last three years, in the
+The updater on Cloudflare (cloudflare/schwab-updater) keeps the closing price of each stock at the end of each week since December 2018, in the
 table weekly_prices (ticker, period -- the Monday the week began -- and close). price_facts reads the last year of them into a PriceFacts for each
 stock:
 

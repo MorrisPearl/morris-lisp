@@ -1,22 +1,22 @@
 """The stocks that no longer trade, for screens of days in the past (company-screen-as-of, in lisp_company_screen_history.py), so that a test of a
 way of choosing stocks counts the companies that failed or were bought, not just the survivors.
 
-  (delisted-stocks-update creds path [:from date])
+They are in the database of market history on Cloudflare: the table delisted_stocks, and their prices in weekly_prices, with those of the stocks that
+trade. A job on Cloudflare brings them up to date every month (cloudflare/schwab-updater/src/delisted-stocks.js). The job runs the functions here, in a
+container: new_parts finds what is new, a part at a time, and the Worker saves each part. How the stocks are found:
 
-It finds them, and keeps them in a SQLite file (the one with the longer weekly prices, say: see "Screens of days in the past" in the library
-manual):
-
-  1. Who. Every company that filed a quarterly or annual report from :from (January 1, 2018) to now, by EDGAR's index of filings
+  1. Who. Every company that filed a quarterly or annual report from FIRST_DAY (January 1, 2018) to now, by EDGAR's index of filings
      (lisp_sec.report_filing_days), but isn't in the SEC's list of companies whose stock trades today.
   2. Which had stock on an exchange. Financial Modeling Prep's profile of each, found by its SEC number: its ticker, its exchange, and
      whether it still trades. A company is kept if its stock was on the New York Stock Exchange, Nasdaq or the American Stock Exchange, no
      longer trades, and wasn't a shell (a blank-check company, which has no business until it buys one), an ETF or a fund. One whose old
-     ticker has since been given to a stock in the database's list is left out, since their prices would be mixed.
+     ticker is another stock's now is left out, since their prices would be mixed.
      FMP has no profile of many companies that stopped trading before 2021 (Celgene, Allergan, Tiffany). For those, the ticker and exchange
      are read from the cover of one of the company's last reports, as the SEC shows it (R1.htm: since 2019 the cover's ticker and exchange
-     are tagged, and many companies tagged the ticker before), and the industry is worked out from the SEC's industry code (SIC), below.
-  3. Its prices: FMP's daily closes from :from to its last day, as the close of each week (the table weekly_prices, as the updater keeps
-     it). The prices stop at the stock's last day, or six months after the company's last report, if that is sooner: a ticker can be
+     are tagged, and many companies tagged the ticker before), and the industry is worked out from the SEC's industry code (SIC), below. One
+     that has a price of the last four weeks still trades.
+  3. Its prices: FMP's daily closes from FIRST_DAY to its last day, as the close of each week (as the updater keeps those of the stocks that
+     trade). The prices stop at the stock's last day, or six months after the company's last report, if that is sooner: a ticker can be
      given to another company later. (A foreign company reports once a year, so its stock may trade for longer after its last report:
      if its exchange gave notice later than those six months that it was taking the stock off its list, the prices go on to that day.)
   4. Its industry: the one the database's list (ticker_industry) gives most often to today's companies in the same FMP industry. For a
@@ -35,24 +35,24 @@ manual):
                     after their last price on an exchange, on average (Shumway, "The Delisting Bias in CRSP Data", 1997), so its value is
                     70% of it
 
-The table delisted_stocks has, for each: ticker, cik, name, industry, fmp_industry, last_day, last_close, ended, and value_at_end (what a
-holder had: 0, the last close, or 70% of it). delisted_asked has each SEC number looked at, and what became of it, so that a run that is stopped
-carries on, and another later looks only at the companies new to the list.
+The table delisted_stocks has, for each: ticker, cik, name, industry, fmp_industry, last_day, last_close, ended, value_at_end (what a holder had: 0,
+the last close, or 70% of it), and sic. delisted_asked has each SEC number looked at, and what became of it. A company is looked at once, but for the ones
+whose answer may change: those that FMP said still traded, or whose ticker another stock seemed to have (it may have been their own, not yet known to
+have stopped), and those that stopped trading in the last year, since how a company ended shows in what it files afterwards.
 """
 
 import collections
 import datetime
 import json
 import re
-import sqlite3
+import time
 
-import lisp_cloud_database
 import lisp_fmp
 import lisp_http
 import lisp_sec
 import lisp_sec_filings
-from lisp_core import NETWORK, LispError, date_argument, keyword_options
-from lisp_tables import table_from_tuples
+from lisp_company_screen_fmp import rows_of
+from lisp_core import NETWORK, LispError
 
 EXCHANGES = {"NASDAQ", "NYSE", "AMEX"}
 SHELL_INDUSTRIES = {"Shell Companies"}
@@ -62,8 +62,15 @@ COVERS_TRIED = 2                                # the reports whose covers are r
 COVER_URL = "https://www.sec.gov/Archives/edgar/data/%d/%s/R1.htm"
 PRICES_BEFORE_FIRST_REPORT = datetime.timedelta(days=400)     # a ticker read from the SEC is used from a little before the company's reports
 NO_PROFILE = "FMP has no stock for it"
-DEFAULT_FROM = datetime.date(2018, 1, 1)
-LONG_CACHE_HOURS = 24 * 90                      # what FMP and the SEC say of a company that no longer trades doesn't change
+STILL_TRADES = "it still trades"
+TICKER_IN_USE = "its ticker is a stock's of today"
+MAY_CHANGE = (STILL_TRADES, TICKER_IN_USE)      # what was said of a company that is looked at again
+FIRST_DAY = datetime.date(2018, 1, 1)
+CACHE_HOURS = 24
+SECONDS_BETWEEN_REQUESTS = 0.25                 # to the SEC, which allows 10 a second
+MOST_FAILURES_IN_A_ROW = 5                      # requests that fail: after this many, something is wrong
+COMPANIES_PER_PART = 100
+STILL_PRICED = datetime.timedelta(days=28)      # a stock whose latest week began longer ago than this has stopped trading
 PRICES_AFTER_LAST_REPORT = datetime.timedelta(days=183)
 ENDING_WINDOW = datetime.timedelta(days=365)    # the filings looked at: from a year before the last day to a year after
 BANKRUPTCY_ITEM, LEAVING_EXCHANGE_ITEM, CHANGE_IN_CONTROL_ITEM = "1.03", "3.01", "5.01"
@@ -82,12 +89,16 @@ STILL_REPORTING = datetime.timedelta(days=200)
 OTHER_ENDING_SHARE = 0.7                        # what an "other" ending is taken to leave of the last price
 WEEKDAYS_TO_THE_CLOSE = 4
 
-STOCKS_TABLE = """CREATE TABLE IF NOT EXISTS delisted_stocks (ticker TEXT PRIMARY KEY, cik INTEGER, name TEXT, industry TEXT, fmp_industry TEXT,
-                  last_day TEXT, last_close REAL, ended TEXT, value_at_end REAL)"""
-ASKED_TABLE = "CREATE TABLE IF NOT EXISTS delisted_asked (cik INTEGER PRIMARY KEY, note TEXT)"
-PRICES_TABLE = "CREATE TABLE IF NOT EXISTS weekly_prices (ticker TEXT, period TEXT, close REAL, PRIMARY KEY (ticker, period))"
+STOCK_COLUMNS = ["ticker", "cik", "name", "industry", "fmp_industry", "last_day", "last_close", "ended", "value_at_end", "sic"]
+FROM_SIC = "SIC "                               # the fmp_industry of a stock FMP has no profile of: "SIC 2834"
 INDUSTRIES_SQL = """SELECT p.industry, t.industry FROM stock_profiles p JOIN ticker_industry t ON t.ticker = p.ticker
                      WHERE p.industry IS NOT NULL AND p.industry != ''"""
+TICKERS_WITH_PRICES_SQL = """SELECT DISTINCT p.ticker FROM weekly_prices p JOIN ticker_industry t ON t.ticker = p.ticker
+                              WHERE p.period >= ? AND p.ticker NOT IN (SELECT ticker FROM delisted_stocks)"""
+
+
+def today():
+    return datetime.date.today()
 
 
 def day(text):
@@ -155,15 +166,20 @@ def value_at_end(ended, last_close):
     return {"bankrupt": 0.0, "bought": last_close, "renamed": last_close}.get(ended, OTHER_ENDING_SHARE * last_close)
 
 
+def sec_page(url, credentials_path, who):
+    """The text at an SEC address, asked for no faster than the SEC allows."""
+    time.sleep(SECONDS_BETWEEN_REQUESTS)
+    return lisp_http.as_text(lisp_sec_filings.sec_download(url, credentials_path, CACHE_HOURS, who))
+
+
 def submissions(credentials_path, cik, who):
     """The SEC's list of the company's filings, with its name and SIC code."""
-    data = lisp_sec_filings.sec_download(lisp_sec_filings.SUBMISSIONS_URL % cik, credentials_path, LONG_CACHE_HOURS, who)
-    return json.loads(lisp_http.as_text(data))
+    return json.loads(sec_page(lisp_sec_filings.SUBMISSIONS_URL % cik, credentials_path, who))
 
 
-def filings_of(credentials_path, cik, who):
-    """The company's filings, latest first, from the SEC's list of them."""
-    recent = submissions(credentials_path, cik, who)["filings"]["recent"]
+def filings_in(listed):
+    """The company's filings, latest first, from the SEC's list of them (submissions)."""
+    recent = listed["filings"]["recent"]
     return [Filing(form, day(filed), items or "", accession)
             for form, filed, items, accession in zip(recent["form"], recent["filingDate"], recent["items"], recent["accessionNumber"])]
 
@@ -189,7 +205,7 @@ def notices_of(credentials_path, cik, filings, since, who):
     for filing in [f for f in filings if f.form == NOTICE_FORM and f.filed >= since][:MOST_NOTICES]:
         url = NOTICE_URL % (cik, filing.accession.replace("-", ""))
         try:
-            xml = lisp_http.as_text(lisp_sec_filings.sec_download(url, credentials_path, LONG_CACHE_HOURS, who))
+            xml = sec_page(url, credentials_path, who)
         except LispError as problem:
             if getattr(problem, "kind", None) == NETWORK:
                 raise                               # (so that the company is looked at again)
@@ -219,8 +235,7 @@ def from_the_sec(credentials_path, cik, who):
     reports = [accession for form, accession in zip(recent["form"], recent["accessionNumber"]) if form in lisp_sec.REPORT_FORMS]
     for accession in reports[:COVERS_TRIED]:
         try:
-            html = lisp_http.as_text(lisp_sec_filings.sec_download(COVER_URL % (cik, accession.replace("-", "")), credentials_path,
-                                                                     LONG_CACHE_HOURS, who))
+            html = sec_page(COVER_URL % (cik, accession.replace("-", "")), credentials_path, who)
         except LispError:
             continue                                # (an old filing may have no R1.htm)
         text = cover_text(html)
@@ -241,7 +256,7 @@ def industry_of_sic(rows):
 
 def profile(credentials_path, cik, who):
     """FMP's profile of the company with the SEC number, or None."""
-    found = lisp_fmp.fmp_list(credentials_path, "/stable/profile-cik", {"cik": str(cik)}, who, cache_hours=LONG_CACHE_HOURS)
+    found = lisp_fmp.fmp_list(credentials_path, "/stable/profile-cik", {"cik": str(cik)}, who)
     return found[0] if found else None
 
 
@@ -251,13 +266,13 @@ def why_not(found, live_tickers):
     if found is None or not found.get("symbol"):
         return NO_PROFILE
     if found.get("isActivelyTrading"):
-        return "it still trades"
+        return STILL_TRADES
     if found.get("exchange") not in EXCHANGES and not ("sic" in found and found.get("exchange") == ""):
         return "not on an exchange: %s" % found.get("exchange")
     if found.get("isEtf") or found.get("isFund") or found.get("industry") in SHELL_INDUSTRIES or found.get("sic") == BLANK_CHECK_SIC:
         return "a shell, an ETF or a fund"
     if lisp_fmp.fmp_symbol(found["symbol"]).replace("-", ".") in live_tickers:
-        return "its ticker is a stock's of today"
+        return TICKER_IN_USE
     return ""
 
 
@@ -266,7 +281,7 @@ def prices_of(credentials_path, symbol, start, end, who):
     warrant, say)."""
     try:
         found = lisp_fmp.fmp_list(credentials_path, "/stable/historical-price-eod/light",
-                                  {"symbol": symbol, "from": start.isoformat(), "to": end.isoformat()}, who, cache_hours=LONG_CACHE_HOURS)
+                                  {"symbol": symbol, "from": start.isoformat(), "to": end.isoformat()}, who)
     except LispError as problem:
         if "doesn't cover" in str(problem):
             return []
@@ -274,91 +289,140 @@ def prices_of(credentials_path, symbol, start, end, who):
     return [(day(row["date"]), float(row["price"])) for row in found if row.get("date") and row.get("price")]
 
 
-def delisted_stocks_update(credentials_path, path, *options):
-    """(delisted-stocks-update creds path [:from date]) -- finds the stocks that no longer trade (companies that filed a quarterly or annual
-    report since :from, January 1, 2018, whose stock was on an exchange and no longer trades), their weekly prices, industry, and how each
-    ended (bankrupt, bought, renamed, or other), and keeps them in the SQLite file at path, in the tables delisted_stocks and weekly_prices; see
-    lisp_delisted_stocks.py. company-screen-as-of then counts them, given the same file as :database. The first run takes an hour or more;
-    one that is stopped carries on. Returns how many companies were looked at, by what became of them, as a table."""
-    who = "delisted-stocks-update"
-    given = keyword_options(options, ("from",), who)
-    start = date_argument(given["from"], who, ":from") if "from" in given else DEFAULT_FROM
-    today = datetime.date.today()
-    cloud = lisp_cloud_database.database_from(credentials_path, who)
-    industry_of = industry_of_fmp_industry(list(lisp_cloud_database.run(cloud, INDUSTRIES_SQL)))
-    live_tickers = {str(row[0]) for row in lisp_cloud_database.run(cloud, "SELECT ticker FROM ticker_industry")}
-    listed = lisp_sec.sec_download(lisp_sec.TICKERS_EXCHANGE_URL, credentials_path, who)
-    listed_now = {int(row[0]) for row in listed["data"]}
-    filings = lisp_sec.report_filing_days(credentials_path, start, today, who)
-    connection = sqlite3.connect(str(path))
-    try:
-        for sql in (STOCKS_TABLE, ASKED_TABLE, PRICES_TABLE):
-            connection.execute(sql)
-        asked = {row[0] for row in connection.execute("SELECT cik FROM delisted_asked")}
-        for cik in sorted(cik for cik in filings if cik not in listed_now and cik not in asked):
-            record(connection, cik, lambda: look_at(credentials_path, connection, cik, filings[cik], start, industry_of, live_tickers, who))
-        # Then the companies FMP has no profile of, from the SEC, with industries from the SIC codes of those FMP has
-        kept = connection.execute("SELECT cik, industry FROM delisted_stocks").fetchall()
-        industry_of_code = industry_of_sic([(str(submissions(credentials_path, cik, who).get("sic") or ""), industry) for cik, industry in kept])
-        no_profile = [row[0] for row in connection.execute("SELECT cik FROM delisted_asked WHERE note = ?", (NO_PROFILE,))]
-        for cik in sorted(cik for cik in no_profile if cik in filings):
-            record(connection, cik, lambda: look_at(credentials_path, connection, cik, filings[cik], start, industry_of_code, live_tickers, who,
-                                                    from_sec=True))
-        rows = connection.execute("""SELECT CASE WHEN note LIKE 'not on an exchange%' THEN 'not on an exchange' ELSE note END AS what,
-                                            COUNT(*) FROM delisted_asked GROUP BY what ORDER BY COUNT(*) DESC""").fetchall()
-    finally:
-        connection.close()
-    return table_from_tuples(rows, ["what became of it", "companies"])
+# What became of a company: its SEC number, a note in words, and if it is a stock that no longer trades, the stock (in the order of STOCK_COLUMNS) and its
+# weekly prices, {Monday: close}
+Looked = collections.namedtuple("Looked", ["cik", "note", "stock", "prices"])
 
 
-def record(connection, cik, look):
-    """Look at a company (look, a function, says what became of it) and keep what it says. If the network fails, it isn't kept, so the next
-    run looks again."""
-    try:
-        note = look()
-    except LispError as problem:
-        if getattr(problem, "kind", None) == NETWORK:
-            connection.rollback()
-            return
-        raise
-    connection.execute("INSERT OR REPLACE INTO delisted_asked VALUES (?, ?)", (cik, note))
-    connection.commit()
-
-
-def look_at(credentials_path, connection, cik, report_days, start, industry_of, live_tickers, who, from_sec=False):
-    """Look at one company, keep it if it is a stock that no longer trades, and say what became of it. Its profile is FMP's, or with
-    from_sec, what the SEC says (from_the_sec), and its industry is then from industry_of by its SIC code, not its FMP industry."""
-    found = from_the_sec(credentials_path, cik, who) if from_sec else profile(credentials_path, cik, who)
+def look_at(credentials_path, cik, found, report_days, industry_of, live_tickers, who):
+    """What became of a company, a Looked. found is its profile: FMP's, or the SEC's (from_the_sec), which has a SIC code. industry_of gives the
+    database's industry by FMP's, or by the SIC code."""
     reason = why_not(found, live_tickers)
     if reason:
-        return ("no ticker on its reports" if from_sec and reason == NO_PROFILE else reason)
-    symbol = found["symbol"]
-    ticker = lisp_fmp.fmp_symbol(symbol).replace("-", ".")
+        return Looked(cik, reason, None, {})
+    from_sec = "sic" in found
+    start = FIRST_DAY
     if from_sec:
         start = max(start, min(report_days) - PRICES_BEFORE_FIRST_REPORT)        # (an older company may have had the ticker before)
-    filings = filings_of(credentials_path, cik, who)
+    listed = submissions(credentials_path, cik, who)
+    filings, sic = filings_in(listed), str(listed.get("sic") or "")
     notices = notices_of(credentials_path, cik, filings, start, who)
-    end = min(datetime.date.today(), max([max(report_days) + PRICES_AFTER_LAST_REPORT] + [notice.filed for notice in notices]))
-    daily = [(when, close) for when, close in prices_of(credentials_path, symbol, start, end, who) if close > 0]
+    end = min(today(), max([max(report_days) + PRICES_AFTER_LAST_REPORT] + [notice.filed for notice in notices]))
+    daily = [(when, close) for when, close in prices_of(credentials_path, found["symbol"], start, end, who) if close > 0]
     if not daily:
-        return "FMP has no prices for it"
+        return Looked(cik, "FMP has no prices for it", None, {})
     last_day, last_close = max(daily)
+    if from_sec and last_day >= today() - STILL_PRICED:
+        return Looked(cik, STILL_TRADES, None, {})              # (FMP's profile would have said so)
     ended = ending(filings, notices, daily, last_day)
-    if from_sec:
-        industry = industry_of.get(found["sic"]) or industry_of.get(found["sic"][:2])
-    else:
-        industry = industry_of.get(found.get("industry"))
+    industry = (industry_of.get(sic) or industry_of.get(sic[:2])) if from_sec else industry_of.get(found.get("industry"))
     if industry is None:
-        return "no industry for its %s" % ("SIC code" if from_sec else "FMP industry")
-    connection.execute("DELETE FROM weekly_prices WHERE ticker = ?", (ticker,))
-    connection.executemany("INSERT INTO weekly_prices VALUES (?, ?, ?)",
-                           [(ticker, week.isoformat(), close) for week, close in weekly_closes(daily).items()])
-    connection.execute("INSERT OR REPLACE INTO delisted_stocks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                       (ticker, cik, found.get("companyName"), industry, found.get("industry") or ("SIC " + found.get("sic", "")),
-                        last_day.isoformat(), last_close, ended, value_at_end(ended, last_close)))
-    return ("kept from the SEC: " if from_sec else "kept: ") + ended
+        return Looked(cik, "no industry for its %s" % ("SIC code" if from_sec else "FMP industry"), None, {})
+    ticker = lisp_fmp.fmp_symbol(found["symbol"]).replace("-", ".")
+    stock = (ticker, cik, found.get("companyName"), industry, found.get("industry") or FROM_SIC + sic, last_day.isoformat(), last_close, ended,
+             value_at_end(ended, last_close), sic)
+    return Looked(cik, ("kept from the SEC: " if from_sec else "kept: ") + ended, stock, weekly_closes(daily))
 
 
-BUILTINS = {
-    "delisted-stocks-update": delisted_stocks_update,
-}
+def each_look(ciks, look):
+    """What look, a function of a company's SEC number, says of each of the companies. One that the network fails for is left out, to be looked at another
+    day; if it fails for several in a row, that is an error."""
+    failures_in_a_row = 0
+    for cik in ciks:
+        try:
+            looked = look(cik)
+        except LispError as problem:
+            failures_in_a_row += 1
+            if getattr(problem, "kind", None) != NETWORK or failures_in_a_row == MOST_FAILURES_IN_A_ROW:
+                raise
+            continue
+        failures_in_a_row = 0
+        yield looked
+
+
+# ---------------------------------------------------------------------------
+# The database, and what is new for it
+# ---------------------------------------------------------------------------
+
+class InTheDatabase:
+    """What the database has: the companies looked at before, the stocks found, and which of today's stocks have prices."""
+
+    def __init__(self, database, who):
+        self.today = today()
+        self.notes = {int(cik): note for cik, note in rows_of(database, "SELECT cik, note FROM delisted_asked", (), who)}
+        stocks = rows_of(database, "SELECT %s FROM delisted_stocks" % ", ".join(STOCK_COLUMNS), (), who)
+        self.stocks = {int(stock[STOCK_COLUMNS.index("cik")]): tuple(stock) for stock in stocks}
+        self.industries = rows_of(database, INDUSTRIES_SQL, (), who)               # (FMP's industry of a stock, and the database's)
+        self.tickers_with_prices = {str(row[0]) for row in rows_of(database, TICKERS_WITH_PRICES_SQL, ((self.today - STILL_PRICED).isoformat(),), who)}
+
+    def should_look_at(self, cik):
+        """Whether a company that isn't listed now is to be looked at: it never was, or the answer may change (see the top of this file)."""
+        note, stock = self.notes.get(cik), self.stocks.get(cik)
+        stopped_lately = stock is not None and day(stock[STOCK_COLUMNS.index("last_day")]) >= self.today - ENDING_WINDOW
+        return note is None or note in MAY_CHANGE or stopped_lately
+
+    def is_new(self, looked):
+        """Whether what was found changes anything. A stock found before stays, whatever is found now, unless it trades after all."""
+        if looked.cik in self.stocks:
+            return looked.note == STILL_TRADES or (looked.stock is not None and looked.stock != self.stocks[looked.cik])
+        return looked.note != self.notes.get(looked.cik)
+
+    def industries_by_sic(self):
+        """[(SIC code, industry)] of the stocks whose industry is from FMP's."""
+        return [(sic, industry) for _, _, _, industry, fmp_industry, _, _, _, _, sic in self.stocks.values()
+                if sic and not fmp_industry.startswith(FROM_SIC)]
+
+
+def looks(credentials_path, ciks, filings, had, live_tickers, who):
+    """A Looked for each of the companies: first those FMP has a profile of, and then the others, from the SEC. had is what the database has."""
+    industry_of = industry_of_fmp_industry(had.industries)
+    industries_by_sic = had.industries_by_sic()
+    no_profile = []
+
+    def from_fmp(cik):
+        return look_at(credentials_path, cik, profile(credentials_path, cik, who), filings[cik], industry_of, live_tickers, who)
+
+    for looked in each_look(ciks, from_fmp):
+        if looked.note == NO_PROFILE:
+            no_profile.append(looked.cik)
+            continue
+        if looked.stock is not None and looked.stock[STOCK_COLUMNS.index("sic")]:
+            industries_by_sic.append((looked.stock[STOCK_COLUMNS.index("sic")], looked.stock[STOCK_COLUMNS.index("industry")]))
+        yield looked
+    industry_of_code = industry_of_sic(industries_by_sic)
+
+    def from_sec(cik):
+        found = from_the_sec(credentials_path, cik, who)
+        if found is None:
+            return Looked(cik, "no ticker on its reports", None, {})
+        return look_at(credentials_path, cik, found, filings[cik], industry_of_code, live_tickers, who)
+
+    yield from each_look(no_profile, from_sec)
+
+
+def part_of(found):
+    """Some of what was found, [Looked, ...], for the database: what was said of each company, the stocks (rows of STOCK_COLUMNS), and their prices."""
+    stocks = [looked for looked in found if looked.stock is not None]
+    ticker = STOCK_COLUMNS.index("ticker")
+    return {"asked": [[looked.cik, looked.note] for looked in found], "stocks": [list(looked.stock) for looked in stocks],
+            "prices": [[looked.stock[ticker], week.isoformat(), close] for looked in stocks for week, close in looked.prices.items()]}
+
+
+def new_parts(credentials_path, database, who):
+    """What there is to change in the database about the stocks that no longer trade, COMPANIES_PER_PART companies at a time (part_of). Each part can be saved
+    as it comes, and if the rest never does, the next time finds it again."""
+    had = InTheDatabase(database, who)
+    listed = lisp_sec.sec_download(lisp_sec.TICKERS_EXCHANGE_URL, credentials_path, who)["data"]         # (rows of cik, name, ticker, exchange)
+    listed_now = {int(cik) for cik, _, _, _ in listed}
+    live_tickers = had.tickers_with_prices | {str(ticker).replace("-", ".") for _, _, ticker, _ in listed}
+    filings = lisp_sec.report_filing_days(credentials_path, FIRST_DAY, had.today, who)
+    ciks = sorted(cik for cik in filings if cik not in listed_now and had.should_look_at(cik))
+    found = []
+    for looked in looks(credentials_path, ciks, filings, had, live_tickers, who):
+        if had.is_new(looked):
+            found.append(looked)
+        if len(found) == COMPANIES_PER_PART:
+            yield part_of(found)
+            found = []
+    if found:
+        yield part_of(found)

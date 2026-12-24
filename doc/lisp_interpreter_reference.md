@@ -7385,7 +7385,7 @@ The Python files:
 | `lisp_company_screen.py` | `company-screen`, `rank-in-groups`: every company whose stock trades, with its price (Schwab), what it earns and owes (the SEC), its value and quality ranks in its industry, and what analysts estimate and how many follow it (Financial Modeling Prep, from the database) |
 | `lisp_company_screen_fmp.py` | what Financial Modeling Prep says of each stock (analysts, price targets, earnings reports, debt, sector and industry), read from the database for `company-screen` |
 | `lisp_company_screen_prices.py` | how each stock's price has moved (momentum, volatility), from the database's weekly prices, for `company-screen` |
-| `lisp_delisted_stocks.py` | `delisted-stocks-update`: the stocks that no longer trade, their prices, industries, and how each ended, for screens of days in the past |
+| `lisp_delisted_stocks.py` | the stocks that no longer trade, their prices, industries, and how each ended, for screens of days in the past: a job on Cloudflare runs it each month |
 | `lisp_company_screen_history.py` | `company-screen-as-of`: the screen as it would have been on a day in the past, from what was known then |
 | `lisp_company_brief.py` | `company-brief`, `company-red-flags`, `company-events`: a brief on a company you don't know (what it does, its numbers, analysts, insiders), its red flags, and what has happened around it, from Financial Modeling Prep, the SEC and other regulators' lists, and news feeds |
 | `lisp_company_brief_bank.py` | what `company-brief` says of a bank, from its Call Reports: its figures, its price to tangible book value, and its warning signs |
