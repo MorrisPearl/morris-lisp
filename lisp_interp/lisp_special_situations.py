@@ -168,6 +168,7 @@ class Situation:
         if self.comparable and self.high is not None and price:
             gap = PERCENT * (self.high / price - 1)
             if self.kind == "buyout" and abs(gap) > FAR_FROM_THE_PRICE:
+                gap = None
                 self.says += "; the offer is far from the price, so check what a share gets"
         return (self.kind, lisp_day(self.filing.filed), self.ticker, self.company, market_cap, facts.dollar_volume if facts else None, price,
                 self.low, self.high, gap, lisp_day(self.date), {True: "yes", False: "no", None: None}[self.odd_lots], self.party, self.stake,
@@ -391,20 +392,26 @@ FAR_FROM_THE_PRICE = 50.0                       # percent: an offer this far fro
 BUYER_DEFINED = re.compile(r"(?<!laws of )(?<!Laws of )(?<!State of )([A-Z][\w&.\u2019' -]{1,70}?(?:,?\s+(?:Inc|LLC|L\.?L\.?C|L\.?P|Ltd|Limited|Corp|Corporation|S\.A|N\.V|plc|LP)\b\.?)?),?\s+(?:an?|the)\s+"
                            r"[^()\u201c\"]{3,160}\(\s*(?:[^()\u201c\"]*)[\u201c\"](?:Parent|Buyer|Purchaser|Acquiror|Acquirer)[\u201d\"]")
 A_DEFINED_WORD = re.compile(r"(?:the\s+)?(?:Ultimate\s+)?(?:Parent|Buyer|Purchaser|Acquiror|Acquirer|Company|Merger\s+Sub)\b", re.I)
+PAID_IN_ITS_OWN_SHARES = re.compile(r"receive\b[^$]{0,200}\b[\d.]+\s+shares?\s+of\s+(?:newly[\s-]+issued\s+)?common\s+stock\s+of\s+the\s+Company\b", re.I)  # (it is the buyer)
+MARKET_PRICE_BEFORE = re.compile(r"\b(?:closing|market|trading|sales?|reported|average)\s+(?:sales?\s+|trading\s+)?prices?\b[^$]*$", re.I)      # what it trades at, not the offer
+WORDS_BEFORE_MARKET_PRICE = 120
 PAR_VALUE_BEFORE = re.compile(r"par\s+value(?:\s+of)?\s*$", re.I)
 
 
 def cash_a_share(text, company):
     """What the holder of a share (or of an ADS, if that is what trades) gets in cash, by the amount the first part of the document gives most
     often, and whether shares come with it: (amount, shares too), or (None, False)."""
-    of_an_ads = [amount for amount in map(dollars, AN_ADS.findall(text)) if amount > ADS_FEE_AT_MOST]
+    of_an_ads = [dollars(found.group(1)) for found in AN_ADS.finditer(text)
+                 if not MARKET_PRICE_BEFORE.search(text[max(0, found.start() - WORDS_BEFORE_MARKET_PRICE):found.start()])]
+    of_an_ads = [amount for amount in of_an_ads if amount > ADS_FEE_AT_MOST]
     if of_an_ads:
         return statistics.mode(of_an_ads), False
     amounts, with_shares = [], set()
     first_word = re.split(r"\W+", company.strip())[0]
     for found in CASH_A_SHARE.finditer(text):
         before = text[max(0, found.start() - WORDS_BEFORE_CASH):found.start()]
-        if dollars(found.group(1)) > HIGHEST_SHARE_PRICE or PAR_VALUE_BEFORE.search(before) or AT_MOST_BEFORE.search(before):
+        if dollars(found.group(1)) > HIGHEST_SHARE_PRICE or PAR_VALUE_BEFORE.search(before) or AT_MOST_BEFORE.search(before) \
+                or PAID_IN_ITS_OWN_SHARES.search(before):
             continue
         if SPEAKS_TO_THE_HOLDERS.search(before) or first_word.lower() in before.lower():
             amounts.append(dollars(found.group(1)))
@@ -441,9 +448,11 @@ def buyouts(finder):
             says += ["with a right to a later payment (a CVR), which isn't counted"] if RIGHT_TO_A_LATER_PAYMENT.search(text) else []
             some_only = FOR_SOME_ONLY.search(text) if filing.form == "SC TO-T" else None
             says += ["for up to %s shares only, so some of yours may come back" % some_only.group(1)] if some_only else []
+            day = date_after(text, held, filing.filed)
+            says += ["that day has passed, so look for what came of it"] if day and day < today() else []
             canadian = filing.is_canadian(finder.reader) and not re.search(r"US\s?\$|U\.S\.\s?\$", text)
             says += ["the price may be in Canadian dollars"] if canadian else []
-            situations.append(Situation("buyout", filing, cik, company, low=cash, high=cash, date=date_after(text, held, filing.filed), party=party,
+            situations.append(Situation("buyout", filing, cik, company, low=cash, high=cash, date=day, party=party,
                                         says="; ".join(says), comparable=not (shares_too or canadian)))
         filing.forget()
     return situations

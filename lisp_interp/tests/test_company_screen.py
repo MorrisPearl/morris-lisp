@@ -468,12 +468,15 @@ class TestScreenOfADayInThePast(ScreenTestCase):
         self.weekly = {ticker: {MONDAY - back * WEEK: (50.0 if MONDAY - back * WEEK >= datetime.date(2026, 6, 1) else 40.0)
                                 for back in range(100)} for ticker in COMPANIES}
         self.filed = {}
+        self.real_splits_of = lisp_company_screen_history.splits_of
         self.splits = {}                        # (FMP's splits of each stock: none, unless a test gives some)
         self.delisted = []                      # (the rows of delisted_stocks: none, unless a test gives some)
+        self.filed_on = {"then": datetime.date(2026, 2, 20), "now": datetime.date(2026, 11, 5)}        # (the filings that have the shares)
         for ticker in COMPANIES:                # (each company's shares, then and now: as many as its market value says)
             self.shares(ticker, SHARES, SHARES)
         for target, name, fake in ((lisp_company_screen_history, "splits_of", lambda creds, ticker, who: self.splits.get(ticker, [])),
                                    (lisp_company_screen_prices, "rows_of", self.database_rows),
+                                   (lisp_sec, "days_of_accessions", lambda creds, first, last, who: self.filed_on),
                                    (lisp_sec, "report_filing_days", lambda creds, first, last, who: self.filed)):
             patcher = mock.patch.object(target, name, fake)
             patcher.start()
@@ -543,21 +546,69 @@ class TestScreenOfADayInThePast(ScreenTestCase):
         """The company's diluted shares: then, in the last quarters of 2025, and now, in the third quarter of 2026."""
         cik = COMPANIES[ticker][0]
         self.frames.setdefault(("WeightedAverageNumberOfDilutedSharesOutstanding", "CY2025Q3"), {})[cik] = {
-            "cik": cik, "start": "2025-07-01", "end": "2025-09-30", "val": then}
+            "cik": cik, "start": "2025-07-01", "end": "2025-09-30", "val": then, "accn": "then"}
         self.frames.setdefault(("WeightedAverageNumberOfDilutedSharesOutstanding", "CY2025Q4"), {})[cik] = {
-            "cik": cik, "start": "2025-10-01", "end": "2025-12-31", "val": then}
+            "cik": cik, "start": "2025-10-01", "end": "2025-12-31", "val": then, "accn": "then"}
         self.frames.setdefault(("WeightedAverageNumberOfDilutedSharesOutstanding", "CY2026Q3"), {})[cik] = {
-            "cik": cik, "start": "2026-07-01", "end": "2026-09-30", "val": now}
+            "cik": cik, "start": "2026-07-01", "end": "2026-09-30", "val": now, "accn": "now"}
 
     def test_the_number_of_shares_then_allowing_for_splits(self):
         self.shares("W2", 16 * M, 20 * M)                       # (buybacks)
         self.shares("W3", 7 * M, 21 * M)                        # (split 3 for 1 in March 2026)
-        self.shares("W4", 2 * M, 20 * M)                        # (ten times as many, and no split: its value then can't be told)
+        self.shares("W4", 2 * M, 20 * M)                        # (it has issued many times more: its shares then, times $40)
+        self.shares("W5", 100 * M, 20 * M)                      # (many times more then: a mistake)
         self.splits = {"W3": [(datetime.date(2026, 3, 2), 3.0)]}
         rows = self.rows_then()
         self.assertAlmostEqual(rows["W2"]["market cap ($M)"], 800 * 16 / 20)
         self.assertAlmostEqual(rows["W3"]["market cap ($M)"], 800, msg="the split's shares aren't new shares")
-        self.assertNotIn("W4", rows)
+        self.assertAlmostEqual(rows["W4"]["market cap ($M)"], 2 * 40)
+        self.assertNotIn("W5", rows)
+
+    def test_shares_filed_again_after_a_split_allow_for_it_already(self):
+        self.filed_on["then"] = datetime.date(2026, 5, 10)                                      # (the quarter's shares are from a filing after the split)
+        self.shares("W3", 21 * M, 21 * M)
+        self.splits = {"W3": [(datetime.date(2026, 3, 2), 3.0)]}
+        row = self.rows_then()["W3"]
+        self.assertAlmostEqual(row["market cap ($M)"], 800)
+        self.assertAlmostEqual(row["price as it traded"], 40, msg="the split was before the day")
+        del self.filed_on["then"]
+        self.assertNotIn("W3", self.rows_then(), "there was a split, and it can't be told whether the shares allow for it")
+
+    def test_the_price_as_it_traded(self):
+        self.splits = {"W1": [(datetime.date(2026, 3, 2), 3.0), (datetime.date(2026, 7, 1), 0.1)]}       # (before the day, and 1 for 10 after it)
+        row = self.rows_then()["W1"]
+        self.assertAlmostEqual(row["price"], 40)
+        self.assertAlmostEqual(row["price as it traded"], 4)
+
+    def test_shares_filed_in_thousands(self):
+        self.shares("W2", 16_000, 20 * M)
+        self.shares("W3", 700_000, 800 * M)                     # (too many to be told by themselves: a thousandth of today's)
+        rows = self.rows_then()
+        self.assertAlmostEqual(rows["W2"]["market cap ($M)"], 800 * 16 / 20)
+        self.assertAlmostEqual(rows["W3"]["market cap ($M)"], 800 * 700 / 800)
+
+    def test_a_value_that_is_a_small_part_of_the_equity_is_a_mistake(self):
+        self.gone("OLD", datetime.date(2026, 8, 24), "bought", 30.0)
+        for concept, amount in (("Assets", 500 * M), ("StockholdersEquity", 200 * M)):
+            balance_frame(concept, amount, COMPANIES["W6"][0], self.frames, "CY2025Q4I", "2025-12-31")
+        self.assertIn("OLD", self.rows_then())
+        lisp_company_screen_history._today_cache.clear()
+        self.weekly["OLD"] = {week: close / 1000 for week, close in self.weekly["OLD"].items()}     # (a price a thousandth of the right one)
+        self.assertNotIn("OLD", self.rows_then())
+
+    def test_a_split_that_is_only_announced_is_not_counted(self):
+        listed = [{"date": "2026-12-29", "numerator": 1, "denominator": 12}, {"date": "2026-06-22", "numerator": 1, "denominator": 6}]
+        with mock.patch.object(lisp_company_screen_history.lisp_fmp, "fmp_list", lambda creds, path, parameters, who: listed):
+            self.assertEqual(self.real_splits_of("creds.json", "BOXL", "test"), [(datetime.date(2026, 6, 22), 1 / 6)])
+
+    def test_shares_counted_as_after_every_split(self):
+        history, quarter, filed = lisp_company_screen_history, datetime.date(2025, 12, 31), datetime.date(2026, 2, 20)
+        before_the_filing, after_it = datetime.date(2026, 1, 15), datetime.date(2026, 3, 2)
+        for count, splits, expected in [(10 * M, [], 10 * M), (10 * M, None, 10 * M),
+                                        (10 * M, [(after_it, 0.1)], M), (10 * M, [(before_the_filing, 0.1)], 10 * M),
+                                        (93_610, [(before_the_filing, 2.0)], 93_610_000), (44, [], 44 * M),
+                                        (3_650, [(before_the_filing, 0.01)], 3_650)]:           # (a reverse split can leave so few)
+            self.assertAlmostEqual(history.as_counted_now(history.Shares(count, quarter, filed), splits), expected)
 
     def test_a_stock_without_the_secs_shares_is_left_out(self):
         self.shares("W2", 16 * M, 20 * M)

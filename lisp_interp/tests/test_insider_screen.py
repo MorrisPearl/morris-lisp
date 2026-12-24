@@ -210,6 +210,24 @@ class TestTheScreen(ScreenTestCase):
         self.assertEqual(acme["who"], "Lee Pat (Chief Executive Officer); Roe Sam")
         self.assertEqual((beta["ticker"], beta["CEO or CFO"], str(beta["last filed"])), ("BETA", "CFO", "2026-04-30"))
 
+    def test_a_split_since_they_bought(self):
+        self.save([a_row(), a_row(insider_cik=2, traded="2026-04-15", filed="2026-04-16")])         # 1,000 shares each at $20
+        stocks = """(date 2026 5 1) :stocks (make-table "ticker" (vector "ACME") "market cap ($M)" #(10) "price" #(50))"""
+        for splits, paid, over in [([(datetime.date(2026, 4, 20), 0.1)], 40000 / 1100, 100 * (50 * 1100 / 40000 - 1)),    # (one bought before it)
+                                   ([], 20.0, 150.0), ([(datetime.date(2026, 5, 9), 0.1)], 20.0, 150.0)]:
+            with mock.patch.object(screen, "splits_of", lambda creds, ticker, who: splits):
+                row, = self.screen(stocks)
+            self.assertAlmostEqual(row["average price"], paid)
+            self.assertAlmostEqual(row["price over theirs %"], over)
+        with mock.patch.object(screen, "splits_of", lambda creds, ticker, who: None):
+            row, = self.screen(stocks)
+        self.assertNotEqual(row["average price"], 20.0)                      # (empty: it can't say)
+
+    def test_prices_too_far_apart_to_be_of_the_same_share(self):
+        self.assertAlmostEqual(screen.price_over(25.0, 20.0), 25.0)
+        for price, paid in [(100.0, 20.0), (5.0, 20.0), (None, 20.0), (20.0, None)]:
+            self.assertIsNone(screen.price_over(price, paid))
+
     def test_a_class_of_shares_is_written_as_company_screen_writes_it(self):
         self.save([a_row(cik=300)])
         stocks = """(make-table "ticker" (vector "CLS.B") "market cap ($M)" #(10) "price" #(20))"""
@@ -261,13 +279,13 @@ class TestTheBacktest(ScreenTestCase):
         path = os.path.join(self.folder, "screens.db")
         conn = sqlite3.connect(path)
         for month, day in enumerate(self.days()):
-            conn.execute('CREATE TABLE "screen %s" ("ticker" TEXT, "market cap ($M)" REAL, "price" REAL, "stopped trading" TEXT, "value when it stopped" REAL)' % day)
+            conn.execute('CREATE TABLE "screen %s" ("ticker" TEXT, "market cap ($M)" REAL, "price" REAL, "price as it traded" REAL, "stopped trading" TEXT, "value when it stopped" REAL)' % day)
             for number in range(200):
                 if number == 0 and gone_after is not None and month > gone_after:
                     continue
                 stopped = (day + datetime.timedelta(days=10)).isoformat() if number == 0 and month == gone_after else None
                 price = 10 * (1.03 if number < self.BOUGHT else 1.01) ** month
-                conn.execute('INSERT INTO "screen %s" VALUES (?, ?, ?, ?, ?)' % day, ("S%d" % number, 400 + number, price, stopped, value_at_end if stopped else None))
+                conn.execute('INSERT INTO "screen %s" VALUES (?, ?, ?, ?, ?, ?)' % day, ("S%d" % number, 400 + number, price, price, stopped, value_at_end if stopped else None))
         conn.commit()
         conn.close()
         return path
@@ -311,8 +329,9 @@ class TestTheBacktest(ScreenTestCase):
 
     def test_a_stock_that_left_the_screens_is_followed_in_the_database(self):
         first, second = datetime.date(2026, 1, 1), datetime.date(2026, 2, 1)
-        before = screen.PastScreen(first, [("AA", 30.0, 5.0, None, None), ("BB", 40.0, 5.0, None, None), ("CC", 40.0, 0.5, None, None)])
-        after = screen.PastScreen(second, [("BB", 44.0, 5.5, None, None), ("CC", 80.0, 1.0, None, None)])
+        before = screen.PastScreen(first, [("AA", 30.0, 5.0, 5.0, None, None), ("BB", 40.0, 5.0, 5.0, None, None),
+                                             ("CC", 40.0, 50.0, 0.5, None, None)])
+        after = screen.PastScreen(second, [("BB", 44.0, 5.5, 5.5, None, None), ("CC", 80.0, 100.0, 1.0, None, None)])
         closes = {"AA": {datetime.date(2025, 12, 22): 10.0, datetime.date(2026, 1, 19): 4.0}}
         returns = screen.month_returns(before, after, closes, 1.0)
         self.assertAlmostEqual(returns["AA"], -60.0)
@@ -322,6 +341,14 @@ class TestTheBacktest(ScreenTestCase):
 
     def test_what_trading_is_assumed_to_cost(self):
         self.assertEqual([screen.cost_of(value) for value in (0.5, 50, 100, 999, 4999, 1e6)], [4.0, 2.0, 1.0, 0.4, 0.15, 0.05])
+
+    def test_screens_without_the_price_as_it_traded(self):
+        self.save([a_row()])
+        old = self.make_screens()
+        conn = sqlite3.connect(old)
+        conn.execute('ALTER TABLE "screen %s" DROP COLUMN "price as it traded"' % self.days()[0])
+        conn.close()
+        self.assertLispError('(insider-screen-backtest "c" "%s" "%s" :database "%s")' % (self.path, old, self.make_prices()), "Make it again")
 
     def test_too_few_screens(self):
         self.save([a_row()])

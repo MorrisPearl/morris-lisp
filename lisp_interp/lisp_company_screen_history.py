@@ -11,11 +11,14 @@ The table has company-screen's columns, worked out only from what was known on t
       filed, so a figure restated since then is the new one.)
   The price: the close of the last week that ended before the day, from the database's weekly prices (which go back three years).
   The market value: today's, moved by the price since the day, and by the change in the number of shares (the SEC's diluted shares of the
-      latest quarter known on the day, against the latest now, allowing for the splits since, as Financial Modeling Prep lists them). A
-      stock the SEC has no diluted shares of, then or now (mostly foreign companies, whose figures it hasn't), or whose number of shares
-      changed more than 4 times over (a mistake in the SEC's figures, a split FMP doesn't list, or a company
-      that has issued shares by the billion) is left out of that day's screen, since its market value then can't be told; if FMP can't
-      say what splits there were, a change of more than a third is taken for a split, and not counted.
+      latest quarter known on the day, against the latest now, allowing for the splits since, as Financial Modeling Prep lists them: only
+      those after the filing that the SEC has the count from, since a count filed after a split allows for it already). A company with more than 4 times
+      as many shares now is valued at its shares then times the price then. (Leaving it out would be hindsight: it is mostly the companies that did badly
+      that issue so many.) A count too small for a company that trades was filed in thousands, and is made whole.
+      Left out of that day's screen, since its market value then can't be told: a stock the SEC has no diluted shares of, then or now (mostly
+      foreign companies, whose figures it hasn't), one that had more than 4 times as many shares then (a mistake in the SEC's figures, nearly always), and
+      one worth less than a twentieth of its stockholders' equity (another mistake, nearly always). If FMP can't say what splits there were, a
+      change of more than a third is taken for a split, and not counted.
   Splits Schwab missed: when a week's move is about what a split FMP lists would make it, the prices before it are put on the footing of
       the shares after it, as the updater on Cloudflare does for the last three years.
   Momentum and volatility: as company-screen has them, from the prices up to the day.
@@ -23,6 +26,9 @@ The table has company-screen's columns, worked out only from what was known on t
 
 What it can't know, and leaves empty: what analysts said (estimates, ratings, targets) and when the company reported, the trading volume, the
 gross margin, the current ratio and beta (Schwab's, of today), and the income check (Schwab's earnings per share of today).
+
+The prices are on the footing of today's shares, so that they can be compared with those of other days. What a share sold for on the day is in one more
+column, "price as it traded": a stock that has done a reverse split since sold for much less than its "price".
 
 The stocks that no longer trade: if the database has the table delisted_stocks (delisted-stocks-update, in lisp_delisted_stocks.py, makes it,
 with their weekly prices), each of them that still traded on the day is in the table too, valued at the SEC's shares then times the price, and
@@ -39,6 +45,7 @@ What it gets wrong, and how:
       under one ticker; and if not, a stock this screen isn't for.
 """
 
+import collections
 import datetime
 
 import lisp_company_screen as screen
@@ -55,7 +62,13 @@ SHARES_CONCEPTS = ("WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedA
                    "WeightedAverageNumberOfSharesOutstandingBasic")
 SHARES_QUARTERS_READ = 12                       # the quarters looked in for a company's shares: three years
 SHARES_CHANGE_AT_MOST = 1.33                    # without FMP's splits: a bigger change in the number of shares (up or down) is a split
-SHARES_CHANGE_WITH_SPLITS_AT_MOST = 4.0         # with them: a stock whose shares changed more than this isn't valued
+SHARES_CHANGE_WITH_SPLITS_AT_MOST = 4.0         # with them: with a bigger change, today's value is no guide to the value then
+IN_THOUSANDS = 1 / 250                          # with no split since, a count this small beside today's was filed in thousands
+FEWEST_SHARES = 500_000                         # an exchange wants more than this in the public's hands: a smaller count was filed in thousands
+THOUSAND = 1000
+EARLIEST_SHARES = datetime.date(2015, 1, 1)     # the filings whose days are read, to tell which splits a count of shares allows for
+LEAST_PRICE_TO_BOOK = 0.05                      # a market value under this part of the stockholders' equity is a mistake (a price a thousandth of the
+EQUITY_WORTH_COMPARING = 5e6                    # right one, say), if the equity is more than this many dollars
 SPLIT_AT_LEAST = 1.25                           # a split this big (or 1 over it), not a small stock dividend, is looked for in the prices
 WILD_WEEK = 5.0                                 # a week's move up (or down, to 1 over it) this big leaves a stock out, as above
 MISSED_SPLIT_SLACK = 1.25                       # a week's move within this factor of what a split would make is the split's
@@ -70,7 +83,7 @@ ALL_PRICES_SQL = """
     SELECT ticker, period, close FROM weekly_prices WHERE period >= ?"""
 DELISTED_SQL = """
     SELECT ticker, cik, name, industry, last_day, ended, value_at_end FROM delisted_stocks"""
-ENDING_COLUMNS = ["stopped trading", "how it ended", "value when it stopped"]
+PAST_COLUMNS = ["price as it traded", "stopped trading", "how it ended", "value when it stopped"]
 
 
 class Delisted:
@@ -99,14 +112,28 @@ def wild(closes, day):
     return any(not 1 / WILD_WEEK < closes[after] / closes[before] < WILD_WEEK for before, after in zip(weeks, weeks[1:]))
 
 
-def value_from_shares(shares, splits, price):
-    """A company's market value from its shares (the SEC's: (shares, the day of the quarter's end)) and its price then, which is on the footing
-    of the shares after any later split: the shares are counted as they would be after the splits since the quarter's end."""
-    count, end = shares
-    for day, ratio in splits or []:
-        if day > end:
-            count *= ratio
-    return count * price
+# A company's shares, as the SEC has them: how many, the end of the quarter they are of, and the day the filing that says so was filed (None if it isn't
+# known). That may be a year or more later, since a quarter's figure is given again beside the next year's.
+Shares = collections.namedtuple("Shares", "count end filed")
+
+
+def as_counted_now(shares, splits):
+    """How many shares they would be after all the stock's splits ([(day, how many for one)]) since. A filing made after a split counts the shares of
+    the quarters before it as if it had been already, so only the splits after the filing are left to allow for. A count too small for a company that
+    trades (FEWEST_SHARES) was filed in thousands, or millions -- unless a reverse split has made it small. None if there was a split since the
+    quarter, and the day of the filing isn't known."""
+    since = [(day, ratio) for day, ratio in splits or [] if day > shares.end]
+    if since and shares.filed is None:
+        return None
+    not_counted = [(day, ratio) for day, ratio in since if day > shares.filed]
+    reverse_split_counted = any(ratio < 1 and day <= shares.filed for day, ratio in since)
+    count = shares.count
+    if not reverse_split_counted:
+        while count < FEWEST_SHARES:
+            count *= THOUSAND
+    for _, ratio in not_counted:
+        count *= ratio
+    return count
 
 
 class Today:
@@ -137,7 +164,8 @@ class Today:
                 self.splits[ticker] = [(when, ratio) for when, ratio in self.splits[ticker] if when <= gone.last_day]
         for ticker, splits in self.splits.items():
             self.closes[ticker] = allow_for_missed_splits(self.closes[ticker], splits or [])
-        self.shares_now = latest_shares(credentials_path, screen.AsOf(), who)
+        self.filed_on = lisp_sec.days_of_accessions(credentials_path, EARLIEST_SHARES, screen.today(), who)
+        self.shares_now = latest_shares(credentials_path, screen.AsOf(), self.filed_on, who)
 
     def price_now(self, ticker):
         return screen.positive((self.quotes.get(ticker) or {}).get("quote", {}).get("closePrice"))
@@ -159,29 +187,31 @@ def today_for(credentials_path, database, who):
     return _today_cache[key]
 
 
-def latest_shares(credentials_path, as_of, who):
-    """Each company's shares of the latest quarter known as of the day, and the day that quarter ended: {cik: (shares, day)}, under the first of
-    SHARES_CONCEPTS it has."""
+def latest_shares(credentials_path, as_of, filed_on, who):
+    """Each company's Shares of the latest quarter known as of the day, under the first of SHARES_CONCEPTS it has: {cik: Shares}. filed_on is
+    {accession number: the day it was filed}."""
     quarters = ["CY%dQ%d" % quarter for quarter in as_of.calendar_quarters(SHARES_QUARTERS_READ)]
     shares = {}
     for concept in SHARES_CONCEPTS:
         found = screen.amounts_by_company(credentials_path, concept, quarters, who, as_of, unit="shares")
         for cik, amounts in found.items():
             if cik not in shares and amounts[0].value > 0:
-                shares[cik] = (amounts[0].value, amounts[0].end)
+                shares[cik] = Shares(amounts[0].value, amounts[0].end, filed_on.get(amounts[0].accession))
     return shares
 
 
 def splits_of(credentials_path, ticker, who):
-    """The stock's splits, as Financial Modeling Prep lists them: [(day, how many shares for one)], oldest first; None if FMP can't say."""
+    """The stock's splits so far, as Financial Modeling Prep lists them: [(day, how many shares for one)], oldest first; None if FMP can't say. (It
+    lists those announced for the coming weeks too.)"""
     try:
         listed = lisp_fmp.fmp_list(credentials_path, "/stable/splits", {"symbol": lisp_fmp.fmp_symbol(ticker)}, who)
     except LispError as problem:
         if "doesn't cover" in str(problem):
             return None
         raise
-    return sorted((moves.day(split["date"]), float(split["numerator"]) / float(split["denominator"])) for split in listed
-                  if split.get("date") and split.get("numerator") and split.get("denominator"))
+    splits = [(moves.day(split["date"]), float(split["numerator"]) / float(split["denominator"])) for split in listed
+              if split.get("date") and split.get("numerator") and split.get("denominator")]
+    return sorted((day, ratio) for day, ratio in splits if day <= screen.today())
 
 
 def allow_for_missed_splits(closes, splits):
@@ -202,21 +232,31 @@ def allow_for_missed_splits(closes, splits):
     return closes
 
 
-def shares_change(then, now, splits):
-    """How many times as many shares there were then as now: then is (shares, the day of the quarter's end), now the same, and splits the
-    stock's splits (or None if they aren't known). None if either number of shares isn't known, or the change is too big to believe
-    (SHARES_CHANGE_WITH_SPLITS_AT_MOST): the stock's market value then can't be told."""
+def value_then(then, now, splits, price_then, price_now, value_now):
+    """A company's market value on a day in the past: then and now are its Shares, splits the stock's splits (None if they aren't known), and value_now
+    Schwab's market value. That is moved by the price, and by the change in the number of shares; but a company with many times more shares now than then
+    (it has issued them to stay alive, usually) is worth its shares then times their price. None if it can't be told: the shares aren't known, or there
+    were many times more of them then, which is a mistake in the figures."""
     if not then or not now:
         return None
-    shares_then, then_end = then
+    moved = value_now * price_then / price_now
     if splits is None:
-        change = shares_then / now[0]
-        return change if 1 / SHARES_CHANGE_AT_MOST <= change <= SHARES_CHANGE_AT_MOST else 1.0
-    for day, ratio in splits:
-        if day > then_end:
-            shares_then *= ratio                # (as many shares then, counted as they would be after the split)
-    change = shares_then / now[0]
-    return change if 1 / SHARES_CHANGE_WITH_SPLITS_AT_MOST <= change <= SHARES_CHANGE_WITH_SPLITS_AT_MOST else None
+        change = then.count / now.count
+        return moved * change if 1 / SHARES_CHANGE_AT_MOST <= change <= SHARES_CHANGE_AT_MOST else moved
+    shares_then, shares_now = as_counted_now(then, splits), as_counted_now(now, splits)
+    if shares_then is None or shares_now is None:
+        return None
+    change = shares_then / shares_now
+    if change < IN_THOUSANDS and not any(day > then.end for day, _ in splits):
+        shares_then, change = shares_then * THOUSAND, change * THOUSAND
+    if change > SHARES_CHANGE_WITH_SPLITS_AT_MOST:
+        return None
+    return moved * change if change >= 1 / SHARES_CHANGE_WITH_SPLITS_AT_MOST else shares_then * price_then
+
+
+def worth_too_little(company):
+    """Whether the company's market value is so small a part of its stockholders' equity that one of the two must be a mistake."""
+    return company.equity is not None and company.equity > EQUITY_WORTH_COMPARING and company.market_value < LEAST_PRICE_TO_BOOK * company.equity
 
 
 def dividend_yield(credentials_path, ticker, day, price, who):
@@ -250,7 +290,7 @@ def company_screen_as_of(credentials_path, day, *options):
     now = today_for(credentials_path, database, who)
     as_of = screen.AsOf(day, lisp_sec.report_filing_days(credentials_path, day - FILINGS_READ, min(day + FILINGS_AFTER, screen.today()), who))
     sec = screen.SecFigures(credentials_path, who, as_of)
-    shares_then = latest_shares(credentials_path, as_of, who)
+    shares_then = latest_shares(credentials_path, as_of, now.filed_on, who)
 
     closes_then = {ticker: {week: close for week, close in weeks.items() if week + datetime.timedelta(days=WEEKDAYS_TO_THE_CLOSE) < day}
                    for ticker, weeks in now.closes.items()}
@@ -265,11 +305,10 @@ def company_screen_as_of(credentials_path, day, *options):
         if price_then is None or price_now is None or value_now is None or not now.fits_the_range(ticker) or wild(closes_then[ticker], day):
             continue
         cik = sec.cik_of.get(ticker)
-        change = shares_change(shares_then.get(cik), now.shares_now.get(cik), now.splits.get(ticker))
-        if change is None:
+        value = value_then(shares_then.get(cik), now.shares_now.get(cik), now.splits.get(ticker), price_then, price_now, value_now)
+        if value is None:
             continue
-        value_then = value_now * price_then / price_now * change
-        then = {"marketCap": value_then, "dividendYield": 0.0}
+        then = {"marketCap": value, "dividendYield": 0.0}
         answer = {"quote": {"lastPrice": price_then, "closePrice": price_then}, "reference": now.quotes[ticker].get("reference") or {}}
         answer["reference"] = {"description": answer["reference"].get("description"), "exchangeName": answer["reference"].get("exchangeName")}
         companies.append(screen.Company(ticker, now.industry_of[ticker], then, answer, sec, None, price_facts.get(ticker),
@@ -278,11 +317,15 @@ def company_screen_as_of(credentials_path, day, *options):
         price_then = close_before(now.closes.get(ticker, {}), day)
         if gone.last_day < day or price_then is None or gone.cik not in shares_then or wild(closes_then[ticker], day):
             continue
-        then = {"marketCap": value_from_shares(shares_then[gone.cik], now.splits.get(ticker), price_then), "dividendYield": 0.0}
+        shares = as_counted_now(shares_then[gone.cik], now.splits.get(ticker))      # (the price is on that footing too)
+        if shares is None:
+            continue
+        then = {"marketCap": shares * price_then, "dividendYield": 0.0}
         answer = {"quote": {"lastPrice": price_then, "closePrice": price_then}, "reference": {"description": gone.name}}
         company = screen.Company(ticker, gone.industry, then, answer, sec, None, price_facts.get(ticker), momentum_ranks.get(ticker), cik=gone.cik)
         company.gone = gone
         companies.append(company)
+    companies = [c for c in companies if not worth_too_little(c)]
     companies.sort(key=lambda c: -c.market_value)
     value_ranks = screen.combined_ranks(companies, screen.Company.value_measures)
     quality_ranks = screen.combined_ranks(companies, screen.Company.quality_measures)
@@ -290,12 +333,21 @@ def company_screen_as_of(credentials_path, day, *options):
     if given.get("dividends", True) is not False:
         for c, _, _ in chosen:
             c.fundamental["dividendYield"] = dividend_yield(credentials_path, c.ticker, day, c.price, who)
-    rows = [screen.screen_row(c, value, quality, None) + ending_of(c) for c, value, quality in chosen]
-    return table_from_tuples(rows, screen.SCREEN_COLUMNS + ENDING_COLUMNS)
+    rows = [screen.screen_row(c, value, quality, None) + (price_as_it_traded(c.price, now.splits.get(c.ticker), day),) + ending_of(c)
+            for c, value, quality in chosen]
+    return table_from_tuples(rows, screen.SCREEN_COLUMNS + PAST_COLUMNS)
+
+
+def price_as_it_traded(price, splits, day):
+    """What a share sold for on the day, from its price on the footing of today's shares: before a split of 1 for 10 since, a tenth of that."""
+    for when, ratio in splits or []:
+        if when > day:
+            price *= ratio
+    return price
 
 
 def ending_of(company):
-    """The columns of how a stock that no longer trades ended (ENDING_COLUMNS); empty for one that trades."""
+    """The columns of how a stock that no longer trades ended (the last three of PAST_COLUMNS); empty for one that trades."""
     gone = getattr(company, "gone", None)
     if gone is None:
         return (None, None, float("nan"))

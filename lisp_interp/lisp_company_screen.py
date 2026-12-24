@@ -281,6 +281,7 @@ class Amount:
         self.value = float(record["val"])
         self.start = lisp_sec.to_date(record.get("start"))
         self.end = lisp_sec.to_date(record["end"])
+        self.accession = record.get("accn")             # the number of the filing the SEC has it from: the last one to give it
 
 
 def amounts_by_company(credentials_path, concept, periods, who, as_of, unit="USD"):

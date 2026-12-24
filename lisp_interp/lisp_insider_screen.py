@@ -36,7 +36,7 @@ import statistics
 
 import lisp_company_screen
 import lisp_sec
-from lisp_company_screen_history import close_before
+from lisp_company_screen_history import close_before, splits_of
 from lisp_core import LispDate, LispError, date_argument, keyword_options
 from lisp_tables import column_values, table_columns, table_from_tuples
 
@@ -48,6 +48,8 @@ ROUTINE_YEARS = 3
 SHOWN_BUYERS = 3                                # names in the "who" column
 MOST_OF_THE_COMPANY = 0.25                      # an insider's purchases above this part of its market value are a mistake in the form, or a takeover
 MOST_DOLLARS = 1e9                              # and so is one insider's above this: a total typed where the price should be, usually
+MAYBE_A_SPLIT = 1.8                             # the price now is so many times what they paid, or that part of it: ask whether the stock has split
+NOT_THE_SAME_SHARE = 3.0                        # and with no split to explain it, so far apart in a few months they are the prices of different shares
 THOUSAND = 1e3
 MILLION = 1e6
 PERCENT = 100.0
@@ -157,6 +159,32 @@ COLUMNS = ["ticker", "company", "insiders", "routine", "bought ($K)", "of market
            "price over theirs %", "market cap ($M)", "dollar volume a day", "value rank", "quality rank", "momentum %", "who"]
 
 
+def average_price(buying, price, credentials_path, ticker, end, who):
+    """What the buyers paid a share, on average, as the shares are now. If the price now is far from it, there may have been a split since: Financial Modeling Prep
+    is asked, and each purchase made before one is counted as the shares it has become. None if it can't say."""
+    paid = buying.dollars / buying.shares
+    if not price or 1 / MAYBE_A_SPLIT < price / paid < MAYBE_A_SPLIT:
+        return paid
+    try:
+        splits = splits_of(credentials_path, ticker, who)
+    except LispError:
+        splits = None
+    if splits is None:
+        return None
+    shares = 0.0
+    for purchase in (one for theirs in buying.buyers for one in theirs):
+        shares += purchase.shares * math.prod(ratio for day, ratio in splits if purchase.traded < day < end)
+    return buying.dollars / shares
+
+
+def price_over(price, paid):
+    """How far the price is above what they paid, in percent; None if it isn't known, or the two are so far apart that they can't be of the same share: a
+    foreign company's insiders buy its ordinary shares, and an ADS here may stand for ten of them."""
+    if not price or not paid or not 1 / NOT_THE_SAME_SHARE < price / paid < NOT_THE_SAME_SHARE:
+        return None
+    return PERCENT * (price / paid - 1)
+
+
 def tickers_by_company(credentials_path, who):
     """{cik: [ticker, ...]} for the companies whose stock trades, as the SEC lists them, with a class of shares written as company-screen does (BRK.B)."""
     tickers = {}
@@ -194,7 +222,7 @@ def insider_screen(credentials_path, path, *options):
     screen as it would have been on a day in the past (then :stocks should be a company-screen-as-of that day, or there are no prices).
 
     The columns: ticker, company, insiders (how many different ones bought), routine (how many of those buy in the same month every year, which says little),
-    bought ($K), of market cap %, CEO or CFO (which of them bought), last filed, average price (what they paid), price, price over theirs %, market
+    bought ($K), of market cap %, CEO or CFO (which of them bought), last filed, average price (what they paid, allowing for splits since), price, price over theirs %, market
     cap ($M), dollar volume a day (how much of the stock trades: what you would buy should be a small part of it), value rank, quality rank, momentum %
     (from :stocks), and who (the largest buyers).
 
@@ -223,12 +251,13 @@ def insider_screen(credentials_path, path, *options):
         buying = Buying(theirs, least_bought, value)
         if not buying.buyers:
             continue
-        paid, price = buying.dollars / buying.shares, stock.get("price")
+        price = stock.get("price")
+        paid = average_price(buying, price, credentials_path, ticker, end, who)
         chiefs = ", ".join(name for name, bought in (("CEO", buying.chief_executive), ("CFO", buying.chief_financial)) if bought)
         filed = buying.last_filed
         rows.append((ticker, theirs[-1].company, len(buying.buyers), buying.routine_buyers, buying.dollars / THOUSAND,
                      PERCENT * buying.dollars / value if value else None, chiefs, LispDate(filed.year, filed.month, filed.day), paid, price,
-                     PERCENT * (price / paid - 1) if price else None, stock.get("market cap ($M)"), stock.get("dollar volume a day"),
+                     price_over(price, paid), stock.get("market cap ($M)"), stock.get("dollar volume a day"),
                      stock.get("value rank"), stock.get("quality rank"), stock.get("momentum %"), buying.who()))
     rows.sort(key=lambda row: (-(row[2] - row[3]), -row[4]))
     return table_from_tuples(rows, COLUMNS)
@@ -266,6 +295,8 @@ LEAST_PRICE = 1.0                               # dollars: below it, the step fr
 FEWEST_CHOSEN = 5                               # a month with fewer stocks than this says nothing of a rule
 FEWEST_MONTHS = 24
 SCREEN_TABLE = re.compile(r"^screen (\d{4}-\d\d-\d\d)$")
+# (Names in brackets, since SQLite takes one in double quotes that the table hasn't for a text.)
+SCREEN_SQL = "SELECT ticker, [market cap ($M)], price, [price as it traded], [stopped trading], [value when it stopped] FROM [screen %s]"
 RESULT_COLUMNS = ["rule", "size", "months", "stocks a month", "return a month %", "same size %", "better %", "standard error", "better after costs %",
                   "months better %"]
 
@@ -276,12 +307,13 @@ def cost_of(market_cap):
 
 
 class PastScreen:
-    """The stocks of a past screen: each one's market value (in millions), price, and how it ended, if it has."""
+    """The stocks of a past screen: each one's market value (in millions), price (on the footing of today's shares, as in every screen), price as it traded
+    that day, and how it ended, if it has."""
 
     def __init__(self, day, rows):
         self.day = day
-        self.stocks = {ticker: (market_cap, price, datetime.date.fromisoformat(stopped[:10]) if stopped else None, value_at_end)
-                       for ticker, market_cap, price, stopped, value_at_end in rows if market_cap is not None and price}
+        self.stocks = {ticker: (market_cap, price, as_it_traded, datetime.date.fromisoformat(stopped[:10]) if stopped else None, value_at_end)
+                       for ticker, market_cap, price, as_it_traded, stopped, value_at_end in rows if market_cap is not None and price}
 
 
 def read_screens(path, who):
@@ -291,8 +323,10 @@ def read_screens(path, who):
         names = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         days = sorted(found.group(1) for found in map(SCREEN_TABLE.match, names) if found)
         screens = [PastScreen(datetime.date.fromisoformat(day),
-                              conn.execute('SELECT "ticker", "market cap ($M)", "price", "stopped trading", "value when it stopped" FROM "screen %s"' % day).fetchall())
+                              conn.execute(SCREEN_SQL % day).fetchall())
                    for day in days]
+    except sqlite3.OperationalError as problem:
+        raise LispError("%s: %s was made by an older company-screen-backtest (%s). Make it again" % (who, path, problem))
     finally:
         conn.close()
     if len(screens) <= FEWEST_MONTHS:
@@ -318,8 +352,8 @@ def month_returns(screen, following, closes, least_price):
     """What each stock of a screen returned by the day of the next one, as percents, {ticker: percent}: by the two screens' prices; or, for one that
     isn't in the next, by what its holders got when it stopped trading, or its price in the database."""
     returns = {}
-    for ticker, (_, price, stopped, value_at_end) in screen.stocks.items():
-        if price < least_price:
+    for ticker, (_, price, as_it_traded, stopped, value_at_end) in screen.stocks.items():
+        if as_it_traded < least_price:
             continue
         if ticker in following.stocks:
             after = following.stocks[ticker][1]
@@ -352,12 +386,12 @@ def insider_screen_backtest(credentials_path, path, screens_path, *options):
     """(insider-screen-backtest creds path screens [:database db :days 90 :least-price 1]) -- whether the stocks whose insiders were buying did better than others of the same size:
     a table with a row for each rule (one insider or more who bought in the :days before, two, three, the CEO or CFO, routine buyers only) and each size of
     company. On the first of each month the rule chooses by the forms filed before it, and the stocks are held for a month, each counting the same. Stocks
-    under :least-price dollars are left out: for them the step from the bid to the ask alone looks like a large return.
+    that sold for under :least-price dollars are left out: for them the step from the bid to the ask alone looks like a large return.
     path is the file of insider-purchases-update; screens, the file of past screens that company-screen-backtest makes; and database, the file of long weekly prices that
     it used, for the stocks that left the screens.
 
-    The columns: rule, size, months (those with 5 stocks or more), stocks a month, return a month % (without dividends, if the screens were made
-    without them), same size % (of the 100 stocks nearest to each in market value), better % (the difference), standard error (of the average
+    The columns: rule, size, months (those with 5 stocks or more), stocks a month, return a month % (what the price gained, without
+    dividends), same size % (of the 100 stocks nearest to each in market value), better % (the difference), standard error (of the average
     difference; a difference of less than two of them may be luck), better after costs % (after an assumed cost of trading, from 0.05% of the price for a company over $5
     billion to 4% for one under $25 million, each way), and months better %."""
     who = "insider-screen-backtest"

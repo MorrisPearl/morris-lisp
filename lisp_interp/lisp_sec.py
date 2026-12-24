@@ -62,6 +62,7 @@ TICKERS_EXCHANGE_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
 FILING_INDEX_URL = "https://www.sec.gov/Archives/edgar/full-index/%d/QTR%d/master.gz"
 FINISHED_INDEX_CACHE_HOURS = 24 * 365     # the index of a quarter that is over doesn't change
 REPORT_FORMS = {"10-Q", "10-K", "10-KT", "10-QT", "20-F", "40-F"}     # the reports of a quarter or a year, as first filed (not amended)
+FORMS_OF_FIGURES = REPORT_FORMS | {form + "/A" for form in REPORT_FORMS} | {"6-K"}      # and those that nearly every figure of a frame is from
 CACHE_HOURS = 12
 
 ANNUAL_FORMS = {"10-K", "10-K/A", "10-KT", "10-KT/A", "20-F", "20-F/A", "40-F", "40-F/A"}
@@ -277,6 +278,13 @@ def report_filing_days(credentials_path, first_day, last_day, who):
         if form in REPORT_FORMS:
             days.setdefault(cik, []).append(datetime.date.fromisoformat(filed))
     return {cik: sorted(filed) for cik, filed in days.items()}
+
+
+def days_of_accessions(credentials_path, first_day, last_day, who):
+    """The day each report (FORMS_OF_FIGURES) was filed, by its accession number, which a record of a frame has as "accn": {accession number: day}. The
+    index's path for a report ends with the number: edgar/data/320193/0000320193-26-000077.txt."""
+    return {path.rsplit("/", 1)[-1].removesuffix(".txt"): datetime.date.fromisoformat(filed)
+            for _, _, form, filed, path in filing_index(credentials_path, first_day, last_day, who) if form in FORMS_OF_FIGURES}
 
 
 # ---------------------------------------------------------------------------

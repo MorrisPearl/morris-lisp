@@ -4781,7 +4781,8 @@ what was known then:
 |---|---|
 | The SEC's figures | Only the periods whose report had been filed before it: a period is known from the first quarterly or annual report (10-Q, 10-K, 20-F, 40-F) the company filed after it ended, by EDGAR's index of every filing. For a company not in the index, from a week after the deadline: 52 days after a quarter, 97 after a year |
 | The price | The close of the last week that ended before it, from the database's weekly prices |
-| The market value | Today's, moved by the price since, and by the change in the number of shares: the SEC's diluted shares then and now, allowing for the splits between, as Financial Modeling Prep lists them. A change of more than 4 times is taken for a mistake and not counted; so is one of more than a third, for a stock FMP has no splits for |
+| The market value | Today's, moved by the price since, and by the change in the number of shares: the SEC's diluted shares then and now, allowing for the splits between, as Financial Modeling Prep lists them (only those after the filing that has the count: one filed after a split allows for it already). A company with more than 4 times as many shares now is valued at its shares then times the price then; one with more than 4 times as many then is left out, as a mistake. A count under 500,000 was filed in thousands. For a stock FMP has no splits for, a change of more than a third is taken for a split, and not counted |
+| `price` and `price as it traded` | `price` is on the footing of today's shares, to compare with other days'. What a share sold for that day is in the other: a stock that has done a reverse split of 1 for 10 since sold for a tenth of its `price` |
 | Splits Schwab missed | When a week's move is about what a split FMP lists would make it, the prices before it are put on the footing of the shares after it, as the updater on Cloudflare does for its last three years |
 | Momentum and volatility | As `company-screen` has them, to the day |
 | The dividend yield | The dividends of the year before it (Financial Modeling Prep's), over the price |
@@ -4819,44 +4820,46 @@ The first run of `delisted-stocks-update` takes an hour or more (some thousands 
 - **Rules fitted to the past.** Every rule tried on the same two years makes the best of them look better than it is. Choose the rule first,
   and try few.
 
-**What it found, run on December 18, 2026** (and on December 23, once more of the takeovers were told from the stocks that were dropped)**.** The screens of the first of each month from January 2020 (the first with a year of prices
+**What it found, run on December 24, 2026.** The screens of the first of each month from January 2020 (the first with a year of prices
 before it, for momentum) to December 2026, 83 months, from eight years of Schwab's weekly prices and the stocks that stopped trading
 (`delisted-stocks-update`), each choice held a month, every stock counting the same, compared with every stock over $1 billion that the screen
 could value (equally weighted, as the chosen are) and with SPY (dividends included):
 
 | Chosen | Stocks | A year | Better a month than all over $1 billion | Better a month than SPY |
 |---|---|---|---|---|
-| `company-screen-candidates`: cheap, good, and rising | about 30 | 18.2% | +0.54 points (standard error 0.32) | +0.34 (0.43) |
-| The candidates without the momentum rank | about 49 | 18.7% | +0.59 (0.23) | +0.38 (0.39) |
-| Value rank 80 or more | about 291 | 14.0% | +0.25 (0.15) | +0.04 (0.37) |
-| Quality rank 80 or more | about 185 | 11.9% | +0.07 (0.16) | -0.13 (0.32) |
-| Momentum rank 80 or more | about 406 | 14.0% | +0.28 (0.28) | +0.08 (0.41) |
-| Every stock over $1 billion | about 2,000 | 10.5% | | |
+| `company-screen-candidates`: cheap, good, and rising | about 31 | 18.8% | +0.64 points (standard error 0.33) | +0.39 (0.43) |
+| The candidates without the momentum rank | about 51 | 17.4% | +0.54 (0.25) | +0.29 (0.39) |
+| Value rank 80 or more | about 320 | 13.2% | +0.23 (0.15) | -0.03 (0.36) |
+| Quality rank 80 or more | about 191 | 12.3% | +0.15 (0.17) | -0.10 (0.31) |
+| Momentum rank 80 or more | about 416 | 13.6% | +0.31 (0.28) | +0.06 (0.41) |
+| Every stock over $1 billion | about 2,000 | 9.8% | | |
 
 SPY made 14.2% a year. Year by year, the candidates, all over $1 billion, and SPY:
 
 | | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 |
 |---|---|---|---|---|---|---|---|
-| The candidates | 13.8% | 30.3% | -6.0% | 28.3% | 28.0% | 22.8% | 12.8% |
-| All over $1 billion | 20.7% | 19.2% | -19.5% | 20.5% | 13.7% | 13.2% | 11.1% |
+| The candidates | 15.6% | 40.8% | -8.3% | 24.7% | 23.3% | 22.4% | 17.4% |
+| All over $1 billion | 20.9% | 17.5% | -20.3% | 19.6% | 12.7% | 13.0% | 10.6% |
 | SPY | 18.3% | 28.7% | -18.2% | 26.2% | 24.9% | 17.7% | 8.3% |
 
 What it says, and how sure it is:
 
-- **Against the average large stock**, the candidates did better by about half a point a month, and without the momentum rank a little more:
-  2.5 standard errors from 0, more than luck often makes. Cheapness did most of it; quality alone did nothing, and momentum alone little.
+- **Against the average large stock**, the candidates did better by a little more than half a point a month, with the momentum rank or without it: about two
+  standard errors from 0 (1.9 and 2.2), which luck makes now and then. Cheapness, quality, or momentum alone did less, none of them by two standard errors.
 - **Against SPY**, they did better by a third of a point a month, but that is less than one standard error: luck could well have made it. SPY
   counts each company by its size, and the largest companies did best in these years, which no screen of cheap companies would have owned.
-- **They fell far less in 2022** (-6% against SPY's -18%), and lagged in 2020's rebound from the crash.
-- **The stocks that stopped trading** lowered the returns only a little (the candidates made 18.8% a year without them), since few companies over
-  $1 billion fail in a month; but the earliest years' are the least complete (FMP has none of the companies that stopped trading before 2021,
+- **They fell far less in 2022** (-8% against SPY's -18%), and lagged in 2020's rebound from the crash.
+- **The stocks that stopped trading** changed the returns only a little (without them the candidates made 18.5% a year, and all over $1 billion 10.1%), since few
+  companies over $1 billion fail in a month; but the earliest years' are the least complete (FMP has none of the companies that stopped trading before 2021,
   and the SEC's covers give only some of their tickers).
-- **Five rules were tried.** The best of five looks better than it is: 2.5 standard errors from the best of five is weaker than from one rule
+- **Five rules were tried.** The best of five looks better than it is: 2.2 standard errors from the best of five is weaker than from one rule
   chosen first.
+- **An earlier run flattered the average stock.** Until December 24 the screens left out the companies that later issued many more shares, and gave some
+  that have stopped trading a thousandth of their value. Most of those did badly: with them, the stocks over $1 billion made 9.8% a year and not 10.5%.
 
 Left out of every screen, as data that can't be trusted: a stock the SEC has no share count of, then or now (mostly foreign companies, which the screen
-can't rank anyway, and a few that report their shares by class, such as Visa); one whose shares changed more than 4 times over; one that moved 5
-times over in a week of the year before; and one whose prices don't fit Schwab's 52-week range today. Every stock's prices start on the same week,
+can't rank anyway, and a few that report their shares by class, such as Visa); one that had more than 4 times as many shares then as now; one worth
+less than a twentieth of its stockholders' equity (its price or its count is wrong); one that moved 5 times over in a week of the year before; and one whose prices don't fit Schwab's 52-week range today. Every stock's prices start on the same week,
 so that the stocks that stopped trading, whose prices are older, don't have a momentum before the others. Costs and taxes are left out; a
 month's 30 stocks bought and sold each month would cost something. Read it as some evidence for cheapness, and no proof of the rest.
 
@@ -4993,7 +4996,7 @@ A table with a row for each company whose officers and directors bought, by the 
 | `bought ($K)`, `of market cap %` | what they paid in all, in thousands of dollars, and as a percent of what the company is worth |
 | `CEO or CFO` | whether the chief executive, or the chief financial officer, was among them |
 | `last filed` | the day of the newest form |
-| `average price`, `price`, `price over theirs %` | what they paid a share, the price now, and how far it is above what they paid |
+| `average price`, `price`, `price over theirs %` | what they paid a share, the price now, and how far it is above what they paid. When the two are far apart, Financial Modeling Prep is asked for splits since; if it can't say, they are empty. If they are more than three times apart with no split, they are the prices of different shares (an ordinary share, and an ADS that stands for ten), and the last is left empty |
 | `market cap ($M)`, `dollar volume a day` | what the company is worth, and how much of its stock trades in a day. For a very small company the second matters as much as anything here: if $5,000 trades in a day, buying $20,000 takes a week, or moves the price |
 | `value rank`, `quality rank`, `momentum %` | from `:stocks`, a table from `company-screen`; empty without it |
 | `who` | the three largest buyers, with their titles |
@@ -5018,6 +5021,41 @@ before (nobody outside knows of a purchase until then), holds their stocks for a
 to it in market value. `screens` is a file of past screens (`company-screen-backtest`, with `:least-market-cap 0` for the smallest companies), and
 `:database` the file of long weekly prices they were made from. A stock that stopped trading counts at what its holders got, and one that isn't in the next
 month's screen is followed in the database, so that companies that failed or shrank aren't forgotten.
+
+The table has a row for each rule (one insider or more, two, three, the CEO or CFO, only routine buyers) and each size of company: how many months had five
+such stocks or more, how many stocks a month, what they returned, what the stocks of the same size did, the difference and its standard error, and the
+difference after an assumed cost of trading: 4% of the price each way under $25 million, 2% under $100 million, 1% under $300 million, 0.4% under $1
+billion, 0.15% under $5 billion, and 0.05% above. Returns are of the price alone, without dividends, for the chosen and for the others alike. Stocks that
+sold for less than `:least-price` that day are left out.
+
+**What it found, run on December 24, 2026**: 95 months, from January 2019 to December 2026, about 3,300 to 3,900 companies a month down to the smallest, for companies
+whose officers or directors (one or more) had bought $10,000 or more in the 90 days before:
+
+| Company's size | Stocks a month | Better a month than others of the size, before costs | Standard error | After the assumed costs |
+|---|---|---|---|---|
+| All | 544 | +0.14 points | 0.12 | -0.21 |
+| Under $25 million | 15 | +0.16 | 0.98 | -3.18 |
+| $25 to $100 million | 65 | +0.81 | 0.41 | -0.54 |
+| $100 to $300 million | 109 | +0.24 | 0.22 | -0.39 |
+| $300 million to $1 billion | 126 | +0.12 | 0.18 | -0.13 |
+| $1 to $5 billion | 132 | -0.08 | 0.17 | -0.17 |
+| Over $5 billion | 96 | -0.10 | 0.15 | -0.13 |
+
+- **Over $300 million it found nothing**: every difference in the table there is smaller than its own standard error.
+- **From $25 to $100 million there may be something.** Those stocks did better by 0.81 points a month, two standard errors from 0. It was there in 2019 to 2022 (+0.94) and
+  since (+0.68), and doesn't rest on a few stocks that rose tenfold (+0.66, standard error 0.30, if no stock's month counts for more than +100%). But it is the best of
+  some thirty pairs of a rule and a size, and the best of thirty often looks this good by luck.
+- **Costs decide it.** The rule replaces about a third of its stocks each month. With a cost of more than 1.2% of the price each way, there is nothing left of the 0.81;
+  at the 2% assumed here it loses. Somebody who buys a few such stocks patiently, at a price of their own choosing, pays less than somebody who must trade that day.
+- **More buyers, or the chief executive, didn't clearly help.** With three insiders or more, the stocks from $100 to $300 million did better by 0.80 (standard error 0.51),
+  and those from $25 to $100 million by 1.64 (1.41), which are too unsure to mean much. The CEO or CFO: +0.04 (0.18) over all sizes. Too few companies had only routine
+  buyers to say anything of them.
+- **Under $25 million nothing can be said**: fifteen stocks a month, moving so much that the standard error is a whole point a month. With the stocks that sold for less than a
+  dollar (`:least-price 0`) it looks worse than nothing: -2.87 (2.15).
+
+What it can't tell you: how much of each stock traded (the past screens have no volume), so that some of the smallest couldn't have been bought at the price; the
+companies that aren't in the industry list, which are many of the smallest; and stocks that were only traded over the counter and have died since, as the ones that
+stopped trading are known only for the three large exchanges, and so the smallest sizes look a little better than they were, the chosen and the others alike.
 
 ### Special situations
 
@@ -5050,7 +5088,7 @@ signed in.
 | `ticker`, `company`, `market cap ($M)`, `price` | the company, its market value in millions, and its price now. A company that doesn't trade yet has no ticker |
 | `dollar volume a day` | the dollars of the stock that trade in a day (the average of the last ten). What you mean to buy, or to sell, should be a small part of it |
 | `offer from ($)`, `offer to ($)` | what a share gets: a range, or the same number twice. For a bank's conversion, what the new shares are sold at |
-| `over the price %` | how far the most a share may get is above the price now. Empty when the two can't be compared: part of the payment is in shares, the offer is at net asset value, or the price may be in Canadian dollars |
+| `over the price %` | how far the most a share may get is above the price now. Empty when the two can't be compared: part of the payment is in shares, the offer is at net asset value, or the price may be in Canadian dollars; and for a buyout more than 50% away from the price, which is more likely a figure misread than a bargain |
 | `date` | when the offer ends, the holders vote, or the new shares are given |
 | `odd lots first` | whether a tender offer takes all the shares of holders of fewer than 100 before it takes the others' |
 | `other party`, `stake %` | the buyer, the parent of a spin-off, or the activist, and how much of the company the activist has |

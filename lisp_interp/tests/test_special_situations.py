@@ -82,6 +82,18 @@ class TestReadingWords(LispTestCase):
                 "Silence ADS), less a $0.05 per Silence ADS cancellation fee")
         self.assertEqual(situations.cash_a_share(text, "Silence Therapeutics"), (20.0, False))
 
+    def test_what_a_buyer_pays_for_another_company_is_not_an_offer_for_it(self):
+        text = ("you: each share of the other company will be converted into the right to receive 1.45 shares of newly issued common stock of the Company, "
+                "par value $0.01 per share; and $0.05 in cash per share")
+        self.assertEqual(situations.cash_a_share(text, "Sunrise"), (None, False))
+        text = "you: each share of common stock of the Company will be converted into the right to receive 1.45 shares of Parent and $5.00 in cash"
+        self.assertEqual(situations.cash_a_share(text, "Sunrise")[0], 5.0)
+
+    def test_what_an_ads_trades_at_is_not_the_offer(self):
+        text = "the closing price of the ADSs on October 28, 2026 was $1.10 per ADS. Upon completion of the merger you will receive shares"
+        self.assertEqual(situations.cash_a_share(text, "Chemomab"), (None, False))
+        self.assertEqual(situations.cash_a_share(text + ". Holders will receive $2.00 in cash per ADS", "Chemomab"), (2.0, False))
+
     def test_the_price_of_the_whole_deal_is_not_a_share_price(self):
         self.assertEqual(situations.cash_a_share("the Company will sell its business for $1,420,000 in cash", "Global Arena"), (None, False))
 
@@ -211,6 +223,12 @@ CENTRAL INDEX KEY: 0000000099
         self.assertEqual((row["ticker"], row["other party"]), ("MG", "BERETTA HOLDING S.A."))
         self.assertIn("for up to 2,400,184 shares only", row["what it says"])
         self.assertIn("far from the price", row["what it says"])        # (44.80 for a share at 20)
+        self.assertIsNone(self.missing(row["over the price %"]))
+        self.assertNotIn("has passed", row["what it says"])
+
+    def test_a_buyout_whose_day_has_passed(self):
+        self.file("DEFM14A", "2026-10-03", 20, [("DEFM14A", "<p>The special meeting will be held on December 4, 2026. You will receive $20.35 in cash.</p>")])
+        self.assertIn("that day has passed", self.rows("buyout")[0]["what it says"])
 
     def test_an_offer_in_canadian_dollars_is_not_set_against_the_price(self):
         self.file("SC 13E3", "2026-12-03", 20, [("SC 13E3", "<p>You will receive $26.00 in cash.</p>")], "BUSINESS ADDRESS:\nSTATE: A0\nZIP: T2P\n")
