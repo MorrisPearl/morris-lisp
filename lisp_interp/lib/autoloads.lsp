@@ -79,6 +79,9 @@
 ; Root finding and minimizing
 (lazy-load "solver.lsp" ridders nelder-mead)
 
+; A generator of every order of a list's elements (see "Generators" in lisp_interpreter_reference.md)
+(lazy-load "permutations.lsp" permutations)
+
 ; Clustering by Meta's e-means, and by Lloyd's k-means to compare (see "Clustering by e-means" in lisp_library_reference.md)
 (lazy-load "e_means.lsp"
   e-means lloyd-k-means clustering-loss clustering? clustering-centers clustering-labels clustering-columns clustering-epochs

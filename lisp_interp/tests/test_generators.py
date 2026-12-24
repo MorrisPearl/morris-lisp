@@ -3,10 +3,14 @@
 (lisp_core.py, "Generators"). The interrupt in a real Jupyter kernel is in test_debugging.py."""
 
 import gc
+import itertools
+import math
 import threading
 import weakref
 
+import lisp_builtins
 import lisp_core
+import lisp_help
 from support import *  # noqa: F401,F403
 
 
@@ -598,6 +602,56 @@ class TestTracingAndDebugging(GeneratorTestCase):
         with self.assertRaises(lisp_core.LispError):
             self.run_with_input("(generator-next g)", ["(continue)"])
         self.assertIn("--- error: car: not a pair: 7 ---", self.console.getvalue())
+
+
+class TestPermutations(GeneratorTestCase):
+    """lib/permutations.lsp."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_lisp('(load "permutations.lsp")')
+
+    def test_the_same_as_pythons_in_the_same_order(self):
+        for n_items in range(7):
+            items = list(range(n_items))
+            expected = ["(%s)" % " ".join(str(item) for item in order) for order in itertools.permutations(items)]
+            self.assertEqual(len(expected), math.factorial(n_items))
+            self.assertShows("(generator->list (permutations '(%s)))" % " ".join(str(item) for item in items),
+                             "(%s)" % " ".join(expected))
+
+    def test_elements_of_any_kind(self):
+        self.assertAll([
+            ("(generator->list (permutations '(#f ())))", "((#f ()) (() #f))"),
+            ("(generator->list (permutations '((1 2) (3))))", "(((1 2) (3)) ((3) (1 2)))"),
+            ("(generator->list (permutations '(a a)))", "((a a) (a a))"),           # (equal elements count as different ones)
+        ])
+
+    def test_only_those_that_are_asked_for_are_made(self):
+        # (all of the permutations of 100 elements would never be done)
+        self.run_lisp("(define orders (permutations (loop for i from 1 to 100 collect i)))")
+        self.assertShows("(list-tail (generator-next orders) 97)", "(98 99 100)")
+        self.assertShows("(list-tail (generator-next orders) 97)", "(98 100 99)")
+        self.assertShows("(list-tail (generator-next orders) 97)", "(99 98 100)")
+
+    def test_each_is_a_new_list_and_the_list_given_is_left_alone(self):
+        self.run_lisp("""
+            (define items (list 1 2 3))
+            (define orders (permutations items))
+            (define first-order (generator-next orders))
+            (set-car! first-order 'changed)""")
+        self.assertShows("(generator->list orders)", "((1 3 2) (2 1 3) (2 3 1) (3 1 2) (3 2 1))")
+        self.assertShows("items", "(1 2 3)")
+
+    def test_not_a_list(self):
+        self.assertLispError("(generator-next (permutations 5))", "permutations: expected a list, not 5")
+
+    def test_help_reads_a_library_s_generator_without_loading_the_library(self):
+        env = lisp_builtins.make_global_env(output=lambda text: None)
+        lisp_core.run_file(os.path.join(LIB, "autoloads.lsp"), env)
+        text = lisp_help.documentation(env, "permutations")
+        self.assertTrue(text.startswith("(permutations items)\n  Every permutation of the list items"), text)
+        self.assertTrue(text.endswith("It is in permutations.lsp, which is loaded the first time it is called."), text)
+        self.assertEqual(lisp_core.to_string(lisp_help.function_parameters(env.get("permutations"))), "(items)")
 
 
 if __name__ == "__main__":

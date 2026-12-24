@@ -150,8 +150,8 @@ def python_report(lines_run):
         print("  %-24s %-40s line %5d  %4d lines" % (name, function, first, size))
 
 
-# A library's functions: (define (name ...)), (defun name ...) and (defmethod name ...).
-FUNCTION = re.compile(r"^\((?:define\s+\(|defun\s+|defmethod\s+)([^\s()]+)", re.M)
+# A library's functions: (define (name ...)), (define-generator (name ...)), (defun name ...) and (defmethod name ...).
+FUNCTION = re.compile(r"^\((?:define\s+\(|define-generator\s+\(|defun\s+|defmethod\s+)([^\s()]+)", re.M)
 
 
 def lisp_report(lisp_calls):

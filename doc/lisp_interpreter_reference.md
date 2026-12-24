@@ -95,6 +95,7 @@ end.
     - [generator->list](#generator-list)
     - [generator?](#generator-1)
     - [generator-close!](#generator-close)
+    - [permutations](#permutations)
   - [Structs](#structs)
     - [defstruct](#defstruct)
     - [with-struct](#with-struct)
@@ -1602,6 +1603,30 @@ cleaned?                                                    ; => #t
 ```
 
 A generator that runs to its end, or is stopped by an error, does its cleanups itself.
+
+#### permutations
+#### `(permutations items)`
+(In `lib/permutations.lsp`.) A generator of every order that the elements of the list `items` can be put in, each as a new list. The
+first is `items` as it is, and they go on in the order of the elements' places in it:
+
+```lisp
+(generator->list (permutations '(a b c)))
+; => ((a b c) (a c b) (b a c) (b c a) (c a b) (c b a))
+```
+
+A list of `n` elements has `n!` of them, which is soon a great many: 40,320 for 8 elements, and 3,628,800 for 10. So go through them one
+at a time, and stop when you have what you want. Here is the digits' puzzle SEND + MORE = MONEY made smaller, TO + GO = OUT:
+
+```lisp
+(dolist (digits (permutations '(0 1 2 3 8)))
+  (destructuring-bind (t-digit o g u unused) digits
+    (when (= (+ (* 10 t-digit) o (* 10 g) o)
+             (+ (* 100 o) (* 10 u) t-digit))
+      (return (list :t t-digit :o o :g g :u u)))))          ; => (:t 2 :o 1 :g 8 :u 0)
+```
+
+Each element counts as a different one, even if some are equal: `'(a a)` has two permutations, both `(a a)`. The only permutation of the
+empty list is the empty list.
 
 #### What to know about generators
 

@@ -153,14 +153,20 @@ def library_file(path):
     return kept[1], kept[2]
 
 
+def defines_function(head, second, name):
+    """Whether a form that begins with head and second defines the function called name: (define (name ...) ...) or
+    (define-generator (name ...) ...)."""
+    return head in (Symbol("define"), Symbol("define-generator")) and isinstance(second, Pair) and second.car == Symbol(name)
+
+
 def definition_in(forms, name):
-    """The documentation of the function called name among the forms of a Lisp file, from its (define (name ...) "docstring" ...)
-    or (defgeneric name (...) "docstring"); None if they have neither."""
+    """The documentation of the function called name among the forms of a Lisp file, from its (define (name ...) "docstring" ...),
+    or define-generator, or (defgeneric name (...) "docstring"); None if they have none of these."""
     for form in forms:
         if not (isinstance(form, Pair) and isinstance(form.cdr, Pair)):
             continue
         head, second = form.car, form.cdr.car
-        if head == Symbol("define") and isinstance(second, Pair) and second.car == Symbol(name):
+        if defines_function(head, second, name):
             how_called = to_string(second)
             text = docstring(pairs_to_list(form.cdr.cdr))
             return joined(how_called, text) if text else how_called
@@ -172,13 +178,13 @@ def definition_in(forms, name):
 
 
 def parameters_in(forms, name):
-    """The parameter list of the function called name among the forms of a Lisp file, from its (define (name ...) ...);
-    None if it has none there."""
+    """The parameter list of the function called name among the forms of a Lisp file, from its (define (name ...) ...)
+    or define-generator; None if it has none there."""
     for form in forms:
         if not (isinstance(form, Pair) and isinstance(form.cdr, Pair)):
             continue
         head, second = form.car, form.cdr.car
-        if head == Symbol("define") and isinstance(second, Pair) and second.car == Symbol(name):
+        if defines_function(head, second, name):
             return second.cdr
     return None
 
