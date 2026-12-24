@@ -67,6 +67,8 @@ that use all this are described in
   - [Screening companies](#screening-companies)
   - [Choosing companies, and checking the choice](#choosing-companies-and-checking-the-choice)
   - [A brief on a company](#a-brief-on-a-company)
+  - [Insiders who are buying](#insiders-who-are-buying)
+  - [Special situations](#special-situations)
   - [Comparing companies](#comparing-companies)
   - [Reports with control breaks](#reports-with-control-breaks)
 - [Dates and cash flows](#dates-and-cash-flows)
@@ -4518,8 +4520,14 @@ been.
 ### Screening companies
 
 (In `lisp_company_screen.py`.) `compare-companies` looks closely at a few companies; `company-screen` is how to find the few. It is a
-table of **every company whose stock trades** -- the stocks of the database's table `ticker_industry` that Schwab knows, about
-4,600 -- with what each is priced at, what it earns, what it owes, and how it ranks in its own industry.
+table of **every company whose stock trades**, down to the very smallest -- about 7,300, of which some 1,700 are worth less than $25
+million -- with what each is priced at, what it earns, what it owes, and how it ranks in its own industry.
+
+They are the stocks that Schwab knows of the database's table `ticker_industry` (about 4,600), and of the SEC's list of companies. One that only the
+SEC lists -- most of the smallest, those that trade over the counter, foreign companies, and those new to the market -- has the industry `not
+classified`, and no value rank or quality rank, since those are places within an industry. A few of Schwab's market values for shares over the
+counter are far wrong (a foreign company's, mostly): look before you believe one. The stocks of blank-check companies are there too.
+Before you buy a very small company, look at `dollar volume a day`: what you mean to buy should be a small part of it.
 
 ```lisp
 (define stocks (company-screen creds))                       ; a minute or two the first time in a day, half a minute after
@@ -4948,6 +4956,127 @@ Banks, insurers, and other financial companies aren't judged by their debt or ca
 reason to look harder, not a verdict: Beyond Meat's net income of $318 million over four quarters, a profit, was a gain on its debt, and its
 cash from operations was -$89 million, which the flag of earnings without cash points to. Before buying, read the risk factors of the
 latest 10-K (`sec-filing-text`).
+
+### Insiders who are buying
+
+(In `lisp_insider_purchases.py` and `lisp_insider_screen.py`.) The officers and directors of a company sell its shares for many reasons: to
+pay a tax, to buy a house, not to have everything in one stock. They buy them in the market, with their own money, for one: they expect them to be
+worth more. They must report it within two business days (Form 4). `sec-insider-trades` lists the trades of one company; these functions
+look at every company at once, down to the smallest.
+
+<!-- not run by the tests: it reads ten years of the SEC's files -->
+```lisp
+(define creds "/path/to/credentials.json")
+(insider-purchases-update creds "insider_purchases.db")            ; ten years of purchases: some minutes the first time, then only what is new
+
+(define buying (insider-screen creds "insider_purchases.db"))      ; the companies whose insiders bought in the last 90 days
+(display-table (table-where buying "market cap ($M)" 100 :test >)) ; those worth less than $100 million
+
+(define stocks (company-screen creds))                             ; beside how cheap and how good each company is
+(define both (insider-screen creds "insider_purchases.db" :stocks stocks))
+(display-table (table-where both "value rank" 75 :test <))         ; (above 75: :test is asked whether 75 is less than the rank)
+```
+
+#### `(insider-purchases-update creds path [:from date])`
+Brings a SQLite file of insiders' purchases up to today, making it if it isn't there, and returns how many there are by year. The purchases are those with
+the code `P` on every company's Form 4s since `:from` (January 1, 2016, unless you say): about 335,000. Each quarter comes from the SEC's own file of it
+(https://www.sec.gov/data-research/sec-markets-data/insider-transactions-data-sets), some days after the quarter ends; the days since, from the
+Form 4s that Financial Modeling Prep lists as purchases, each read at the SEC for its footnotes: about three a second, so up to 25 minutes if it hasn't been
+run all quarter. A run that is stopped carries on where it was. It needs `sec_user_agent` and `fmp_api_key` in the credentials file.
+
+#### `(insider-screen creds path [:stocks table :day d :days 90 :least-bought 10000])`
+A table with a row for each company whose officers and directors bought, by the forms filed in the last `:days`; those with the most buyers first.
+
+| Column | What it is |
+|---|---|
+| `insiders`, `routine` | how many different people bought, and how many of them are **routine** buyers: they bought in the same month of each of the three years before, which says little |
+| `bought ($K)`, `of market cap %` | what they paid in all, in thousands of dollars, and as a percent of what the company is worth |
+| `CEO or CFO` | whether the chief executive, or the chief financial officer, was among them |
+| `last filed` | the day of the newest form |
+| `average price`, `price`, `price over theirs %` | what they paid a share, the price now, and how far it is above what they paid |
+| `market cap ($M)`, `dollar volume a day` | what the company is worth, and how much of its stock trades in a day. For a very small company the second matters as much as anything here: if $5,000 trades in a day, buying $20,000 takes a week, or moves the price |
+| `value rank`, `quality rank`, `momentum %` | from `:stocks`, a table from `company-screen`; empty without it |
+| `who` | the three largest buyers, with their titles |
+
+With no `:stocks`, every company that the SEC lists can be there, of any size, with Schwab's price, market value and volume. With it, only the table's
+companies. `:day` gives the screen as it would have been on a day in the past, from the forms filed before it.
+
+**What is left out**, because it says little about what the buyer thinks:
+
+- purchases of anything but common shares (or units, or an ADS);
+- those of people who are neither officers nor directors. An owner of a tenth of the company is often a fund, and so is left out, even if it has a
+  director on the board;
+- those under a plan set up in advance (a 10b5-1 plan), and those of plans that buy every month: dividend reinvestment, an employee stock purchase plan, a 401(k);
+- those in an offering, a private placement, or a bank's conversion, where the price was fixed and the company often asked them to buy. This and
+  the line above go by the form's footnotes, so one without a footnote isn't caught;
+- those reported more than 30 days late, and buyers of less than `:least-bought` dollars in all;
+- a total that can't be right (more than a quarter of the company, or a billion dollars): people type the total where the price should be.
+
+#### `(insider-screen-backtest creds path screens [:database db :days 90 :least-price 1])`
+Whether this has foretold anything. On the first of each month it takes the companies whose insiders had bought, by the forms **filed** in the `:days`
+before (nobody outside knows of a purchase until then), holds their stocks for a month, each counting the same, and compares each with the 100 stocks nearest
+to it in market value. `screens` is a file of past screens (`company-screen-backtest`, with `:least-market-cap 0` for the smallest companies), and
+`:database` the file of long weekly prices they were made from. A stock that stopped trading counts at what its holders got, and one that isn't in the next
+month's screen is followed in the database, so that companies that failed or shrank aren't forgotten.
+
+### Special situations
+
+(In `lisp_special_situations.py`.) Events that move a stock for reasons that have little to do with its business: a company buying back
+its shares, being bought, splitting in two, converting from a mutual bank, winding up, or being pressed by a large holder. Most of the
+large ones are watched by funds that do nothing else. The small ones often aren't, because a position big enough to matter to a fund
+can't be bought, and a few are only open to small holders.
+
+```lisp
+(define creds "/path/to/credentials.json")
+(define found (special-situations creds))                           ; all six kinds: some minutes the first time, seconds after that
+(display-table found '() :max-rows #f)
+
+(define offers (special-situations creds :kinds "tender offer"))    ; one kind
+(display-table (table-where offers "odd lots first" "yes"))
+
+(define deals (special-situations creds :kinds '("buyout" "liquidation") :days 90))
+(display-table (table-sort (table-where deals "market cap ($M)" 500 :test >) "over the price %" #t))
+```
+
+#### `(special-situations creds [:kinds k :days n])`
+A table with a row for each situation, by kind, the newest first. `:kinds` is one kind, or a list of them (all six, unless you say). `:days`
+is how many days of filings are read: 60 for activists, 120 for tender offers, 180 for buyouts, and a year for the rest, unless you say. It
+needs the credentials file's `sec_user_agent`; the prices and market values are Schwab's, and are left empty, with a note, if you aren't
+signed in.
+
+| Column | What it is |
+|---|---|
+| `kind`, `filed`, `form`, `link` | the kind, and the day, form and address of the filing it was read from |
+| `ticker`, `company`, `market cap ($M)`, `price` | the company, its market value in millions, and its price now. A company that doesn't trade yet has no ticker |
+| `dollar volume a day` | the dollars of the stock that trade in a day (the average of the last ten). What you mean to buy, or to sell, should be a small part of it |
+| `offer from ($)`, `offer to ($)` | what a share gets: a range, or the same number twice. For a bank's conversion, what the new shares are sold at |
+| `over the price %` | how far the most a share may get is above the price now. Empty when the two can't be compared: part of the payment is in shares, the offer is at net asset value, or the price may be in Canadian dollars |
+| `date` | when the offer ends, the holders vote, or the new shares are given |
+| `odd lots first` | whether a tender offer takes all the shares of holders of fewer than 100 before it takes the others' |
+| `other party`, `stake %` | the buyer, the parent of a spin-off, or the activist, and how much of the company the activist has |
+| `what it says` | the rest, in a few words |
+
+**The figures are read from the words of the filings**, by the ways such filings are usually written. A figure that isn't written in one of
+those ways is left empty, and never guessed. Some will still be wrong. **Open the link and read the filing before you do anything.**
+
+What each kind is, why its price might be wrong, and how it commonly goes wrong:
+
+| Kind | Why the price might be wrong | How it goes wrong |
+|---|---|---|
+| **Tender offer**: a company offers to buy some of its own shares, at a price or within a range, until a date (SC TO-I) | The offer is above the price, and with an **odd-lot** rule a holder of 1 to 99 shares has all of them bought, when a larger holder may have only part taken. No fund can do that with enough money to matter | In an offer with a range, the company pays the lowest price that gets it enough shares: often the bottom, and the table's percentage is of the top. It can be extended or withdrawn. The gain on 99 shares is small, and what isn't bought falls back when the offer ends |
+| **Buyout**: a company is being bought for cash (DEFM14A, PREM14A, SC TO-T, SC 13E3) | The price stays a little under the offer until the deal closes, and whoever holds it is paid for waiting and for the chance that it fails | When a deal fails the price falls back to where it was before, which is many times the gap. A wide gap usually means that the market doubts it. A price **above** the offer means that a higher one is expected, or that the figure was misread |
+| **Spin-off**: a company gives its holders the shares of a part of it (10-12B) | Holders sell the new shares without looking at them: it is too small for them, or not what they bought, or isn't in their index | The parent often leaves its debts or its worst business in the new company. The studies that found spin-offs doing better are of years up to about 2013, and the idea is widely known since |
+| **Bank conversion**: a mutual bank sells shares for the first time, or a mutual holding company sells the rest of its bank (S-1, 424B3) | The new money goes into the bank and belongs to those who buy, so the shares are often sold for less than the bank's book value. Depositors come first, and most sales are too small for a fund | Only depositors on a day long past have the first right to buy. Many such banks earn little, and can't be bought by another for three years. The gains on the first day were found in studies that are old (one of 2009, of 34 second steps) |
+| **Liquidation**: the holders vote to sell what the company owns and pay out the money (proxy statements with a plan of liquidation or dissolution) | The company's estimate of what it will pay out is above the price, and few want to hold a stock that will stop trading | The estimate is the company's own, and what is paid is often less, and later. The shares may stop trading, so that you can't sell while you wait. Once some has been paid out, the estimate no longer compares with the price, so it isn't compared after the vote |
+| **Activist**: a new holder of more than 5% says that they want something: seats on the board, a sale, or only that the shares are undervalued (Schedule 13D) | They have done the work, and may get what they want | The price has usually moved by the day it is filed. Many get nothing. Some are the company's own investors or partners, with other purposes, and what they say is only what they say |
+
+What is left out: offers for options, warrants, bonds and preferred shares; companies formed only to merge with another (SPACs), whose votes
+to wind up pay back what was put in; funds that are closed (their shares are bought back at net asset value); deals paid in shares alone;
+tender offers that are over; and activists who have half of the company or more, or who only say what they *might* do. A share that
+trades as an ADS is compared with what an ADS gets, not the share that it stands for.
+
+This is a list of things to read about, not of things to buy. None of the kinds has been tested here for whether it would have made
+money.
 
 ### Comparing companies
 

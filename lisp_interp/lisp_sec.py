@@ -252,12 +252,11 @@ def frame(credentials_path, concept, period, who, unit="USD", taxonomy="us-gaap"
     return {int(record["cik"]): record for record in answer.get("data", [])}
 
 
-def report_filing_days(credentials_path, first_day, last_day, who):
-    """The days each company filed its quarterly and annual reports (REPORT_FORMS), from EDGAR's index of every filing of each calendar
-    quarter from first_day's to last_day's: {cik: [day, ...]}, oldest first. An index of a quarter that is over is kept for a year."""
+def filing_index(credentials_path, first_day, last_day, who):
+    """EDGAR's index of every filing of each calendar quarter from first_day's to last_day's: (cik, company name, form, day filed as "2026-12-23",
+    path) for each. An index of a quarter that is over is kept for a year."""
     headers = list_to_pairs([Pair(LispString("User-Agent"), LispString(user_agent(credentials_path, who)))])
     today = datetime.date.today()
-    days = {}
     year, quarter = first_day.year, (first_day.month - 1) // 3 + 1
     while (year, quarter) <= (last_day.year, (last_day.month - 1) // 3 + 1) and datetime.date(year, 3 * quarter - 2, 1) <= today:
         over = (year, quarter) < (today.year, (today.month - 1) // 3 + 1)
@@ -265,9 +264,18 @@ def report_filing_days(credentials_path, first_day, last_day, who):
         # Each line is CIK|Company Name|Form Type|Date Filed|Filename, after a heading that ends with a line of dashes.
         for line in gzip.decompress(data).decode("latin-1").splitlines():
             fields = line.split("|")
-            if len(fields) == 5 and fields[2] in REPORT_FORMS and fields[0].isdigit():
-                days.setdefault(int(fields[0]), []).append(datetime.date.fromisoformat(fields[3]))
+            if len(fields) == 5 and fields[0].isdigit():
+                yield int(fields[0]), fields[1], fields[2], fields[3], fields[4]
         year, quarter = (year + 1, 1) if quarter == 4 else (year, quarter + 1)
+
+
+def report_filing_days(credentials_path, first_day, last_day, who):
+    """The days each company filed its quarterly and annual reports (REPORT_FORMS), from EDGAR's index of every filing of each calendar
+    quarter from first_day's to last_day's: {cik: [day, ...]}, oldest first."""
+    days = {}
+    for cik, _, form, filed, _ in filing_index(credentials_path, first_day, last_day, who):
+        if form in REPORT_FORMS:
+            days.setdefault(cik, []).append(datetime.date.fromisoformat(filed))
     return {cik: sorted(filed) for cik, filed in days.items()}
 
 

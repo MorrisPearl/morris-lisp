@@ -120,6 +120,45 @@ class ScreenTestCase(LispTestCase):
         return {str(dict(columns)["ticker"][i]): {name: values[i] for name, values in columns} for i in range(len(columns[0][1]))}
 
 
+class TestTheCompaniesNotInTheList(ScreenTestCase):
+    """Those that the SEC lists and the database's table ticker_industry hasn't: W1 is taken out of the table here."""
+
+    def setUp(self):
+        super().setUp()
+        self.kind = "COE"
+        industries = [(ticker, "Widgets") for ticker in COMPANIES if ticker != "W1"]
+        real_answer = self.schwab_answer
+
+        def with_the_kind(credentials_path, path, who, parameters):
+            answer = real_answer(credentials_path, path, who, parameters)
+            if "W1" in answer:
+                answer["W1"]["assetSubType"] = self.kind
+            return answer
+
+        for target, name, fake in ((lisp_financial_peers, "read_tables", lambda database, who: (industries, [])), (lisp_schwab, "api_get", with_the_kind)):
+            patcher = mock.patch.object(target, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_it_is_in_the_screen_without_ranks(self):
+        row = self.rows()["W1"]
+        self.assertEqual(row["industry"], "not classified")
+        self.assertTrue(missing(row["value rank"]) and missing(row["quality rank"]))
+        self.assertFalse(missing(row["market cap ($M)"]) or missing(row["dollar volume a day"]))
+
+    def test_a_fund_is_not(self):
+        self.kind = "ETF"
+        self.assertNotIn("W1", self.rows())
+
+    def test_by_industry(self):
+        self.assertEqual(list(self.rows(""":industries "not classified\"""")), ["W1"])
+        self.assertNotIn("W1", self.rows(""":industries "Widgets\""""))
+
+    def test_one_ticker_for_a_company(self):
+        listed = {"AA": 1, "AA.WS": 1, "BB": 2, "CC": 3, "CC.B": 3}
+        self.assertEqual(screen.tickers_not_in_the_list(listed, {"CC.B": "Steel"}), ["AA", "BB"])
+
+
 class TestTheNumbers(ScreenTestCase):
 
     def test_income_is_of_the_last_four_quarters_and_cash_flow_of_the_year(self):

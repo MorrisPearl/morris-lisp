@@ -4,7 +4,7 @@
   (rank-in-groups column groups [:lowest-best #t])
 
 compare-companies looks closely at a few companies; company-screen is how to find the few. It is a table with a row for each
-stock of the database's table ticker_industry (about 4,700) that trades, and its price, what it is priced at, what it earns, what
+stock that trades, of the database's table ticker_industry (about 4,700) and of the SEC's list, and its price, what it is priced at, what it earns, what
 it owes, and how it ranks in its own industry: table-filter chooses from it.
 
 Where the numbers come from:
@@ -135,6 +135,11 @@ LEAST_RANKED = 5                        # an industry with fewer companies than 
 LEAST_MEASURES = 2                      # a company with fewer of a rank's measures than this hasn't the rank
 PERCENT = 100.0
 NAN = float("nan")
+
+# The companies that the SEC lists and ticker_industry hasn't: their "industry", and the kinds of security, as Schwab names them, that are a company's
+# shares (the rest are funds and notes)
+NOT_CLASSIFIED = "not classified"
+COMMON_STOCK, AN_ADR = "COE", "ADR"
 
 # The industries of ticker_industry whose companies' debt is their raw material, and those of them that are banks.
 BANK_INDUSTRIES = {"Bank", "Bank (Regional)", "Thrift"}
@@ -615,6 +620,28 @@ SCREEN_COLUMNS = [
 ]
 
 
+class MarketFacts:
+    """What Schwab says of a stock: its price, the company's market value in dollars, and the dollars of it traded in a day (the average of the last
+    ten). None for what it doesn't say."""
+
+    def __init__(self, quote, fundamental):
+        self.price = positive(quote.get("lastPrice")) or positive(quote.get("closePrice"))
+        self.market_value = positive(fundamental.get("marketCap"))
+        volume = positive(fundamental.get("avg10DaysVolume"))
+        self.dollar_volume = round(volume * self.price) if volume and self.price else None
+
+
+def market_facts(credentials_path, tickers, who):
+    """{ticker: MarketFacts} for some stocks. Empty, with a note, if you aren't signed in to Schwab."""
+    try:
+        quotes = schwab_quotes(credentials_path, tickers, who)
+        fundamentals = schwab_fundamentals(credentials_path, tickers, who)
+    except LispError as problem:
+        print("The prices, market values and trading volumes are empty: %s" % problem)
+        return {}
+    return {ticker: MarketFacts((quotes.get(ticker) or {}).get("quote") or {}, fundamentals.get(ticker) or {}) for ticker in tickers}
+
+
 def screen_row(company, value_rank, quality_rank, usual_analysts):
     """A company's row of the table (SCREEN_COLUMNS)."""
     c, f, moves = company, company.fmp, company.prices
@@ -702,7 +729,8 @@ def combined_ranks(companies, measures_of):
     combined = []
     for i in range(len(companies)):
         known = [ranks[i] for ranks in by_measure if ranks[i] is not None]
-        combined.append(sum(known) / len(known) if len(known) >= LEAST_MEASURES else None)
+        ranked = len(known) >= LEAST_MEASURES and industries[i] != NOT_CLASSIFIED
+        combined.append(sum(known) / len(known) if ranked else None)
     return combined
 
 
@@ -739,10 +767,22 @@ def chosen_industries(given, industries, who):
     return set(wanted)
 
 
+def tickers_not_in_the_list(cik_of, industry_of):
+    """A ticker for each company that the SEC lists and the database's table ticker_industry hasn't: the first the SEC gives, which is its common stock's.
+    cik_of is {ticker: the company's number}. They are mostly the smallest companies, and the newest."""
+    in_the_list = {cik_of[ticker] for ticker in industry_of if ticker in cik_of}
+    first_ticker = {}
+    for ticker, cik in cik_of.items():
+        if cik not in in_the_list:
+            first_ticker.setdefault(cik, ticker)
+    return list(first_ticker.values())
+
+
 def company_screen(credentials_path, *options):
     """(company-screen creds [:industries '("Steel") :least-market-cap 0 :most-market-cap 1e15 :database path]) -- every company whose stock
-    trades, to choose from with table-filter: a table with a row for each stock of the database's table ticker_industry that Schwab knows,
-    the largest company first. Its columns are the stock's name, industry (and FMP's sector and industry), market value, price, and dollars
+    trades, down to the smallest, to choose from with table-filter: a table with a row for each stock that Schwab knows of the database's table
+    ticker_industry and of the SEC's list of companies, the largest first. One that only the SEC lists has the industry "not classified", and no value or
+    quality rank, which are places within an industry. Its columns are the stock's name, industry (and FMP's sector and industry), market value, price, and dollars
     traded a day; its value rank and quality rank (its place in its industry, 0 to 100, the best 100: how cheap it is for what it earns, and
     how good a business), and momentum rank (its place among all stocks, by how much it rose over a year, leaving out the latest month); what it is priced at (price/earnings, price/book, a bank's price/tangible book, which its value rank goes by, price/sales, EV/EBITDA, EV/operating income, and the yields of
     earnings, free cash flow, dividends, and buybacks); revenue and net income and their growth; margins and returns; debt; beta; volatility; momentum; how far it
@@ -762,11 +802,13 @@ def company_screen(credentials_path, *options):
     database = lisp_financial_peers.find_database(given.get("database"), who, credentials_path)
     industry_rows, _ = lisp_financial_peers.read_tables(database, who)
     industry_of = {str(ticker): str(industry) for ticker, industry in industry_rows}
+    sec = SecFigures(credentials_path, who)
+    industry_of.update({ticker: NOT_CLASSIFIED for ticker in tickers_not_in_the_list(sec.cik_of, industry_of)})
     wanted = chosen_industries(given.get("industries"), set(industry_of.values()), who)
     tickers = sorted(t for t, industry in industry_of.items() if wanted is None or industry in wanted)
     fundamentals = schwab_fundamentals(credentials_path, tickers, who)
-    quotes = schwab_quotes(credentials_path, list(fundamentals), who)
-    sec = SecFigures(credentials_path, who)
+    quotes = {t: answer for t, answer in schwab_quotes(credentials_path, list(fundamentals), who).items()
+              if industry_of[t] != NOT_CLASSIFIED or answer.get("assetSubType", COMMON_STOCK) in (COMMON_STOCK, AN_ADR)}
     fmp = lisp_company_screen_fmp.fmp_facts(database, today(), who)
     prices = lisp_company_screen_prices.price_facts(database, today(), who)
     momentum_ranks = lisp_company_screen_prices.momentum_ranks(prices)
