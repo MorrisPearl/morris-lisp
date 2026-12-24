@@ -5,7 +5,7 @@
 // quarter ends; until then each form is read by itself. Reading them is Python (lisp_interp/lisp_insider_purchases.py), run in a container (containers.js) by
 // container-jobs/insider_purchases_job.py. The container asks this Worker's API what the database has, reads what it hasn't, and holds it in parts; this
 // Workflow saves each part as it comes, so a day that stops halfway has saved what it had, and the next day carries on. An empty database is filled the same
-// way, from 2016: about 45 parts, in under two hours. What happened is a line in the log of updates.
+// way, from 2016: about 60 parts, in some 40 minutes. What happened is a line in the log of updates.
 
 import { INSIDER_LOOKS, INSIDER_TRIES, INSIDER_WAIT } from "./config.js";
 import { runJob } from "./container-job.js";

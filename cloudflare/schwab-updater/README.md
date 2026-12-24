@@ -130,7 +130,8 @@ npx wrangler workflows trigger schwab-updater-insider-purchases
 ```
 
 The database was made with `wrangler d1 create insider-purchases` and `wrangler d1 execute insider-purchases --remote --file=insiders-schema.sql`; its id is in
-`wrangler.toml`. Nothing was loaded from a computer: an empty database is filled by the same command, from 2016 on, in one run.
+`wrangler.toml`. Nothing was loaded from a computer: an empty database is filled by the same command, from 2016 on, in one run of about
+40 minutes. An ordinary day's takes a minute or two.
 
 ## The Federal Reserve's reports on bank holding companies
 
