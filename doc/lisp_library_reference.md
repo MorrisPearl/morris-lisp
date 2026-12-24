@@ -4985,7 +4985,7 @@ The database of the purchases, on Cloudflare: those with the code `P` on every c
 <!-- not run by the tests: it reads the database on Cloudflare -->
 ```lisp
 (define db (sqlite-open (insiders-database creds)))
-(sqlite-query db "SELECT filed, insider, title, shares, price, footnotes FROM insider_purchases WHERE ticker = ? ORDER BY filed DESC LIMIT 10" "DTI")
+(display-table (sqlite-query db "SELECT filed, insider, title, shares, price FROM insider_purchases WHERE ticker = 'DTI' ORDER BY filed DESC LIMIT 10"))
 ```
 
 A job on Cloudflare brings it up to date every morning at 11:00 UTC (6 or 7 in New York), with the forms filed the day before; nothing runs on your computer.
