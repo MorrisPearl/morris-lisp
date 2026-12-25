@@ -4795,7 +4795,7 @@ what was known then:
 | Analysts, the next earnings, the volume, gross margin, current ratio, beta, the income check | Empty: there is no record of them then |
 
 **The stocks that no longer trade.** A test of the stocks that trade now leaves out every company that failed since, and every one that was
-bought, so its returns are of survivors, better than anyone could have had. The database on Cloudflare has the others too (about 1,700), in its table
+bought, so its returns are of survivors, better than anyone could have had. The database on Cloudflare has the others too (about 1,750), in its table
 `delisted_stocks`, with their weekly prices to their last day, and `company-screen-as-of` finds them there. A job on Cloudflare looks for more on the 20th
 of each month, and looks again at those that stopped in the last year, since later filings tell better how a stock ended:
 
@@ -4833,35 +4833,39 @@ could value (equally weighted, as the chosen are) and with SPY (dividends includ
 
 | Chosen | Stocks | A year | Better a month than all over $1 billion | Better a month than SPY |
 |---|---|---|---|---|
-| `company-screen-candidates`: cheap, good, and rising | about 31 | 18.8% | +0.64 points (standard error 0.33) | +0.39 (0.43) |
-| The candidates without the momentum rank | about 51 | 17.4% | +0.54 (0.25) | +0.29 (0.39) |
-| Value rank 80 or more | about 320 | 13.2% | +0.23 (0.15) | -0.03 (0.36) |
-| Quality rank 80 or more | about 191 | 12.3% | +0.15 (0.17) | -0.10 (0.31) |
-| Momentum rank 80 or more | about 416 | 13.6% | +0.31 (0.28) | +0.06 (0.41) |
-| Every stock over $1 billion | about 2,000 | 9.8% | | |
+| `company-screen-candidates`: cheap, good, and rising | about 32 | 18.5% | +0.63 points (standard error 0.33) | +0.37 (0.43) |
+| The candidates without the momentum rank | about 51 | 16.8% | +0.51 (0.25) | +0.25 (0.40) |
+| Value rank 80 or more | about 322 | 13.1% | +0.23 (0.15) | -0.03 (0.36) |
+| Quality rank 80 or more | about 190 | 12.0% | +0.13 (0.17) | -0.13 (0.31) |
+| Momentum rank 80 or more | about 420 | 13.6% | +0.32 (0.29) | +0.06 (0.42) |
+| Every stock over $1 billion | about 2,000 | 9.7% | | |
 
 SPY made 14.2% a year. Year by year, the candidates, all over $1 billion, and SPY:
 
 | | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 |
 |---|---|---|---|---|---|---|---|
-| The candidates | 15.6% | 40.8% | -8.3% | 24.7% | 23.3% | 22.4% | 17.4% |
-| All over $1 billion | 20.9% | 17.5% | -20.3% | 19.6% | 12.7% | 13.0% | 10.6% |
+| The candidates | 14.3% | 41.7% | -7.4% | 25.0% | 22.8% | 22.5% | 14.9% |
+| All over $1 billion | 20.9% | 17.4% | -20.4% | 19.6% | 12.5% | 12.9% | 10.7% |
 | SPY | 18.3% | 28.7% | -18.2% | 26.2% | 24.9% | 17.7% | 8.3% |
+
+The table compares with companies over $1 billion because the candidates are all that large: that takes the `:among` shown above. Without it, `company-screen-results`
+compares with every stock down to the smallest, which made 10.3% a year, but unevenly: the candidates did better by 0.54 points a month, with a standard error of
+0.43, so the same choice looks less certain.
 
 What it says, and how sure it is:
 
-- **Against the average large stock**, the candidates did better by a little more than half a point a month, with the momentum rank or without it: about two
-  standard errors from 0 (1.9 and 2.2), which luck makes now and then. Cheapness, quality, or momentum alone did less, none of them by two standard errors.
-- **Against SPY**, they did better by a third of a point a month, but that is less than one standard error: luck could well have made it. SPY
+- **Against the average large stock**, the candidates did better by half a point a month or a little more, with the momentum rank or without it: about two
+  standard errors from 0 (1.9 and 2.0), which luck makes now and then. Cheapness, quality, or momentum alone did less, none of them by two standard errors.
+- **Against SPY**, they did better by a quarter to a third of a point a month, but that is less than one standard error: luck could well have made it. SPY
   counts each company by its size, and the largest companies did best in these years, which no screen of cheap companies would have owned.
-- **They fell far less in 2022** (-8% against SPY's -18%), and lagged in 2020's rebound from the crash.
-- **The stocks that stopped trading** changed the returns only a little (without them the candidates made 18.5% a year, and all over $1 billion 10.1%), since few
+- **They fell far less in 2022** (-7% against SPY's -18%), and lagged in 2020's rebound from the crash.
+- **The stocks that stopped trading** changed the returns only a little (without them the candidates made 18.2% a year, and all over $1 billion 10.1%), since few
   companies over $1 billion fail in a month; but the earliest years' are the least complete (FMP has none of the companies that stopped trading before 2021,
   and the SEC's covers give only some of their tickers).
-- **Five rules were tried.** The best of five looks better than it is: 2.2 standard errors from the best of five is weaker than from one rule
+- **Five rules were tried.** The best of five looks better than it is: 2.0 standard errors from the best of five is weaker than from one rule
   chosen first.
 - **An earlier run flattered the average stock.** Until December 24 the screens left out the companies that later issued many more shares, and gave some
-  that have stopped trading a thousandth of their value. Most of those did badly: with them, the stocks over $1 billion made 9.8% a year and not 10.5%.
+  that have stopped trading a thousandth of their value. Most of those did badly: with them, the stocks over $1 billion made 9.7% a year and not 10.5%.
 
 Left out of every screen, as data that can't be trusted: a stock the SEC has no share count of, then or now (mostly foreign companies, which the screen
 can't rank anyway, and a few that report their shares by class, such as Visa); one that had more than 4 times as many shares then as now; one worth
@@ -5048,25 +5052,25 @@ whose officers or directors (one or more) had bought $10,000 or more in the 90 d
 
 | Company's size | Stocks a month | Better a month than others of the size, before costs | Standard error | After the assumed costs |
 |---|---|---|---|---|
-| All | 544 | +0.14 points | 0.12 | -0.21 |
-| Under $25 million | 15 | +0.16 | 0.98 | -3.18 |
-| $25 to $100 million | 65 | +0.81 | 0.41 | -0.54 |
-| $100 to $300 million | 109 | +0.24 | 0.22 | -0.39 |
-| $300 million to $1 billion | 126 | +0.12 | 0.18 | -0.13 |
-| $1 to $5 billion | 132 | -0.08 | 0.17 | -0.17 |
-| Over $5 billion | 96 | -0.10 | 0.15 | -0.13 |
+| All | 547 | +0.14 points | 0.12 | -0.22 |
+| Under $25 million | 15 | +0.06 | 0.98 | -3.28 |
+| $25 to $100 million | 66 | +0.81 | 0.41 | -0.55 |
+| $100 to $300 million | 110 | +0.23 | 0.23 | -0.40 |
+| $300 million to $1 billion | 126 | +0.11 | 0.18 | -0.14 |
+| $1 to $5 billion | 133 | -0.07 | 0.17 | -0.17 |
+| Over $5 billion | 97 | -0.11 | 0.15 | -0.14 |
 
 - **Over $300 million it found nothing**: every difference in the table there is smaller than its own standard error.
-- **From $25 to $100 million there may be something.** Those stocks did better by 0.81 points a month, two standard errors from 0. It was there in 2019 to 2022 (+0.94) and
-  since (+0.68), and doesn't rest on a few stocks that rose tenfold (+0.66, standard error 0.30, if no stock's month counts for more than +100%). But it is the best of
+- **From $25 to $100 million there may be something.** Those stocks did better by 0.81 points a month, two standard errors from 0. It was there in 2019 to 2022 (+0.97) and
+  since (+0.64), and doesn't rest on a few stocks that rose tenfold (+0.65, standard error 0.30, if no stock's month counts for more than +100%). But it is the best of
   some thirty pairs of a rule and a size, and the best of thirty often looks this good by luck.
 - **Costs decide it.** The rule replaces about a third of its stocks each month. With a cost of more than 1.2% of the price each way, there is nothing left of the 0.81;
   at the 2% assumed here it loses. Somebody who buys a few such stocks patiently, at a price of their own choosing, pays less than somebody who must trade that day.
-- **More buyers, or the chief executive, didn't clearly help.** With three insiders or more, the stocks from $100 to $300 million did better by 0.80 (standard error 0.51),
-  and those from $25 to $100 million by 1.64 (1.41), which are too unsure to mean much. The CEO or CFO: +0.04 (0.18) over all sizes. Too few companies had only routine
+- **More buyers, or the chief executive, didn't clearly help.** With three insiders or more, the stocks from $100 to $300 million did better by 0.76 (standard error 0.50),
+  and those from $25 to $100 million by 1.66 (1.40), which are too unsure to mean much. The CEO or CFO: +0.03 (0.18) over all sizes. Too few companies had only routine
   buyers to say anything of them.
 - **Under $25 million nothing can be said**: fifteen stocks a month, moving so much that the standard error is a whole point a month. With the stocks that sold for less than a
-  dollar (`:least-price 0`) it looks worse than nothing: -2.87 (2.15).
+  dollar (`:least-price 0`) it looks worse than nothing: -2.77 (1.99).
 
 What it can't tell you: how much of each stock traded (the past screens have no volume), so that some of the smallest couldn't have been bought at the price; the
 companies that aren't in the industry list, which are many of the smallest; and stocks that were only traded over the counter and have died since, as the ones that

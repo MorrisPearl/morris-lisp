@@ -116,7 +116,7 @@ API serves it to a query whose body has `"database": "past-screens"`; `(past-scr
 
 **No job adds to it.** The prices in every screen, and what became of each stock since, are as of the day the screens were made, so screens made in different
 months don't fit together. The months from December 2026 on are in `company-screens` (above). To make them all again, after a change to `company-screen-as-of`
-(it takes hours, and about 1.3 GB of memory), in Lisp and then here:
+(it takes hours if nothing has been downloaded yet that day, some 15 minutes if it has, and about 1.3 GB of memory), in Lisp and then here:
 
 ```lisp
 (company-screen-backtest creds "past.db" :from (date 2019 1 1))
@@ -125,6 +125,10 @@ months don't fit together. The months from December 2026 on are in `company-scre
 ```bash
 python3 load-past-screens.py past.db
 ```
+
+Several runs can each make some of the years at the same time (`:from`, `:to`, and a file for each), if each is started when the one before it has read the weekly
+prices, about half a minute: when four read them at once, D1 refuses ("D1 DB is overloaded"). They were last made on December 24, 2026, after the first run of the job
+below, with the 29 stocks it had found.
 
 ## The stocks that no longer trade
 
