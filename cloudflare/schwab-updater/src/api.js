@@ -4,7 +4,7 @@
 //   GET  /api/ping     {"ok": true, "version": "17"}                     is the key right, and which version of the data is it
 //   GET  /api/tables   {"tables": [{"name", "columns": [{"name", "type"}]}]}   what there is to ask about
 //   POST /api/query    {"sql": "SELECT ...", "params": [...], "offset": 0}
-//                      -> {"columns": ["date", "value"], "rows": [[...], ...], "next": null or the offset to ask for next, "version": "17"}
+//                      -> {"columns": ["date", "value"], "rows": [[...], ...], "next": null or what to send as "offset" next, "version": "17"}
 //                      "database": "fed" asks another database, the Federal Reserve's reports on bank holding companies (fed-schema.sql), and
 //                      "database": "housing" Zillow's house prices (house-schema.sql), and
 //                      "database": "economy" the BLS's jobs and unemployment (local-schema.sql), and
@@ -16,6 +16,10 @@
 // for the next page with "offset" until "next" is null, and checks that "version" is the same in every page: every write to the data changes it, in the
 // same transaction, so the same version means that the pages are of one state of the data. A row is a JSON list made by SQLite itself (json_array), so a
 // REAL that is a whole number keeps its ".0" and the program can tell it from an INTEGER.
+//
+// Where a page starts is said in one of two ways. For most queries "offset" is a number of rows to pass over, and SQLite does that by reading them all again:
+// the 20 pages of the two million weekly prices would read 20 million rows. So for a query that only reads one table from end to end, it is {"after": 100000}, the
+// row number (rowid) of the last row of the page before, and SQLite goes straight to the next one.
 
 import { API_MAX_COLUMNS, API_PAGE_CELLS, DATA_VERSION_SETTING } from "./config.js";
 import { ApiError, checkQuery } from "./readonly.js";
@@ -65,26 +69,52 @@ function databaseNamed(env, name) {
   return db;
 }
 
+// A query of one table: SELECT * or the names of some columns, the table, and perhaps a WHERE. (Its groups: the columns, the table, the condition.)
+const OF_ONE_TABLE = /^SELECT\s+(\*|\w+(?:\s*,\s*\w+)*)\s+FROM\s+(\w+)(?:\s+WHERE\s+(.+))?$/is;
+const MORE_THAN_A_CONDITION = /\b(GROUP|HAVING|WINDOW|ORDER|LIMIT|UNION|EXCEPT|INTERSECT)\b/i;
+const BEFORE_EVERY_ROW = Number.MIN_SAFE_INTEGER;
+
+/** {columns, table, condition} of a query that SQLite answers by reading one table from end to end, in the order of its row numbers; null for any other. */
+async function wholeTableRead(db, sql, params) {
+  const found = OF_ONE_TABLE.exec(sql);
+  if (!found || MORE_THAN_A_CONDITION.test(found[3] || "")) return null;
+  const [, columns, table, condition] = found;
+  // (With an index that helps, SQLite's plan is "SEARCH ..." or "SCAN ... USING ...", and the rows come in the index's order.)
+  const plan = await db.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...params).all();
+  if (plan.results.length !== 1 || plan.results[0].detail !== `SCAN ${table}`) return null;
+  const hasRowNumbers = await db.prepare("SELECT 1 AS yes FROM sqlite_master WHERE type = 'table' AND name = ?1 AND sql NOT LIKE '%WITHOUT ROWID%'").bind(table).first();
+  return hasRowNumbers ? { columns, table, condition } : null;
+}
+
 async function query(env, body) {
   const db = databaseNamed(env, body.database);
   const { sql, params } = checkQuery(body.sql, body.params);
   const offset = Number.isInteger(body.offset) && body.offset > 0 ? body.offset : 0;
+  const after = Number.isInteger(body.offset?.after) ? body.offset.after : null;
   const columns = await columnNames(db, sql, params);
   if (columns.length > API_MAX_COLUMNS) throw new ApiError(HTTP_BAD_REQUEST, `a query may have no more than ${API_MAX_COLUMNS} columns`);
   if (columns.length === 0) return reply({ columns: [], rows: [], next: null, version: await dataVersion(db) });
 
   const rowsPerPage = Math.max(1, Math.floor((Number(env.API_PAGE_CELLS) || API_PAGE_CELLS) / columns.length));      // (the tests make pages small)
-  const picks = columns.map(quoteIdentifier).join(", ");
+  const names = columns.map(quoteIdentifier).join(", ");
+  const whole = offset === 0 ? await wholeTableRead(db, sql, params) : null;
+  if (after !== null && !whole) throw new ApiError(HTTP_BAD_REQUEST, "this query has no page after a row number: ask for it again from the start");
   // (One more row than a page, to know whether there is another page. The version is read in the same transaction as the rows.)
+  const pageSql = whole
+    ? `SELECT json_array(${whole.columns === "*" ? names : whole.columns}) AS r, rowid AS row_number FROM ${whole.table}
+        WHERE ${whole.condition ? `(${whole.condition}) AND ` : ""}rowid > ${after ?? BEFORE_EVERY_ROW} ORDER BY rowid LIMIT ${rowsPerPage + 1}`
+    : `SELECT json_array(${names}) AS r FROM (${sql}) LIMIT ${rowsPerPage + 1} OFFSET ${offset}`;
   const [version, page] = await db.batch([
     db.prepare("SELECT value FROM cloud_settings WHERE key = ?1").bind(DATA_VERSION_SETTING),
-    db.prepare(`SELECT json_array(${picks}) AS r FROM (${sql}) LIMIT ${rowsPerPage + 1} OFFSET ${offset}`).bind(...params),
+    db.prepare(pageSql).bind(...params),
   ]);
   const rows = page.results.map((result) => result.r);
   const more = rows.length > rowsPerPage;
   if (more) rows.pop();
+  let next = null;
+  if (more) next = whole ? { after: page.results[rowsPerPage - 1].row_number } : offset + rowsPerPage;
   const versionText = version.results.length > 0 ? version.results[0].value : "0";
-  return reply(`{"columns":${JSON.stringify(columns)},"version":${JSON.stringify(versionText)},"next":${more ? offset + rowsPerPage : "null"},"rows":[${rows.join(",")}]}`);
+  return reply(`{"columns":${JSON.stringify(columns)},"version":${JSON.stringify(versionText)},"next":${JSON.stringify(next)},"rows":[${rows.join(",")}]}`);
 }
 
 async function tables(env) {

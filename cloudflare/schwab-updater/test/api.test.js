@@ -196,6 +196,91 @@ describe("tables and pages", () => {
     assert.equal(new Set(seen.map((row) => row[0])).size, 1000, "no row twice");
   });
 
+  /** Every row of a query, a page at a time as a program asks for them, and each page's "next". */
+  async function everyPage(sql, params, extra) {
+    const rows = [];
+    const nexts = [];
+    let offset = 0;
+    do {
+      const page = await query(sql, params, { offset, ...extra });
+      assert.equal(page.status, 200, page.text);
+      rows.push(...page.rows);
+      nexts.push(page.next);
+      offset = page.next;
+    } while (offset !== null);
+    return { rows, nexts };
+  }
+
+  /** 1,000 weekly prices of ten stocks, put in week by week, so that a stock's rows are not together; then every seventh is deleted, so that there are gaps. */
+  function manyPrices() {
+    db.sqlite.exec(`DELETE FROM weekly_prices;
+      WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 999)
+        INSERT INTO weekly_prices SELECT 'T' || (9 - i % 10), date('2020-01-06', (i / 10 * 7) || ' days'), i * 0.5 FROM n;
+      DELETE FROM weekly_prices WHERE rowid % 7 = 0;`);
+    env.API_PAGE_CELLS = 300;                                    // (100 rows of three columns to a page)
+    db.log.length = 0;
+  }
+  /** The rows as SQLite gives them to the query itself, all at once. */
+  function inOrder(sql, ...params) {
+    const prepared = db.sqlite.prepare(sql);
+    prepared.setReturnArrays(true);
+    return prepared.all(...params);
+  }
+  const pagesAsked = () => db.log.filter((one) => /json_array/.test(one.sql)).map((one) => one.sql);
+
+  const wholeTables = [["SELECT ticker, period, close FROM weekly_prices", []],
+                       ["select * from weekly_prices", []],
+                       ["SELECT ticker, period, close FROM weekly_prices WHERE period >= ?", ["2020-06-01"]],
+                       ["SELECT ticker, period, close\n  FROM weekly_prices\n WHERE close > ?2 OR period < ?1;", ["2020-03-01", 100]],
+                       ["SELECT close, 1, null FROM weekly_prices WHERE close IN (SELECT 5 UNION SELECT 6)", []]];
+  for (const [sql, params] of wholeTables) {
+    test(`a table read from end to end, by its row numbers: ${sql.replace(/\s+/g, " ")}`, async () => {
+      manyPrices();
+      const expected = inOrder(sql, ...params);
+      const { rows, nexts } = await everyPage(sql, params);
+      assert.deepEqual(rows, expected);
+      if (expected.length > 100) {
+        assert.ok(nexts.length >= 3 && Number.isInteger(nexts[0].after), JSON.stringify(nexts));
+        assert.ok(pagesAsked().every((asked) => !asked.includes("OFFSET")));
+      }
+    });
+  }
+
+  const others = [["in another order", "SELECT ticker, period, close FROM weekly_prices ORDER BY close DESC", []],
+                  ["one stock's, which an index finds, in the index's order", "SELECT ticker, period, close FROM weekly_prices WHERE ticker = ?", ["T3"]],
+                  ["what an index has by itself", "SELECT ticker, period FROM weekly_prices", []],
+                  ["each value once", "SELECT DISTINCT period, close, ticker FROM weekly_prices", []],
+                  ["a sum", "SELECT ticker, period, SUM(close) FROM weekly_prices GROUP BY ticker, period", []],
+                  ["the first so many", "SELECT ticker, period, close FROM weekly_prices WHERE close > 1 LIMIT 250", []],
+                  ["a column that is worked out", "SELECT ticker, period, close * 2 FROM weekly_prices", []]];
+  for (const [what, sql, params] of others) {
+    test(`any other query passes over the rows of the pages before: ${what}`, async () => {
+      manyPrices();
+      const { rows, nexts } = await everyPage(sql, params, {});
+      assert.deepEqual(rows, inOrder(sql, ...params));
+      assert.ok(nexts.every((next) => next === null || Number.isInteger(next)), JSON.stringify(nexts));
+      assert.ok(pagesAsked().every((asked) => asked.includes("OFFSET")));
+    });
+  }
+
+  test("a table without row numbers, and a view, are read as before", async () => {
+    db.sqlite.exec(`CREATE TABLE jobs (area TEXT, month TEXT, jobs REAL, PRIMARY KEY (area, month)) WITHOUT ROWID;
+                    CREATE VIEW prices AS SELECT ticker, period, close FROM weekly_prices;`);
+    manyPrices();
+    db.sqlite.exec("INSERT INTO jobs SELECT ticker, period, close FROM weekly_prices");
+    for (const sql of ["SELECT area, month, jobs FROM jobs WHERE jobs > 3", "SELECT ticker, period, close FROM prices"]) {
+      const { rows, nexts } = await everyPage(sql, []);
+      assert.deepEqual(rows, inOrder(sql));
+      assert.equal(nexts[0], 100);
+    }
+  });
+
+  test("a page after a row number, of a query that has none, is refused", async () => {
+    const answer = await query("SELECT ticker, period FROM weekly_prices ORDER BY period", [], { offset: { after: 2 } });
+    assert.equal(answer.status, 400);
+    assert.match(answer.error, /from the start/);
+  });
+
   test("an answer of exactly one page says there is no next", async () => {
     env.API_PAGE_CELLS = 8;                                      // (four rows of two columns)
     const page = await query("SELECT ticker, close FROM weekly_prices ORDER BY ticker, period");

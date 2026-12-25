@@ -38,8 +38,9 @@ and the page's password does not open them.
 
 `/api/query` runs one statement, `SELECT` or `WITH ... SELECT` or `VALUES`, and nothing that writes (`src/readonly.js` reads the SQL, ignoring what is in
 quotes and comments, and refuses any statement but one, any word that writes, and anything that names a table beginning with `cloud_`: `cloud_settings`
-holds the Schwab sign-in). It answers a page at a time, about 300,000 values a page (a Worker cannot hold a table of a million rows): `next` is the offset
-to ask for the next page with, or `null`. Each row is a JSON list that SQLite itself made (`json_array`), so a `REAL` that is a whole number is still
+holds the Schwab sign-in). It answers a page at a time, about 300,000 values a page (a Worker cannot hold a table of a million rows): `next` is what to send as
+`offset` for the next page, or `null`. It is a number of rows to pass over, which D1 reads again and counts each time; or, for a query that reads one table from end
+to end, such as all the weekly prices, `{"after": 100000}`, a row number that SQLite goes straight to. Each row is a JSON list that SQLite itself made (`json_array`), so a `REAL` that is a whole number is still
 `100.0`, and the client can tell it from an `INTEGER`. Every write of the updater also adds one to the setting `data_version`, in the same transaction, and
 every page says which version it is of: a client that sees the same version on every page knows that the pages are of one state of the data, and asks again
 if not (the client does).

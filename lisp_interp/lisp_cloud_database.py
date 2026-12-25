@@ -192,7 +192,7 @@ def run(database, sql, values=()):
             rows.extend(answer["rows"])
             if answer["next"] is None:
                 return CloudCursor(columns, rows)
-            offset = answer["next"]
+            offset = answer["next"]                                      # (a number of rows, or a row number: whatever the Worker says, it is sent back)
         if attempt < READ_TRIES - 1:
             time.sleep(CHANGED_SECONDS)
     raise lisp_error_of_kind("the data on Cloudflare was changed while the answer was being read (the daily update): ask again in a few minutes", NETWORK)

@@ -108,6 +108,19 @@ class TestReading(CloudDatabaseTestCase):
         self.assertGreater(len(calls), 4, "several pages")
         self.assertEqual(self.run_lisp('(with-sqlite (conn cloud) (table-row-count (sqlite-query conn "SELECT * FROM weekly_prices")))'), 2 * WEEKS)
 
+    def test_a_whole_table_is_paged_by_its_row_numbers_and_is_the_same_as_the_files(self):
+        starts = []
+        real = lisp_cloud_database.request
+        with mock.patch.object(lisp_cloud_database, "request", lambda database, method, path, body: starts.append(body["offset"]) or real(database, method, path, body)):
+            for query, params in [("SELECT ticker, period, close FROM weekly_prices", "'()"), ("SELECT * FROM weekly_prices", "'()"),
+                                  ("SELECT ticker, period, close FROM weekly_prices WHERE period >= ?", '(list "2021-06-01")')]:
+                starts.clear()
+                local, cloud = self.both(query, params)
+                self.assertEqual(cloud, local, query)
+                self.assertGreater(len(starts), 4, "several pages")
+                self.assertEqual(starts[0], 0)
+                self.assertTrue(all(list(start) == ["after"] for start in starts[1:]), starts)
+
     def test_values_to_bind_nil_dates_and_text(self):
         for params in ["(list \"AAA\" \"2021-01-04\" \"2021-02-01\")", "(list \"AAA\" (date 2021 1 4) (date 2021 2 1))", "(list \"BBB\" '() \"2021-02-01\")",
                        "(list \"BBB\" 7 1.5)"]:
