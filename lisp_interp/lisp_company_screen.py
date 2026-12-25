@@ -382,6 +382,13 @@ def balance_lines(credentials_path, who, as_of):
     return sheets
 
 
+def ciks_of_tickers(credentials_path, who):
+    """The SEC number of each stock that trades: {ticker, as the database writes it (BRK.B): number}."""
+    listed = lisp_sec.sec_download(lisp_sec.TICKERS_EXCHANGE_URL, credentials_path, who)
+    rows = [dict(zip(listed["fields"], row)) for row in listed["data"]]
+    return {str(row["ticker"]).replace("-", "."): int(row["cik"]) for row in rows}
+
+
 class SecFigures:
     """What the SEC has for every company: the lines over the last four quarters, of the latest fiscal year, and of the latest
     balance sheet, as of a day (AsOf: today, unless another is given). `cik_of`: each ticker's company, the ticker as the database
@@ -389,9 +396,7 @@ class SecFigures:
 
     def __init__(self, credentials_path, who, as_of=None):
         as_of = as_of or AsOf()
-        listed = lisp_sec.sec_download(lisp_sec.TICKERS_EXCHANGE_URL, credentials_path, who)
-        rows = [dict(zip(listed["fields"], row)) for row in listed["data"]]
-        self.cik_of = {str(row["ticker"]).replace("-", "."): int(row["cik"]) for row in rows}
+        self.cik_of = ciks_of_tickers(credentials_path, who)
         self.flows = {key: four_quarter_line(credentials_path, key, who, as_of) for key in FOUR_QUARTER_LINES}
         self.years = {key: year_line(credentials_path, key, who, as_of) for key in YEAR_LINES}
         self.balances = balance_lines(credentials_path, who, as_of)

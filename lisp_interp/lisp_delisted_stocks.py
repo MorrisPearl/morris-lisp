@@ -19,6 +19,9 @@ container: new_parts finds what is new, a part at a time, and the Worker saves e
      trade). The prices stop at the stock's last day, or six months after the company's last report, if that is sooner: a ticker can be
      given to another company later. (A foreign company reports once a year, so its stock may trade for longer after its last report:
      if its exchange gave notice later than those six months that it was taking the stock off its list, the prices go on to that day.)
+     They stop sooner, at the exchange's notice, if that says the shares came to an end (rule 12d2-2(a): they were exchanged in a merger, say) and the
+     company has filed no report since: any prices after it are another company's. TD Ameritrade's shares ended on October 6, 2020, but the prices
+     under its ticker, AMTD, went on: they are AMTD International's.
   4. Its industry: the one the database's list (ticker_industry) gives most often to today's companies in the same FMP industry. For a
      company FMP has no profile of, the one most often given to the companies with the same SIC code that FMP has (or, failing that, the
      same first two digits of it).
@@ -78,6 +81,8 @@ NOTICE_FORM, COMPANYS_NOTICE_FORM = "25-NSE", "25"      # the stock is leaving t
 NOTICE_URL = "https://www.sec.gov/Archives/edgar/data/%d/%s/primary_doc.xml"
 MOST_NOTICES = 20                               # the notices read, latest first (a bank may have one for each of many notes)
 EXCHANGED_RULE = "12d2-2(a)(3)"                 # the rule a notice is under if the shares were exchanged for cash or other shares
+SHARES_ENDED_RULES = "12d2-2(a)"                # and how the rules begin that say the shares are no more: exchanged, redeemed, or cancelled
+REPORT_AFTER_THE_END = datetime.timedelta(days=14)            # a report filed later than this after the notice: the company went on
 COMMON_SHARES = ("COMMON", "ORDINARY", "DEPOSITARY", "DEPOSITORY", "SHARE", "STOCK", "UNIT", "ADS")
 OTHER_SECURITIES = r"PREFERRED|PREFERENCE|WARRANT|RIGHTS|NOTES|DEBENTURE"
 MERGER_PAPERS = {"DEFM14A", "DEFM14C",          # what shareholders are sent to vote on a merger, or to tell them of one
@@ -276,6 +281,12 @@ def why_not(found, live_tickers):
     return ""
 
 
+def end_of_the_shares(notices, report_days):
+    """The day that an exchange gave notice that the company's shares were no more, if the company has filed no report since; or None."""
+    days = [notice.filed for notice in notices if notice.rule.startswith(SHARES_ENDED_RULES)]
+    return max(days) if days and max(report_days) <= max(days) + REPORT_AFTER_THE_END else None
+
+
 def prices_of(credentials_path, symbol, start, end, who):
     """FMP's daily closes of the stock from start to end: [(day, close)]; none if FMP's plan doesn't cover it (units of a share and a
     warrant, say)."""
@@ -307,7 +318,8 @@ def look_at(credentials_path, cik, found, report_days, industry_of, live_tickers
     listed = submissions(credentials_path, cik, who)
     filings, sic = filings_in(listed), str(listed.get("sic") or "")
     notices = notices_of(credentials_path, cik, filings, start, who)
-    end = min(today(), max([max(report_days) + PRICES_AFTER_LAST_REPORT] + [notice.filed for notice in notices]))
+    end = end_of_the_shares(notices, report_days) or max([max(report_days) + PRICES_AFTER_LAST_REPORT] + [notice.filed for notice in notices])
+    end = min(end, today())
     daily = [(when, close) for when, close in prices_of(credentials_path, found["symbol"], start, end, who) if close > 0]
     if not daily:
         return Looked(cik, "FMP has no prices for it", None, {})
@@ -362,7 +374,10 @@ class InTheDatabase:
         return note is None or note in MAY_CHANGE or stopped_lately
 
     def is_new(self, looked):
-        """Whether what was found changes anything. A stock found before stays, whatever is found now, unless it trades after all."""
+        """Whether what was found changes anything. A stock found before stays, whatever is found now, unless it trades after all; but to have one looked
+        at afresh, delete its row of delisted_asked: then what is found now stands."""
+        if looked.cik not in self.notes:
+            return True
         if looked.cik in self.stocks:
             return looked.note == STILL_TRADES or (looked.stock is not None and looked.stock != self.stocks[looked.cik])
         return looked.note != self.notes.get(looked.cik)

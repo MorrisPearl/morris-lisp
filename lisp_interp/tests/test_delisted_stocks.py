@@ -250,6 +250,27 @@ class TestTheMonthlyJob(unittest.TestCase):
         self.assertEqual(self.price_ends["TWO"], day(2023, 11, 1) + delisted.PRICES_AFTER_LAST_REPORT)
         self.assertEqual(self.rows("SELECT last_day, ended, value_at_end FROM delisted_stocks WHERE ticker = 'ONE'"), [("2024-06-18", "bought", 30.0)])
 
+    def test_prices_stop_at_the_notice_that_the_shares_were_exchanged(self):
+        # 1 was bought on November 20, 2023, and another company has had its ticker since; 5's notice comes before a report, so 5 went on
+        self.prices["ONE"] = [(day(2023, 11, 17), 40.0), (day(2023, 12, 4), 2700.0), (day(2024, 2, 5), 2286.0)]
+        self.filings[1] = ("25-NSE", "2023-11-20", "")
+        self.run_job()
+        self.assertEqual(self.rows("SELECT last_day, last_close, ended FROM delisted_stocks WHERE ticker = 'ONE'"), [("2023-11-17", 40.0, "bought")])
+        self.assertEqual(self.rows("SELECT period, close FROM weekly_prices WHERE ticker = 'ONE'"), [("2023-11-13", 40.0)])
+        self.prices["ONE"] = self.prices["ONE"][1:]                                 # (FMP has only the other company's)
+        self.assertEqual(self.run_job(), {}, "a stock found before stays")
+        self.database.execute("DELETE FROM delisted_asked WHERE cik = 1")           # (to have it looked at afresh)
+        self.database.commit()
+        self.assertEqual(self.run_job(), {1: "FMP has no prices for it"})
+        self.assertEqual(self.rows("SELECT * FROM delisted_stocks WHERE cik = 1") + self.rows("SELECT * FROM weekly_prices WHERE ticker = 'ONE'"), [])
+
+    def test_which_notice_says_that_the_shares_are_no_more(self):
+        exchanged, dropped = delisted.Notice(day(2024, 6, 4), "12d2-2(a)(3)"), delisted.Notice(day(2024, 6, 4), "12d2-2(b)")
+        self.assertEqual(delisted.end_of_the_shares([exchanged], [day(2024, 5, 1)]), day(2024, 6, 4))
+        self.assertIsNone(delisted.end_of_the_shares([exchanged], [day(2024, 5, 1), day(2024, 8, 1)]), "it went on reporting: a blank-check firm's merger")
+        self.assertIsNone(delisted.end_of_the_shares([dropped], [day(2024, 5, 1)]), "it may have gone on trading off the exchange")
+        self.assertIsNone(delisted.end_of_the_shares([], [day(2024, 5, 1)]))
+
     def failing_for(self, tickers):
         """prices_of, but the network fails for these."""
         def prices(creds, symbol, start, end, who):

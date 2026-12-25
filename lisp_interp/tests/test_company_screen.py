@@ -99,7 +99,7 @@ class ScreenTestCase(LispTestCase):
     def sec_answer(self, url, credentials_path, who):
         if url == lisp_sec.TICKERS_EXCHANGE_URL:
             return {"fields": ["cik", "name", "ticker", "exchange"], "data": [[cik, t, t, "NYSE"] for t, (cik, _, _) in COMPANIES.items()]}
-        concept, _, period = url.split("/us-gaap/")[1][:-len(".json")].split("/")
+        concept, _, period = url.split("/frames/")[1][:-len(".json")].split("/")[1:]
         if (concept, period) not in self.frames:
             raise LispError("%s: returned HTTP 404" % who)
         return {"data": list(self.frames[(concept, period)].values())}
@@ -615,6 +615,84 @@ class TestScreenOfADayInThePast(ScreenTestCase):
         for period in ("CY2025Q3", "CY2025Q4", "CY2026Q3"):
             self.frames[("WeightedAverageNumberOfDilutedSharesOutstanding", period)].pop(COMPANIES["W2"][0])
         self.assertNotIn("W2", self.rows_then())
+
+    def cover(self, ticker, concept, reported):
+        """What the covers of the company's reports say: reported is [(the day it is of, the amount, the day it was filed)]."""
+        cik = COMPANIES[ticker][0]
+        for end, value, filed in reported:
+            when = datetime.date.fromisoformat(end)
+            accession = "%s %s %s" % (ticker, concept, end)
+            self.filed_on[accession] = datetime.date.fromisoformat(filed)
+            self.frames.setdefault((concept, "CY%dQ%dI" % (when.year, (when.month - 1) // 3 + 1)), {})[cik] = {
+                "cik": cik, "end": end, "val": value, "accn": accession}
+
+    def cover_shares(self, ticker, then, now):
+        self.cover(ticker, "EntityCommonStockSharesOutstanding", [("2026-04-30", then, "2026-05-06"), ("2026-10-30", now, "2026-11-05")])
+
+    def public_float(self, ticker, dollars):
+        self.cover(ticker, "EntityPublicFloat", [("2025-06-30", dollars, "2026-02-20")])
+
+    def test_the_shares_on_the_cover_are_used_if_the_two_counts_nearly_agree(self):
+        self.cover_shares("W2", 24 * M, 20 * M)                 # (the diluted shares are 20 million then, too)
+        self.assertAlmostEqual(self.rows_then()["W2"]["market cap ($M)"], 24 * 40)
+
+    def test_shares_filed_a_thousand_times_too_big(self):
+        self.shares("W2", 20 * 1000 * M, 20 * M)                # (the diluted count, as ShockWave's was)
+        self.cover_shares("W2", 20 * M, 20 * M)
+        self.cover_shares("W3", 20 * 1000 * M, 20 * M)          # (the cover's, as Chesapeake Utilities' was)
+        for ticker in ("W2", "W3"):
+            self.public_float(ticker, 500 * M)
+            self.assertAlmostEqual(self.rows_then()[ticker]["market cap ($M)"], 20 * 40, msg=ticker)
+
+    def test_a_company_that_has_just_gone_public(self):
+        self.shares("W2", 5 * M, 20 * M)                        # (the average with the months when it had few shares)
+        self.cover_shares("W2", 20 * M, 20 * M)
+        self.assertAlmostEqual(self.rows_then()["W2"]["market cap ($M)"], 20 * 40, msg="it has no public float yet")
+
+    def test_a_correction_of_a_report_filed_months_later(self):
+        self.cover("W2", "EntityCommonStockSharesOutstanding", [("2026-05-04", 24 * M, "2026-07-15"), ("2026-10-30", 20 * M, "2026-11-05")])
+        self.assertAlmostEqual(self.rows_then()["W2"]["market cap ($M)"], 24 * 40, msg="the report itself was filed in May")
+
+    def test_the_first_public_float_after_the_day_if_there_was_none(self):
+        self.shares("W2", 5 * M, 20 * M)
+        self.cover_shares("W2", 20 * M, 20 * M)
+        self.cover("W2", "EntityPublicFloat", [("2026-06-30", 100 * M, "2026-09-20")])
+        self.assertAlmostEqual(self.rows_then()["W2"]["market cap ($M)"], 5 * 40)
+
+    def test_the_public_float_decides_between_two_counts(self):
+        for ticker, dollars in (("W2", 700 * M), ("W3", 150 * M)):
+            self.shares(ticker, 20 * M, 20 * M)
+            self.cover_shares(ticker, 5 * M, 20 * M)
+            self.public_float(ticker, dollars)
+        rows = self.rows_then()
+        self.assertAlmostEqual(rows["W2"]["market cap ($M)"], 20 * 40, msg="$800 million is nearer to a float of $700 million than $200 million is")
+        self.assertAlmostEqual(rows["W3"]["market cap ($M)"], 5 * 40, msg="$200 million is nearer to $150 million")
+
+    def test_a_value_of_many_times_the_public_float_is_a_mistake(self):
+        self.public_float("W2", 10 * M)                         # ($800 million is 80 times that)
+        self.public_float("W3", 700_000)                        # (filed in thousands: $700 million)
+        rows = self.rows_then()
+        self.assertNotIn("W2", rows)
+        self.assertAlmostEqual(rows["W3"]["market cap ($M)"], 20 * 40)
+
+    def test_a_report_filed_after_the_day_isnt_used(self):
+        self.cover("W2", "EntityCommonStockSharesOutstanding", [("2026-05-29", 30 * M, "2026-06-03"), ("2026-10-30", 20 * M, "2026-11-05")])
+        self.assertAlmostEqual(self.rows_then()["W2"]["market cap ($M)"], 20 * 40)
+
+    def test_a_reverse_split_that_fmp_doesnt_list(self):
+        # W2 had 600 million shares, and has 20 million since a split of 1 for 30 in August, which the prices are adjusted for
+        self.shares("W2", 600 * M, 20 * M)
+        self.cover("W2", "EntityCommonStockSharesOutstanding", [(end, 600 * M, filed) for end, filed in (("2025-10-30", "2025-11-05"), ("2026-01-30", "2026-02-20"),
+                                                                                                         ("2026-04-30", "2026-05-06"), ("2026-07-30", "2026-08-05"))]
+                   + [("2026-10-30", 20 * M, "2026-11-05")])
+        self.assertAlmostEqual(self.rows_then()["W2"]["market cap ($M)"], 20 * 40)
+
+    def test_a_ticker_with_a_later_split_of_another_company(self):
+        self.gone("OLD", datetime.date(2026, 7, 27), "bought", 30.0)
+        self.assertIn("OLD", self.rows_then())
+        lisp_company_screen_history._today_cache.clear()
+        self.splits = {"OLD": [(datetime.date(2026, 11, 2), 1 / 60)]}
+        self.assertNotIn("OLD", self.rows_then())
 
     def test_without_fmps_splits_a_big_change_is_taken_for_a_split(self):
         self.shares("W2", 16 * M, 20 * M)
