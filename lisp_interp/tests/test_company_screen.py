@@ -649,6 +649,17 @@ class TestScreenOfADayInThePast(ScreenTestCase):
         self.cover_shares("W2", 20 * M, 20 * M)
         self.assertAlmostEqual(self.rows_then()["W2"]["market cap ($M)"], 20 * 40, msg="it has no public float yet")
 
+    def test_the_diluted_shares_of_before_a_company_went_public_are_not_used(self):
+        for ticker in ("W2", "W3", "W4"):                       # (the quarter before the day is the first of 2026)
+            self.shares(ticker, 5 * M, 20 * M)
+        for ticker, first in (("W2", datetime.date(2026, 2, 16)), ("W3", datetime.date(2026, 2, 16)), ("W4", datetime.date(2025, 9, 8))):
+            self.weekly[ticker] = {week: close for week, close in self.weekly[ticker].items() if week >= first}
+        self.cover_shares("W3", 20 * M, 20 * M)
+        rows = self.rows_then()
+        self.assertNotIn("W2", rows)
+        self.assertAlmostEqual(rows["W3"]["market cap ($M)"], 20 * 40, msg="its cover says")
+        self.assertAlmostEqual(rows["W4"]["market cap ($M)"], 5 * 40, msg="it has traded all of the quarter")
+
     def test_a_correction_of_a_report_filed_months_later(self):
         self.cover("W2", "EntityCommonStockSharesOutstanding", [("2026-05-04", 24 * M, "2026-07-15"), ("2026-10-30", 20 * M, "2026-11-05")])
         self.assertAlmostEqual(self.rows_then()["W2"]["market cap ($M)"], 24 * 40, msg="the report itself was filed in May")
@@ -668,12 +679,53 @@ class TestScreenOfADayInThePast(ScreenTestCase):
         self.assertAlmostEqual(rows["W2"]["market cap ($M)"], 20 * 40, msg="$800 million is nearer to a float of $700 million than $200 million is")
         self.assertAlmostEqual(rows["W3"]["market cap ($M)"], 5 * 40, msg="$200 million is nearer to $150 million")
 
-    def test_a_value_of_many_times_the_public_float_is_a_mistake(self):
+    def test_a_value_unlike_the_public_float_is_a_mistake(self):
         self.public_float("W2", 10 * M)                         # ($800 million is 80 times that)
         self.public_float("W3", 700_000)                        # (filed in thousands: $700 million)
+        self.public_float("W4", 30_000 * M)                     # ($800 million is a fortieth of that)
+        self.public_float("W5", 700 * 1000 * M)                 # (filed a thousand times too big)
+        rows = self.rows_then()
+        self.assertNotIn("W2", rows)
+        self.assertNotIn("W4", rows)
+        for ticker in ("W3", "W5"):
+            self.assertAlmostEqual(rows[ticker]["market cap ($M)"], 20 * 40, msg=ticker)
+
+    def test_the_public_float_is_moved_by_the_price(self):
+        # W4's float was $30 billion when a share was $1500: it has fallen to $40 since, and the float with it, to $800 million
+        self.weekly["W4"] = {week: 1500.0 if week < datetime.date(2025, 7, 7) else close for week, close in self.weekly["W4"].items()}
+        self.public_float("W4", 30_000 * M)
+        with mock.patch.object(lisp_company_screen_history, "wild", lambda closes, day: False):
+            self.assertAlmostEqual(self.rows_then()["W4"]["market cap ($M)"], 20 * 40)
+
+    def test_a_public_float_of_a_day_with_a_price_is_preferred(self):
+        # W2's float was $900 million before there are any prices, and $150 million since: by the first, 20 million shares would be the likelier count
+        first = datetime.date(2025, 9, 1)
+        self.weekly = {ticker: {week: close for week, close in weeks.items() if week >= first} for ticker, weeks in self.weekly.items()}
+        self.shares("W2", 20 * M, 20 * M)
+        self.cover_shares("W2", 5 * M, 20 * M)
+        self.cover("W2", "EntityPublicFloat", [("2025-06-30", 900 * M, "2026-02-20"), ("2026-06-30", 150 * M, "2026-09-20")])
+        self.assertAlmostEqual(self.rows_then()["W2"]["market cap ($M)"], 5 * 40)
+
+    def test_a_mistyped_public_float_isnt_looked_at(self):
+        for ticker, mistyped in (("W2", 0.7), ("W3", 320_000 * M)):
+            self.cover(ticker, "EntityPublicFloat", [("2024-06-30", 600 * M, "2025-02-20"), ("2025-06-30", mistyped, "2026-02-20"), ("2026-06-30", 800 * M, "2026-09-20")])
+        rows = self.rows_then()
+        for ticker in ("W2", "W3"):
+            self.assertAlmostEqual(rows[ticker]["market cap ($M)"], 20 * 40, msg=ticker)
+
+    def test_a_few_founders_shares_were_not_filed_in_thousands(self):
+        for ticker, dollars in (("W2", 10 * M), ("W3", 700 * M)):
+            self.shares(ticker, 20_000, 20 * M)                 # (made whole, they are worth $800 million)
+            self.public_float(ticker, dollars)
         rows = self.rows_then()
         self.assertNotIn("W2", rows)
         self.assertAlmostEqual(rows["W3"]["market cap ($M)"], 20 * 40)
+
+    def test_a_traded_share_that_stands_for_several(self):
+        self.gone("MIXT", datetime.date(2026, 8, 24), "bought", 30.0)
+        self.shares("W6", 250 * M, 250 * M)
+        self.splits = {"MIXT": [(datetime.date(2026, 7, 6), 1 / 25)]}         # (as FMP lists a change of how many it stands for)
+        self.assertAlmostEqual(self.rows_then()["MIXT"]["market cap ($M)"], 250 / 25 * 30)
 
     def test_a_report_filed_after_the_day_isnt_used(self):
         self.cover("W2", "EntityCommonStockSharesOutstanding", [("2026-05-29", 30 * M, "2026-06-03"), ("2026-10-30", 20 * M, "2026-11-05")])
@@ -686,6 +738,19 @@ class TestScreenOfADayInThePast(ScreenTestCase):
                                                                                                          ("2026-04-30", "2026-05-06"), ("2026-07-30", "2026-08-05"))]
                    + [("2026-10-30", 20 * M, "2026-11-05")])
         self.assertAlmostEqual(self.rows_then()["W2"]["market cap ($M)"], 20 * 40)
+
+    def test_a_reverse_split_that_fmp_doesnt_list_of_a_stock_that_stopped_trading(self):
+        # it had 200 million shares, and 10 million since a split of 1 for 20 in July; its buyer has 100 since it was bought
+        self.gone("OLD", datetime.date(2026, 10, 26), "bought", 30.0)
+        self.shares("W6", 200 * M, 10 * M)
+        self.cover("W6", "EntityCommonStockSharesOutstanding",
+                   [("2026-01-30", 200 * M, "2026-02-20"), ("2026-04-30", 200 * M, "2026-05-06"), ("2026-07-30", 10 * M, "2026-08-05"), ("2026-11-10", 100, "2026-11-12")])
+        self.assertAlmostEqual(self.rows_then()["OLD"]["market cap ($M)"], 10 * 30)
+
+    def test_a_split_that_fmp_and_the_covers_dont_show(self):
+        self.shares("W2", 600 * M, 20 * M)
+        with mock.patch.dict(lisp_company_screen_history.UNLISTED_SPLITS, {"W2": [(datetime.date(2026, 8, 10), 1 / 30)]}):
+            self.assertAlmostEqual(self.rows_then()["W2"]["market cap ($M)"], 20 * 40)
 
     def test_a_ticker_with_a_later_split_of_another_company(self):
         self.gone("OLD", datetime.date(2026, 7, 27), "bought", 30.0)

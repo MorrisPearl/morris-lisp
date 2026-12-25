@@ -122,6 +122,11 @@ class TestTheCover(unittest.TestCase):
         self.assertEqual((delisted.cover_field(text, "Trading Symbol"), delisted.cover_field(text, "Security Exchange Name")), ("CELG", "NASDAQ"))
         self.assertIsNone(delisted.cover_field(delisted.cover_text("<td>Entity Registrant Name</td><td>RED HAT</td>"), "Trading Symbol"))
 
+    def test_a_security_without_a_ticker(self):
+        none = "<tr><td>Title of 12(b) Security</td><td>Notes due 2030</td></tr><tr><td>No Trading Symbol Flag</td><td>true</td></tr>"
+        self.assertIsNone(delisted.cover_field(delisted.cover_text(none), "Trading Symbol"))
+        self.assertEqual(delisted.cover_field(delisted.cover_text(none + "<tr><td>Trading Symbol</td><td>CELG</td></tr>"), "Trading Symbol"), "CELG")
+
     def test_industries_by_sic_code_and_by_its_first_two_digits(self):
         found = delisted.industry_of_sic([("2834", "Drug"), ("2834", "Drug"), ("2836", "Biotechnology")])
         self.assertEqual((found["2834"], found["2836"], found["28"]), ("Drug", "Biotechnology", "Drug"))
@@ -193,7 +198,7 @@ class TestTheMonthlyJob(unittest.TestCase):
             self.database.executemany("DELETE FROM weekly_prices WHERE ticker IN (SELECT ticker FROM delisted_stocks WHERE cik = ?)", marks)
             self.database.executemany("DELETE FROM delisted_stocks WHERE cik = ?", marks)
             self.database.executemany("INSERT OR REPLACE INTO delisted_asked VALUES (?, ?)", part["asked"])
-            self.database.executemany("INSERT INTO delisted_stocks VALUES (%s)" % ",".join("?" * len(delisted.STOCK_COLUMNS)), part["stocks"])
+            self.database.executemany("INSERT OR REPLACE INTO delisted_stocks VALUES (%s)" % ",".join("?" * len(delisted.STOCK_COLUMNS)), part["stocks"])
             self.database.executemany("INSERT OR REPLACE INTO weekly_prices VALUES (?, ?, ?)", part["prices"])
             self.database.commit()
         return sent
@@ -241,6 +246,24 @@ class TestTheMonthlyJob(unittest.TestCase):
         self.database.commit()
         sent = self.run_job()
         self.assertEqual((sent[1], sent[2]), ("its ticker is a stock's of today", "kept: bankrupt"), "TWO has no price of the last month: it is the same stock")
+
+    def test_of_two_companies_with_one_ticker_the_later_is_kept(self):
+        # ONE's stock went on as that of 6, a company put over it; and 7, a partnership of TWO's, which FMP doesn't know, reports beside it
+        self.prices["ONE"] += [(day(2024, 3, 1), 20.0)]
+        self.reports.update({1: [day(2023, 8, 1)], 6: [day(2024, 2, 1)], 7: [day(2023, 11, 1)]})
+        self.filings[1] = ("8-K", "2023-11-02", "5.01")
+        self.prices["ONE"].insert(0, (day(2023, 12, 1), 9.0))
+        self.profiles[6] = dict(self.profiles[1], companyName="ONE HOLDINGS")
+        self.covers[7] = dict(self.covers[5], symbol="TWO", companyName="TWO PARTNERS")
+        kept = "SELECT ticker, cik, last_day FROM delisted_stocks WHERE ticker IN ('ONE', 'TWO') ORDER BY ticker"
+        for companies_per_part in (100, 1):             # (both of a ticker in one part, and in two)
+            with mock.patch.object(delisted, "COMPANIES_PER_PART", companies_per_part):
+                sent = self.run_job()
+            self.assertEqual(sent[7], "another company's stock had its ticker later")
+            self.assertEqual(self.rows(kept), [("ONE", 6, "2024-03-01"), ("TWO", 2, "2024-01-09")])
+            self.assertEqual(self.run_job(), {}, "nothing has changed")
+            self.database.execute("DELETE FROM delisted_asked")
+            self.database.commit()
 
     def test_prices_go_on_to_the_exchanges_notice(self):
         # 1's last report was on November 1, 2023, so its prices would have stopped on May 2, seven weeks before it was bought

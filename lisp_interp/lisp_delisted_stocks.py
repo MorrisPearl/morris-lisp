@@ -10,7 +10,8 @@ container: new_parts finds what is new, a part at a time, and the Worker saves e
   2. Which had stock on an exchange. Financial Modeling Prep's profile of each, found by its SEC number: its ticker, its exchange, and
      whether it still trades. A company is kept if its stock was on the New York Stock Exchange, Nasdaq or the American Stock Exchange, no
      longer trades, and wasn't a shell (a blank-check company, which has no business until it buys one), an ETF or a fund. One whose old
-     ticker is another stock's now is left out, since their prices would be mixed.
+     ticker is another stock's now is left out, since their prices would be mixed. Of several that had one ticker, the one whose stock stopped last is
+     kept: a company may be put under a new one, which files the reports from then on, and a partnership may report beside the company that owns it.
      FMP has no profile of many companies that stopped trading before 2021 (Celgene, Allergan, Tiffany). For those, the ticker and exchange
      are read from the cover of one of the company's last reports, as the SEC shows it (R1.htm: since 2019 the cover's ticker and exchange
      are tagged, and many companies tagged the ticker before), and the industry is worked out from the SEC's industry code (SIC), below. One
@@ -20,8 +21,8 @@ container: new_parts finds what is new, a part at a time, and the Worker saves e
      given to another company later. (A foreign company reports once a year, so its stock may trade for longer after its last report:
      if its exchange gave notice later than those six months that it was taking the stock off its list, the prices go on to that day.)
      They stop sooner, at the exchange's notice, if that says the shares came to an end (rule 12d2-2(a): they were exchanged in a merger, say) and the
-     company has filed no report since: any prices after it are another company's. TD Ameritrade's shares ended on October 6, 2020, but the prices
-     under its ticker, AMTD, went on: they are AMTD International's.
+     company has filed no report since: any prices after it are another company's. Gannett's shares ended on November 20, 2019, but the prices under
+     its ticker, GCI, went on: they are of the company that bought it, and took its name and its ticker.
   4. Its industry: the one the database's list (ticker_industry) gives most often to today's companies in the same FMP industry. For a
      company FMP has no profile of, the one most often given to the companies with the same SIC code that FMP has (or, failing that, the
      same first two digits of it).
@@ -67,6 +68,7 @@ PRICES_BEFORE_FIRST_REPORT = datetime.timedelta(days=400)     # a ticker read fr
 NO_PROFILE = "FMP has no stock for it"
 STILL_TRADES = "it still trades"
 TICKER_IN_USE = "its ticker is a stock's of today"
+TICKER_ANOTHERS_LATER = "another company's stock had its ticker later"
 MAY_CHANGE = (STILL_TRADES, TICKER_IN_USE)      # what was said of a company that is looked at again
 FIRST_DAY = datetime.date(2018, 1, 1)
 CACHE_HOURS = 24
@@ -227,8 +229,8 @@ def cover_text(html):
 
 
 def cover_field(text, name):
-    """A field of the cover, such as "Trading Symbol": the word after its name, or None."""
-    found = re.search(re.escape(name) + r" ([A-Za-z][A-Za-z0-9.\-]*)", text)
+    """A field of the cover, such as "Trading Symbol": the word after its name, or None. (A security without one may say "No Trading Symbol Flag true".)"""
+    found = re.search(r"(?<!No )" + re.escape(name) + r" ([A-Za-z][A-Za-z0-9.\-]*)", text)
     return found.group(1) if found else None
 
 
@@ -356,6 +358,11 @@ def each_look(ciks, look):
 # The database, and what is new for it
 # ---------------------------------------------------------------------------
 
+def how_late(stock):
+    """What to compare two stocks (rows of STOCK_COLUMNS) by, to tell which had a ticker last: its last day, and then whether FMP has a profile of it."""
+    return stock[STOCK_COLUMNS.index("last_day")], not stock[STOCK_COLUMNS.index("fmp_industry")].startswith(FROM_SIC)
+
+
 class InTheDatabase:
     """What the database has: the companies looked at before, the stocks found, and which of today's stocks have prices."""
 
@@ -364,6 +371,7 @@ class InTheDatabase:
         self.notes = {int(cik): note for cik, note in rows_of(database, "SELECT cik, note FROM delisted_asked", (), who)}
         stocks = rows_of(database, "SELECT %s FROM delisted_stocks" % ", ".join(STOCK_COLUMNS), (), who)
         self.stocks = {int(stock[STOCK_COLUMNS.index("cik")]): tuple(stock) for stock in stocks}
+        self.stock_with_ticker = {stock[STOCK_COLUMNS.index("ticker")]: stock for stock in self.stocks.values()}
         self.industries = rows_of(database, INDUSTRIES_SQL, (), who)               # (FMP's industry of a stock, and the database's)
         self.tickers_with_prices = {str(row[0]) for row in rows_of(database, TICKERS_WITH_PRICES_SQL, ((self.today - STILL_PRICED).isoformat(),), who)}
 
@@ -372,6 +380,18 @@ class InTheDatabase:
         note, stock = self.notes.get(cik), self.stocks.get(cik)
         stopped_lately = stock is not None and day(stock[STOCK_COLUMNS.index("last_day")]) >= self.today - ENDING_WINDOW
         return note is None or note in MAY_CHANGE or stopped_lately
+
+    def last_with_its_ticker(self, looked):
+        """What was found of a company, but without its stock if another company's had the ticker later (or to the same day, if FMP has a profile of that
+        one and not of this). If this one's is the later, it takes the other's place, in the database too: a ticker has one stock there."""
+        if looked.stock is None:
+            return looked
+        ticker = looked.stock[STOCK_COLUMNS.index("ticker")]
+        other = self.stock_with_ticker.get(ticker)
+        if other is not None and other[STOCK_COLUMNS.index("cik")] != looked.cik and how_late(other) >= how_late(looked.stock):
+            return Looked(looked.cik, TICKER_ANOTHERS_LATER, None, {})
+        self.stock_with_ticker[ticker] = looked.stock
+        return looked
 
     def is_new(self, looked):
         """Whether what was found changes anything. A stock found before stays, whatever is found now, unless it trades after all; but to have one looked
@@ -417,8 +437,8 @@ def looks(credentials_path, ciks, filings, had, live_tickers, who):
 
 def part_of(found):
     """Some of what was found, [Looked, ...], for the database: what was said of each company, the stocks (rows of STOCK_COLUMNS), and their prices."""
-    stocks = [looked for looked in found if looked.stock is not None]
     ticker = STOCK_COLUMNS.index("ticker")
+    stocks = list({looked.stock[ticker]: looked for looked in found if looked.stock is not None}.values())    # (of two with one ticker, the last found)
     return {"asked": [[looked.cik, looked.note] for looked in found], "stocks": [list(looked.stock) for looked in stocks],
             "prices": [[looked.stock[ticker], week.isoformat(), close] for looked in stocks for week, close in looked.prices.items()]}
 
@@ -434,6 +454,7 @@ def new_parts(credentials_path, database, who):
     ciks = sorted(cik for cik in filings if cik not in listed_now and had.should_look_at(cik))
     found = []
     for looked in looks(credentials_path, ciks, filings, had, live_tickers, who):
+        looked = had.last_with_its_ticker(looked)
         if had.is_new(looked):
             found.append(looked)
         if len(found) == COMPANIES_PER_PART:

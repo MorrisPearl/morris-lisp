@@ -165,6 +165,9 @@ its list of those that trade, and asks Financial Modeling Prep and the SEC's fil
 traded, or whose ticker was in use, the last time; and again at one that stopped in the last year, since later filings tell better how it ended. The Workflow saves the
 answers in parts as they come, so a run that stops halfway has kept what it had. The container is given what the insiders' job is.
 
+To have a company looked at afresh (its prices turn out to be another's, say), delete its row of `delisted_asked` and run the Workflow: what is found then takes the
+place of what was there.
+
 To run it at once:
 
 ```bash
