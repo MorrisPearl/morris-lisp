@@ -144,6 +144,19 @@ class TestReading(CloudDatabaseTestCase):
         self.assertIn('"stock_returns"', shown)
         self.assertNotIn("cloud_settings", shown)
 
+    def test_the_tables_are_those_of_the_database_asked_about(self):
+        asked = []
+        answer = {"tables": [{"name": "t", "columns": [{"name": "c", "type": "TEXT"}]}]}
+        with mock.patch.object(lisp_cloud_database, "request", lambda database, method, path, body=None: asked.append(path) or answer):
+            for opener in ["cloud-database", "fed-database", "housing-database", "economy-database", "screens-database", "past-screens-database", "insiders-database"]:
+                self.assertEqual(self.show("(table-row-count (cloud-database-tables (%s creds)))" % opener), "1")
+        self.assertEqual(asked, ["/api/tables"] + ["/api/tables?database=" + name for name in ["fed", "housing", "economy", "screens", "past-screens", "insiders"]])
+
+    def test_the_tables_of_a_database_the_worker_does_not_have_are_an_error_not_another_databases(self):
+        self.run_lisp("(define fed (fed-database creds))")           # (the Worker of these tests has only the market history)
+        with self.assertRaisesRegex(lisp_core.LispError, "no database called fed"):
+            self.run_lisp("(cloud-database-tables fed)")
+
     def test_the_connection_and_the_database_are_values_and_the_key_is_not_in_them(self):
         self.assertEqual(self.show("(cloud-database? cloud)"), "#t")
         self.assertEqual(self.show("(sqlite-connection? (sqlite-open cloud))"), "#t")

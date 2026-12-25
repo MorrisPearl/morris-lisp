@@ -57,6 +57,7 @@ that use all this are described in
   - [FINRA (bond prices and market data)](#finra-bond-prices-and-market-data)
   - [A database of market history](#a-database-of-market-history)
   - [The database on Cloudflare](#the-database-on-cloudflare)
+  - [What is stored on Cloudflare](#what-is-stored-on-cloudflare)
   - [Do industries separate returns?](#do-industries-separate-returns)
   - [Alpha Vantage (dividends, prices, analysts' estimates)](#alpha-vantage-dividends-prices-analysts-estimates)
   - [Financial Modeling Prep (dividends, prices, earnings, price targets, profiles)](#financial-modeling-prep-dividends-prices-earnings-price-targets-profiles)
@@ -118,6 +119,8 @@ The functions for investment analysis, in the order an analysis uses them.
    "Google Sheets" sends tables out, to a spreadsheet, "Three-statement models" makes a
    company's statements and a forecast of them, as formulas, in one, and "Reports with
    control breaks" writes a table as a text report, with totals for each group.
+   What is saved on Cloudflare, ready to be asked with SQL -- the stocks' prices, insiders' purchases,
+   house prices, jobs, holding companies' reports: "What is stored on Cloudflare".
    To find companies: "Screening companies" (every company, with its price, ratios and ranks),
    "Choosing companies, and checking the choice", and "A brief on a company".
 2. **Tables and numbers.** In the language manual: "Tables", "Vectors",
@@ -3316,7 +3319,8 @@ headed by the instrument and term (`"treasury-par 10Y"`), with `nan` where a ser
 ### The database on Cloudflare
 
 (In `lisp_cloud_database.py`; the Worker that keeps it is in `cloudflare/schwab-updater`, and its README
-says how to set it up.) The database of market history is kept on Cloudflare, so that it is the same on every
+says how to set it up.) Six other databases are kept there too: [What is stored on Cloudflare](#what-is-stored-on-cloudflare), below, says
+what is in each of them, and in this one, table by table. The database of market history is kept on Cloudflare, so that it is the same on every
 computer, and is brought up to date every morning at 6 or 7, New York time, without a computer of yours having to
 be on. The update has the market data that needs no sign-in (the TBA prices, the Treasury's par yields, SOFR,
 Freddie Mac's mortgage rates, the current coupons), and the stocks' weekly and monthly prices, their dividends
@@ -3353,7 +3357,8 @@ in `init.lsp`, where it is. (`compare-companies` also finds the database through
 given.)
 
 #### `(cloud-database-tables database)`
-What there is to ask about: a table with a row for each column of each table, with its `table`, `column` and `type`.
+What there is to ask about in any of the databases on Cloudflare (this one, `housing-database`, `insiders-database` and the others): a table with a
+row for each column of each table, with its `table`, `column` and `type`.
 
 #### `(cloud-database? x)`
 `#t` for a database from `cloud-database`.
@@ -3365,11 +3370,173 @@ keeps its kind: a `REAL` that happens to be whole (`100.0`) is still a float, an
 file. Some functions that only read first make sure that their tables are there (`CREATE TABLE IF NOT EXISTS`); that
 is skipped, since the Worker has them all. Anything that writes is an error that says so: `financial-data-update`,
 `stock-prices-update`, `stock-returns-update`, `sqlite-write-table`; the Worker does that. A big answer (all of
-`weekly_prices` is 680,000 rows) takes some seconds to a minute to come, so ask for what you need. If the data
+`weekly_prices` is about 2 million rows) takes some seconds to half a minute to come, so ask for what you need. If the data
 is brought up to date while the pages are coming, the answer is asked for again from the start; a request that fails in
 a way that may pass is tried twice more (an error of kind `network` if it still fails, which `catch-error` with `:only (network)`
 can catch). The answer reflects the last update, not the instant: the market data of yesterday is there from about 6 in
 the morning, New York time.
+
+### What is stored on Cloudflare
+
+Seven databases are kept there. Each has a function that gives it as a value, to use where the path of a SQLite file goes. All of them use the same two entries of the
+credentials file, `financial_database_url` and `financial_database_key` (above), so a computer that can read one can read them all, and nothing can be changed through them.
+
+| Database | What | How far back | Brought up to date |
+|---|---|---|---|
+| `(cloud-database creds)` | [Market history](#market-history-cloud-database-creds): the stocks' prices, dividends, splits and returns, what analysts say of them, the stocks that no longer trade, and Treasury, SOFR and mortgage rates and prices | prices from December 2018, rates and mortgage bonds from the fall of 2016 | every morning |
+| `(insiders-database creds)` | [Purchases of their own companies' shares](#insiders-purchases-insiders-database-creds) by officers, directors and large owners | January 2016 | every morning |
+| `(screens-database creds)` | [The `company-screen` of each month](#the-screens-screens-database-creds-and-past-screens-database-creds), as it was that day | December 2026 | once a month |
+| `(past-screens-database creds)` | The same for months gone by, as it would have been | January 2019 to December 2026 | never: it is finished |
+| `(housing-database creds)` | [House prices](#house-prices-housing-database-creds), and forecasts of them, by state, metropolitan area and county | March 2000 | the 20th of each month |
+| `(economy-database creds)` | [Jobs, pay and unemployment](#jobs-and-unemployment-economy-database-creds) by state and county | jobs from 2001, unemployment from 2000 | the 20th of each month |
+| `(fed-database creds)` | [Bank holding companies' reports](#holding-companies-reports-fed-database-creds) to the Federal Reserve | March 2025 | by hand, when there is a new file |
+
+The mornings' updates begin at 11:00 UTC, 6 or 7 in New York, and those of the 20th at 12:00 UTC. The updater's own page (the address in `financial_database_url`, opened in a browser) says how each
+one went. How they work, and how to run one at once, is in `cloudflare/schwab-updater/README.md`. Beside the databases, a copy of the code on GitHub is saved on Cloudflare every day:
+`cloudflare/git-backup/README.md` says how to get it back.
+
+**To look around in one**, ask what tables it has, then ask it anything with SQL:
+
+<!-- not run by the tests: it reads the databases on Cloudflare -->
+```lisp
+(display-table (cloud-database-tables (housing-database creds)))         ; each table, its columns and their types
+(with-sqlite (conn (housing-database creds))
+  (display-table (sqlite-query conn "SELECT * FROM places WHERE state = 'NJ' AND level = 'county' LIMIT 5")))
+```
+
+Often you needn't: most of what is there has functions that read it for you, named with each database below. In every table a day is text such as `2026-12-24`, and a month `2026-12`, so they sort and compare
+as they should (`WHERE date >= '2026-01-01'`). What a source didn't say is NULL, which comes to Lisp as `nan` in a column of numbers.
+
+#### Market history: `(cloud-database creds)`
+
+Functions that read it: `time-series`, `time-series-table`, `industry-returns`, `periodic-returns`, `stock-dividend-history`, `comparable-companies`, `compare-companies` and `company-screen`.
+
+| Table | A row for each | Columns |
+|---|---|---|
+| `ticker_industry` | stock that is followed, about 4,800 | `ticker`, and `industry`, one of 97. This list decides which stocks the updater asks about. The Canadian ones (`AC.TO`) have no prices |
+| `weekly_prices` | stock and week, about 2 million | `period` is the Monday the week begins, and `close` the price at the week's end. Prices are adjusted for splits, but not for dividends. The stocks that no longer trade are here too, some from January 2018 |
+| `monthly_prices` | stock and month | The same by month: `period` is the first of the month. The last two years or so |
+| `stock_dividends` | stock | Today's: `annual_dividend`, what it pays in a year at its present rate; `payments_per_year`; `ex_date`, its latest or next ex-dividend date |
+| `stock_dividend_history` | stock and ex-dividend date | The same, kept since November 24, 2026, with `payment`, the amount of one, and `first_seen` and `last_seen`, the days the updater first and last saw it |
+| `stock_returns` | stock | Its return over a year, made again each week: `year_end`; `start_date`, `start_price`, `end_date` and `end_price`; `dividend`, for the year; `return`, a fraction (0.36 is 36%), with the dividend; `market_cap`, dollars; and `note`, why there is no return if there isn't |
+| `stock_splits` | split the updater has dealt with: those since the fall of 2026, and some older ones, back to December 2023 | `date`; `numerator` and `denominator` (3 and 1 for 3 for 1; 1 and 20 for a reverse split); `asked`, the day the prices were last looked at; `settled`, 1 when it is dealt with; `result`, what was found, such as that Schwab missed the split and the prices were corrected here |
+| `delisted_stocks` | stock that has stopped trading since 2018, about 1,750 | `cik`, its number at the SEC; `name`; `industry`, as in `ticker_industry`; `fmp_industry`, as Financial Modeling Prep has it; `sic`, the SEC's industry code; `last_day`, `last_close`; `ended`: `bought`, `bankrupt`, `renamed` or `other`; `value_at_end`, what a holder is taken to have got for a share: the last close, or 0 after a bankruptcy, or 70% of the last close for `other` |
+| `analyst_estimates` | stock, day asked and fiscal year not yet over | `fiscal_year_end`; `eps_average`, `eps_low`, `eps_high`, estimates of earnings per share; `revenue_average`; `eps_analysts` and `revenue_analysts`, how many made them |
+| `analyst_ratings` | stock and day asked | `firms` that rated it in the year before, and how many of them say `buy`, `hold`, `sell` or `other` |
+| `price_targets` | stock and day asked | `consensus` (the average), `median`, `high` and `low` of the analysts' price targets, old ones too |
+| `price_target_summaries` | stock and day asked | How many targets were set in the last month, quarter and year, and ever, and their average: `last_quarter_count`, `last_quarter_average`, and so on |
+| `earnings_reports` | stock and report, three years of them and the next | `date`; `eps_actual`, `eps_estimated`, `revenue_actual`, `revenue_estimated`. The actual ones of a report still to come are NULL |
+| `balance_sheets` | stock and quarter's end | `total_debt`, with the `lease_obligations` in it; `net_debt`; `cash_and_short_term_investments`; `total_assets`; `total_equity`; and `reported_currency`, which the amounts are in |
+| `stock_profiles` | stock | `company_name`, `sector`, `industry` (FMP's, not that of `ticker_industry`), `exchange`, `country`, `ipo_date`, and `is_actively_trading`, 1 or 0 |
+| `time_series` | day, instrument and term | Treasury yields, SOFR, mortgage rates and current coupons in `value`: the instruments are listed under [A database of market history](#a-database-of-market-history) |
+| `tba_prices` | day, product, agency, settlement month and coupon | Prices and volumes of mortgage-backed securities to be announced: the columns are under `finra-tba-summary`, above |
+
+The tables from `analyst_estimates` to `stock_profiles` are Financial Modeling Prep's, which is asked about each stock once in 28 days; `asked` is the day, so take a stock's latest. Those with a day asked in
+the row keep every answer, so in time they show how opinion has changed. The rest are the updater's own notes: `weekly_prices_asked`, `monthly_prices_asked`, `fmp_asked` and `delisted_asked` say when
+each stock or company was last asked about, and in `note` what was wrong, if something was. `update_runs` is the log of an updater that ran on a Mac until December 6, 2026.
+
+<!-- not run by the tests: it reads the database on Cloudflare -->
+```lisp
+(with-sqlite (conn (cloud-database creds))
+  ; a stock's last few weeks
+  (display-table (sqlite-query conn "SELECT period, close FROM weekly_prices WHERE ticker = 'KO' ORDER BY period DESC LIMIT 5"))
+  ; what became of the stocks that stopped trading, by year
+  (display-table (sqlite-query conn "SELECT substr(last_day, 1, 4) AS year, ended, COUNT(*) AS stocks FROM delisted_stocks GROUP BY year, ended ORDER BY year, ended"))
+  ; the oil companies whose analysts' targets of the last quarter are furthest above their price
+  (display-table (sqlite-query conn "SELECT i.ticker, r.end_price, t.last_quarter_average AS target, ROUND(100 * (t.last_quarter_average / r.end_price - 1), 1) AS above
+                                       FROM ticker_industry i JOIN stock_returns r ON r.ticker = i.ticker JOIN price_target_summaries t ON t.ticker = i.ticker
+                                      WHERE i.industry = 'Petroleum (Producing)' AND t.last_quarter_count >= 3
+                                        AND t.asked = (SELECT MAX(asked) FROM price_target_summaries WHERE ticker = i.ticker)
+                                      ORDER BY above DESC LIMIT 10")))
+```
+
+#### Insiders' purchases: `(insiders-database creds)`
+
+Functions that read it: [`insider-screen` and `insider-screen-backtest`](#insiders-database-creds). The table `insider_purchases` has a row for each purchase in the open market, about 340,000:
+
+| Columns | What |
+|---|---|
+| `accession`, `line` | The SEC's number for the form, and which of its purchases this is, from 0 |
+| `filed`, `traded` | The day the form was filed, and the day of the purchase. Nobody outside knew of it before `filed`, so a test of the past must go by that |
+| `cik`, `company`, `ticker` | The company: its number at the SEC, its name, and its ticker, as the form has them |
+| `insider_cik`, `insider`, `role`, `title` | Who bought: the first person on the form. `role` is `officer`, `director`, `ten-percent owner` or `other`, or several of them, with commas between |
+| `owners` | Everyone the form is for (a fund and its manager, say), with `;` between them |
+| `security`, `shares`, `price`, `owned_after` | What was bought, how many, at what price each, and how many the buyer had afterwards |
+| `planned` | 1 if it was bought under a plan made in advance (a 10b5-1 plan), 0 if not |
+| `footnotes` | What the form's notes say of it, such as that it was part of an offering |
+
+`insider_quarters` and `insider_forms_read` are the updater's notes of what it has read.
+
+<!-- not run by the tests: it reads the database on Cloudflare -->
+```lisp
+(with-sqlite (conn (insiders-database creds))       ; the largest purchases by officers and directors since the first of December, 2026
+  (display-table (sqlite-query conn "SELECT filed, ticker, insider, title, ROUND(shares * price) AS dollars FROM insider_purchases
+                                      WHERE filed >= '2026-12-01' AND (role LIKE '%officer%' OR role LIKE '%director%') ORDER BY dollars DESC LIMIT 10")))
+```
+
+#### The screens: `(screens-database creds)` and `(past-screens-database creds)`
+
+Each screen is a table of its own, named by its day, such as `screen 2026-12-23`, with a row for each company and the columns that [`company-screen`](#screening-companies) gives. `saved-company-screens`
+lists the days, `saved-company-screen` gives one, and `company-screen-results` says how the companies chosen from each did. The first database has what `company-screen` really said on the day. The
+second was made in December 2026 from what was known on each past day, and what couldn't be known is empty:
+see [Screens of days in the past](#screens-of-days-in-the-past-past-screens-database-creds). Look before you believe a market value in the second: a dozen or so companies, most of them gone
+since, have one that is tens to a thousand times too large (ShockWave Medical, `SWAV`, at $7 trillion; TD Ameritrade, `AMTD`; Taubman Centers, `TCO`), and so too low a value rank.
+
+<!-- not run by the tests: it reads the databases on Cloudflare -->
+```lisp
+(define past (past-screens-database creds))
+(display-table (table-head (saved-company-screens past) 3))                              ; the first days there are
+(define april-2020 (saved-company-screen past (date 2020 4 1)))
+(display-table (table-select (table-where april-2020 "ticker" "KO") '("ticker" "name" "price" "market cap ($M)" "value rank")))
+```
+
+#### House prices: `(housing-database creds)`
+
+Functions that read it: [`house-price-appreciation`, `expected-house-price-appreciation` and `bank-house-prices`](#house-prices).
+
+| Table | A row for each | Columns |
+|---|---|---|
+| `places` | place | `place_id`, Zillow's number for it; `level`: `us`, `state`, `metro` or `county`; `name`; `state`, two letters; `fips`, the Census's code of a state or county; `metro_id`, the `place_id` of the metropolitan area a county is in |
+| `house_prices` | place and month | `value`, what the typical home is worth, in dollars (Zillow's Home Value Index, seasonally adjusted) |
+| `house_price_forecasts` | place, month it was made and months ahead | `base_month`; `months`, 1, 3 or 12; `percent`, how much Zillow expects prices to change by then. Only the United States and metropolitan areas have them |
+
+<!-- not run by the tests: it reads the database on Cloudflare -->
+```lisp
+(with-sqlite (conn (housing-database creds))         ; the counties of New Jersey, by how much prices have risen in five years
+  (display-table (sqlite-query conn "SELECT p.name, new.value, ROUND(100 * (new.value / old.value - 1), 1) AS percent
+                                       FROM places p JOIN house_prices new ON new.place_id = p.place_id AND new.month = '2026-11'
+                                                     JOIN house_prices old ON old.place_id = p.place_id AND old.month = '2021-11'
+                                      WHERE p.level = 'county' AND p.state = 'NJ' ORDER BY percent DESC LIMIT 5")))
+```
+
+#### Jobs and unemployment: `(economy-database creds)`
+
+Functions that read it: [`local-jobs`, `local-unemployment` and `bank-local-economy`](#jobs-and-unemployment).
+
+| Table | A row for each | Columns |
+|---|---|---|
+| `places` | place | `area`: `US000`, a state's two digits and `000` (`34000`), or a county's five-digit Census code (`34003`); `level`: `us`, `state` or `county`; `name`; `state`, two letters |
+| `jobs` | place and quarter | `month`, the quarter's last; `jobs`, the average of its three months, counted where people work; `weekly_wage`, the average pay in dollars a week; `establishments`, the places of work |
+| `labor` | place and month | `employed` and `unemployed`, the people who live there who are. The unemployment rate is `unemployed / (employed + unemployed)`. Not seasonally adjusted |
+
+<!-- not run by the tests: it reads the database on Cloudflare -->
+```lisp
+(with-sqlite (conn (economy-database creds))         ; the states with the highest unemployment in October 2026
+  (display-table (sqlite-query conn "SELECT p.name, ROUND(100 * l.unemployed / (l.employed + l.unemployed), 1) AS rate
+                                       FROM labor l JOIN places p ON p.area = l.area WHERE p.level = 'state' AND l.month = '2026-10' ORDER BY rate DESC LIMIT 5")))
+```
+
+#### Holding companies' reports: `(fed-database creds)`
+
+Functions that read it: `compare-companies` and `small-bank-screen` (see
+[Holding companies' reports to the Federal Reserve](#holding-companies-reports-to-the-federal-reserve), which has an example). The one table, `filings`, has a row for each holding company and report: `rssd`, the
+Fed's number of the company; `date`, the day the report is of; `name`; and `items`, every value of the report as JSON, by the Fed's code for it, in thousands of dollars.
+`json_extract(items, '$.BHCK4340')` is the net income of the year to date. The small companies, which are most of them, report only as of June and December.
+
+#### If a database is damaged
+
+Cloudflare keeps the last 30 days of every database, and can put one back as it was at any minute of them. The steps are under "If a database is damaged" in
+`cloudflare/schwab-updater/README.md`, with what can be loaded again from its source and what can't.
 
 ### Do industries separate returns?
 

@@ -51,7 +51,7 @@ class LispCloudDatabase:
     def __init__(self, url, key, name=None):
         self.url = url
         self.key = key
-        self.name = name            # None: the market history; "fed": the Federal Reserve's reports (lisp_fed_holding)
+        self.name = name            # None: the market history; "fed", "housing" ...: another (OTHER_DATABASES in the Worker's api.js)
 
     def __repr__(self):
         host = urllib.parse.urlparse(self.url).netloc or self.url                                  # (never the key)
@@ -248,11 +248,13 @@ def use_cloud_database_fn(credentials_path):
 
 
 def cloud_database_tables_fn(database):
-    """(cloud-database-tables database) -- what there is to ask the database about: a table with a row for each column of each table, with its table, column
-    and type."""
+    """(cloud-database-tables database) -- what there is to ask a database on Cloudflare about, whichever of them it is (cloud-database, fed-database,
+    housing-database, economy-database, screens-database, past-screens-database, insiders-database): a table with a row for each column of each table, with
+    its table, column and type."""
     if not isinstance(database, LispCloudDatabase):
         raise LispError("cloud-database-tables: not a cloud database, from (cloud-database creds): %r" % (database,))
-    found = request(database, "GET", "/api/tables")["tables"]
+    path = "/api/tables" if database.name is None else "/api/tables?" + urllib.parse.urlencode({"database": database.name})
+    found = request(database, "GET", path)["tables"]
     rows = [(table["name"], column["name"], column["type"]) for table in found for column in table["columns"]]
     return make_table_value([(name, column_vector([LispString(row[index]) for row in rows]))
                              for index, name in enumerate(["table", "column", "type"])])

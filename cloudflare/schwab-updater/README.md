@@ -33,8 +33,23 @@ and the page's password does not open them.
 | Address | What |
 |---|---|
 | `GET /api/ping` | `{"ok": true, "version": "17"}`: is the key right, and which version of the data this is |
-| `GET /api/tables` | the tables and their columns |
+| `GET /api/tables` | the tables and their columns; `/api/tables?database=fed`, those of another database (the names are in the table below) |
 | `POST /api/query` | `{"sql": "SELECT ...", "params": [...], "offset": 0}` gives `{"columns", "rows", "next", "version"}` |
+
+There are seven databases. A request that names none is of `finance`; the others are asked for by name, as `"database": "fed"` in a query, or `?database=fed`
+after `/api/tables`:
+
+| Name | D1 database | In Lisp | What | Tables made by |
+|---|---|---|---|---|
+| (none) | `finance` | `(cloud-database creds)` | market history, the stocks' prices, and what FMP says of them | `schema.sql` |
+| `fed` | `fed-holding-companies` | `(fed-database creds)` | bank holding companies' reports to the Federal Reserve | `fed-schema.sql` |
+| `housing` | `house-prices` | `(housing-database creds)` | Zillow's house prices and forecasts | `house-schema.sql` |
+| `economy` | `local-economy` | `(economy-database creds)` | the BLS's jobs and unemployment, by county | `local-schema.sql` |
+| `screens` | `company-screens` | `(screens-database creds)` | the company-screen of each month | `src/company-screen.js` |
+| `past-screens` | `past-screens` | `(past-screens-database creds)` | the company-screens of past months, as they would have been | `load-past-screens.py` |
+| `insiders` | `insider-purchases` | `(insiders-database creds)` | the purchases of companies' insiders | `insiders-schema.sql` |
+
+What every table and column means is in the library manual, `doc/lisp_library_reference.md`, "What is stored on Cloudflare".
 
 `/api/query` runs one statement, `SELECT` or `WITH ... SELECT` or `VALUES`, and nothing that writes (`src/readonly.js` reads the SQL, ignoring what is in
 quotes and comments, and refuses any statement but one, any word that writes, and anything that names a table beginning with `cloud_`: `cloud_settings`
@@ -397,6 +412,36 @@ to see how far it is. After that, one starts every morning; sign in again once a
   and the stocks' returns come last, after the prices. Their year ends on the last day of the last whole week, so every stock has the same year.
 * The page shows, for each kind of data, its earliest and latest day, its rows and how it stands (`src/coverage.js`), and the log of recent updates, a line to each source. `GET /status.json` gives the same as data.
 * To change the time of the morning update, change `crons` in `wrangler.toml` (it is in UTC) and deploy again.
+
+## If a database is damaged
+
+D1 keeps the last 30 days of every database, without being asked to, and can put one back as it was at any minute of them ("Time Travel",
+<https://developers.cloudflare.com/d1/reference/time-travel/>). On a computer where wrangler is signed in, in this folder:
+
+```bash
+npx wrangler d1 time-travel restore house-prices --timestamp=2026-12-20T00:00:00Z
+```
+
+It asks before it does anything, since **it overwrites the whole database**: what was written since then is gone. It prints a *bookmark*, which undoes it:
+`npx wrangler d1 time-travel restore house-prices --bookmark=...`. A database that was deleted can be had back for 7 days, by Cloudflare's own `cf d1 undelete`.
+
+The next morning's update brings `finance` and `insider-purchases` forward again from where they were. `finance` also has the Schwab sign-in in it, so sign in again after
+restoring it to a day before the last sign-in.
+
+After 30 days, a database has to be made again from its sources, and some of it can't be. (Nobody has had to restore one or make one again yet, so the times are
+estimates, but for that of `insider-purchases`.)
+
+| Database | Made again by | What would be lost |
+|---|---|---|
+| `finance` | the update, from an empty database with `ticker_industry` in it: some hours | the list `ticker_industry` itself; what analysts said on past days (`analyst_estimates`, `analyst_ratings`, the price targets); the dividends seen (`stock_dividend_history`) |
+| `insider-purchases` | its Workflow: about 40 minutes | nothing |
+| `company-screens` | nothing | every month's screen |
+| `past-screens` | `company-screen-backtest`, then `load-past-screens.py`: hours | nothing, but the prices would be on that day's footing |
+| `house-prices` | its Workflow | the forecasts of past months |
+| `local-economy` | `load-local-economy.py`, then its Workflow | nothing |
+| `fed-holding-companies` | `load-fed-data.py`, with the files downloaded again | nothing |
+
+`npx wrangler d1 export company-screens --remote --output=company-screens.sql` writes a whole database to a file, if you want a copy of your own.
 
 ## Trying it without Cloudflare
 

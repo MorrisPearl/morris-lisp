@@ -69,6 +69,18 @@ describe("the other database, the Federal Reserve's", () => {
     assert.equal(answer.version, "3");
     assert.equal((await query("SELECT 1 AS one", [], { database: "other" })).status, 400);
   });
+
+  test("its tables are its own, and not the main database's", async () => {
+    env.FED_DB = fakeD1(":memory:");
+    env.FED_DB.sqlite.exec(readFileSync(new URL("../fed-schema.sql", import.meta.url), "utf8"));
+    const answer = await ask("/api/tables?database=fed");
+    assert.equal(answer.status, 200, answer.text);
+    assert.deepEqual(JSON.parse(answer.text).tables, [{ name: "filings", columns: [{ name: "rssd", type: "INTEGER" }, { name: "date", type: "TEXT" },
+                                                                                  { name: "name", type: "TEXT" }, { name: "items", type: "TEXT" }] }]);
+    const unknown = await ask("/api/tables?database=other");
+    assert.equal(unknown.status, 400);
+    assert.match(unknown.text, /no database called other/);
+  });
 });
 
 describe("what it will run", () => {

@@ -2,7 +2,7 @@
 // (the secret DATABASE_KEY, sent as "Authorization: Bearer ..."), and nothing here writes.
 //
 //   GET  /api/ping     {"ok": true, "version": "17"}                     is the key right, and which version of the data is it
-//   GET  /api/tables   {"tables": [{"name", "columns": [{"name", "type"}]}]}   what there is to ask about
+//   GET  /api/tables   {"tables": [{"name", "columns": [{"name", "type"}]}]}   what there is to ask about (?database=fed: in another database, below)
 //   POST /api/query    {"sql": "SELECT ...", "params": [...], "offset": 0}
 //                      -> {"columns": ["date", "value"], "rows": [[...], ...], "next": null or what to send as "offset" next, "version": "17"}
 //                      "database": "fed" asks another database, the Federal Reserve's reports on bank holding companies (fed-schema.sql), and
@@ -117,8 +117,8 @@ async function query(env, body) {
   return reply(`{"columns":${JSON.stringify(columns)},"version":${JSON.stringify(versionText)},"next":${JSON.stringify(next)},"rows":[${rows.join(",")}]}`);
 }
 
-async function tables(env) {
-  const answer = await env.DB.prepare(
+async function tables(env, databaseName) {
+  const answer = await databaseNamed(env, databaseName).prepare(
     `SELECT m.name AS table_name, p.name AS column_name, p.type AS column_type
        FROM sqlite_master m JOIN pragma_table_info(m.name) p
       WHERE m.type = 'table' AND m.name NOT LIKE 'cloud\\_%' ESCAPE '\\' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND m.name NOT LIKE '\\_cf\\_%' ESCAPE '\\'
@@ -137,7 +137,7 @@ export async function handleApi(request, env, url) {
   if (!(await hasKey(request, env.DATABASE_KEY))) return reply({ error: "the key is missing or wrong" }, HTTP_UNAUTHORIZED);
   try {
     if (request.method === "GET" && url.pathname === "/api/ping") return reply({ ok: true, version: await dataVersion(env.DB) });
-    if (request.method === "GET" && url.pathname === "/api/tables") return await tables(env);
+    if (request.method === "GET" && url.pathname === "/api/tables") return await tables(env, url.searchParams.get("database"));
     if (request.method === "POST" && url.pathname === "/api/query") {
       let body;
       try {

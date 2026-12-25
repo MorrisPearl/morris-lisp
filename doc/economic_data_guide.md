@@ -99,6 +99,10 @@ credentials file has a `schwab_sign_in_key`. The Lisp programs read the database
 for the functions that are not given one. It does that only if the credentials file has the two entries
 `financial_database_url` and `financial_database_key`: copy them to each computer you use from one that has them.
 
+**Six other databases are kept there too**, read with the same two entries: insiders' purchases, the screens of each month and of past
+months, house prices, jobs and unemployment, and bank holding companies' reports. [What is stored on Cloudflare](lisp_library_reference.md#what-is-stored-on-cloudflare),
+in the library manual, says what is in each, table by table, with examples.
+
 **A copy in a file of your own**, if you want one, is filled and brought up to date by `financial-data-update` and
 `stock-prices-update`, when you run them (see "A database of market history" in the
 [library manual](lisp_library_reference.md#a-database-of-market-history)). Nothing uses the file unless you give its path.
@@ -149,7 +153,8 @@ out, as [section 6](#6-putting-sources-together) shows.
 | Pay | `(bls-series creds '("average-hourly-earnings" "employment-cost-index"))` | BLS |
 | Job openings, hires, and quits | `(bls-series creds '("job-openings" "hires" "quits"))` | BLS |
 | How many people are working or looking for work | `(bls-series creds '("labor-force-participation" "employment-population-ratio"))` | BLS |
-| Unemployment in a state or county | `(bls-local-area creds "36061")` (Manhattan) | BLS |
+| Unemployment in a state or county | `(bls-local-area creds "36061")` (Manhattan); every month since 2000 at once, from the database on Cloudflare: `(local-unemployment creds "Bergen County, NJ")` | BLS |
+| Jobs, and the average pay, in a state or county, each quarter since 2001 | `(local-jobs creds "Bergen County, NJ")` | BLS (Quarterly Census of Employment and Wages) |
 | Jobs in a state | `(bls-series creds "SMS36000000000000001")` (New York) | BLS |
 | Productivity | `(bls-series creds "productivity")` | BLS |
 
@@ -190,6 +195,8 @@ out, as [section 6](#6-putting-sources-together) shows.
 | Home values, rents, homeownership, and vacancy, in any place | `(census-profile creds "county:*" :within "state:36")` | Census |
 | Housing starts | `(fred-table creds "HOUST")` | Census, via FRED |
 | Home prices | `(fred-table creds "CSUSHPINSA")` | S&P CoreLogic, via FRED |
+| How much home prices have risen in a state, metropolitan area or county | `(house-price-appreciation creds "Bergen County, NJ" "2021-11" "2026-11")` | Zillow |
+| How much they are expected to rise in the next year | `(expected-house-price-appreciation creds "Bergen County, NJ")` | Zillow |
 | Mortgage rates | `(fred-table creds "MORTGAGE30US")` | Freddie Mac, via FRED |
 | How fast rents are rising | `(bls-series creds "cpi-rent")` | BLS |
 
@@ -217,6 +224,8 @@ out, as [section 6](#6-putting-sources-together) shows.
 |---|---|---|
 | A bank's certificate number, from its name | `(fdic-find-bank creds "wells fargo")` | FDIC |
 | A bank's balance sheet, income, and ratios | `(fdic-balance-sheet creds 3511)`, `(fdic-income-statement creds 3511)`, `(fdic-ratios creds 3511)` | FDIC |
+| What a bank's holding company reports to the Federal Reserve: its own debt, equity and income | `(fed-database creds)`, with SQL (see [What is stored on Cloudflare](lisp_library_reference.md#holding-companies-reports-fed-database-creds)) | Federal Reserve |
+| House prices, jobs and unemployment where a bank lends | `(bank-house-prices creds 12266)`, `(bank-local-economy creds 12266)` | FDIC, Zillow, BLS |
 | Banks that have failed | `(fdic-get creds "failures" '(("filters" . "FAILDATE:[2023-01-01 TO *]")))` | FDIC |
 | All banks' lending together | `(fred-table creds "BUSLOANS")` | Federal Reserve, via FRED |
 
@@ -228,6 +237,7 @@ out, as [section 6](#6-putting-sources-together) shows.
 | All three statements, laid out for working out margins and returns | `(sec-financials creds "KO")` | SEC |
 | Several companies' latest statements side by side, as amounts or percentages of revenue or assets | `(compare-companies creds '("ACN" "EFX") :basis "revenue")` | SEC, Google |
 | Every company whose stock trades, to choose from: its price, ratios, debt, ranks in its industry, how its price has moved over a year, its sector and industry, and what analysts estimate and how many follow it | `(company-screen creds :least-market-cap 300e6)` | Schwab, SEC, Financial Modeling Prep (through the database on Cloudflare) |
+| Every stock's weekly prices since December 2018, those that no longer trade too | `(cloud-database creds)`, with SQL (see [What is stored on Cloudflare](lisp_library_reference.md#what-is-stored-on-cloudflare)) | Schwab, Financial Modeling Prep |
 | Which stocks have calls worth selling against their shares, by implied against actual volatility | `(covered-call-screen creds stocks :tickers '("MSFT" "KO"))` | Schwab |
 | A stock's dividends, daily prices, earnings reports (with the estimates), analysts' price targets, sector and industry | `(fmp-dividends creds "JNJ")`, `(fmp-prices creds "SRNN")`, `(fmp-earnings creds "SFM")`, `(fmp-price-target creds "SFM")`, `(fmp-profile creds "SFM")` | Financial Modeling Prep |
 | A brief on a company you don't know, its red flags (losses, dilution, debt, late filings, restatements, insiders selling; a bank's warning signs), its bank's figures, and what has happened around it (regulators' actions, press releases, 8-Ks, news) | `(company-brief creds "HFFG")`, `(company-red-flags creds "HFFG")`, `(company-events creds "KEY")` | Financial Modeling Prep, SEC, Federal Reserve, OCC, CFPB, DOJ, Google News, The Motley Fool |
@@ -464,6 +474,9 @@ The dates below are approximate.
 | Retail sales, housing starts | Census | Around the middle of each month, for the month before |
 | American Community Survey, 1-year | Census | Each September, for the year before |
 | American Community Survey, 5-year | Census | Each December, for the five years ending the year before |
+| Home values (Zillow) | Zillow | Around the middle of each month, for the month before |
+| Counties' unemployment | BLS | About six weeks after the month |
+| Counties' jobs and pay | BLS | About five months after the quarter |
 | Banks' Call Reports | FDIC | About two months after each quarter |
 | Companies' reports | SEC | A 10-Q within 40–45 days after each quarter; a 10-K within 60–90 days after the year |
 | Interest rates, exchange rates | Federal Reserve, Treasury | Every business day |
