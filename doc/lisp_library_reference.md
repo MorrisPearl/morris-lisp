@@ -4245,7 +4245,7 @@ the formulas are written for Google Sheets and have not been tried in Excel.)
 **The forecast assumptions are formulas.** In the first forecast period an assumption's cell is a formula of the reported
 periods that starts the forecast -- the last period's value, within the limits (`=MIN(MAX(G12,-0.2),0.2)`), or the average
 of the last year's quarters (their median, for growth over a year before), or of the last three years for a payout (`=MIN(MAX(AVERAGE(E30,F30,G30),0),1.5)`) -- so you can
-see where it came from. In every later forecast period it is the **period before's** (`=H12`; for research and development and SG&A, times a change that depends on revenue's growth), so changing one period
+see where it came from. In every later forecast period it is the **period before's** (`=H12`; for research and development and SG&A, times a change that is 1 unless you change the two shares of "Fixed and variable costs", below), so changing one period
 changes all the periods after it, until one of them has a number or a formula of its own. Type over any cell: a number, or
 a formula that depends on the period before (`=H12*0.9` for a growth rate that fades a tenth each year; `=H12-0.01` for a
 margin that slips a point).
@@ -4258,8 +4258,8 @@ there are no circular formulas to iterate.
    same one, so the seasons stay) times one plus the assumed growth. With segments, each segment grows at its own rate and revenue is
    their sum; the growth of the total is then a result, shown on the Assumptions tab.
 2. *Costs* are a percentage of revenue: cost of revenue as one less the gross margin, then research and development,
-   selling, general and administrative, and other operating expenses. The percentages for research and development and SG&A change as
-   revenue does, because part of that overhead is fixed ("Fixed and variable costs", below).
+   selling, general and administrative, and other operating expenses. Research and development and SG&A can be made to follow
+   only part of a change in revenue ("Fixed and variable costs", below).
 3. *Interest expense* is the assumed rate times last period's debt (for a quarter, a quarter of the year's rate);
    *interest and other income* is a yield on last period's cash and short-term investments. *Taxes* are the tax rate
    times income before taxes. Net income follows; the diluted share count changes at the assumed rate, and earnings per share
@@ -4276,22 +4276,21 @@ there are no circular formulas to iterate.
 That every number on the balance sheet follows from a statement or an assumption, and the check is still 0, is
 the test that the formulas fit together. If you add a line of your own, the check will tell you whether you did it right.
 
-**Fixed and variable costs.** Overhead -- research and development, and SG&A -- does not follow revenue all the way: some of it is there
-whatever is sold. So the Assumptions tab has a row for *the growth of R&D and SG&A, as a share of revenue growth*, 80% to begin with:
-if revenue grows 10%, they grow 8%, and if it falls 20%, they fall 16%. As percentages of revenue they fall as the company grows, and rise if
-it shrinks. (For quarters and half years it comes to the same over a year, a step each period.) At 100% the percentages stay as they are; at 0
-the overhead is fixed. If you type a percentage over one of theirs, the later periods go on from it. An ordinary company's model has the row, and an asset
-manager's and a REIT's.
+**Fixed and variable costs.** Some of a company's overhead -- research and development, and SG&A -- is there whatever is sold. Two rows of the
+Assumptions tab let it follow only part of a change in revenue: how much of revenue's **growth** R&D and SG&A follow, and how much of its
+**decline**. Both start at 100%, which keeps them the same percentages of revenue. With 90% and 50%, if revenue grows 10% they grow 9%, and if it falls 20%
+they fall 10%: as percentages of revenue they fall as the company grows, and rise if it shrinks. (At 0 they are fixed. For quarters and
+half years it comes to the same over a year, a step each period.) If you type a percentage of revenue over one of theirs, the later periods go on from it. An
+ordinary company's model has the rows, and an asset manager's and a REIT's.
 
-The 80% is a middle figure from what companies have done: about 2,200 of them with over $100 million of revenue, from 2009 to 2025. The cost of revenue
-followed nearly all of a change in revenue, so it stays a percentage of it. SG&A followed about 90% of revenue's growth over five years, but only about
-half of its falls; research and development was much the same. So the row matters most when revenue falls: in years when it fell by more than 10%, keeping last year's
-percentage missed SG&A by 2.2% of revenue (the median), and the 80% by 1.7%. Fitting a fixed cost and a rate to each company's own last five or ten years did
-worse than last year's percentage: so few years cannot tell a fixed cost from growth and inflation, and a third of the "fixed costs" came out below zero.
+90% and 50% are what companies have usually done, and the rows' labels say so. Of about 2,200 companies with over $100 million of revenue, from 2009 to 2025, SG&A
+followed about 90% of revenue's growth over five years, but only about half of its falls; research and development was much the same. The cost of revenue followed nearly all
+of both, so it is always a percentage of revenue. It matters most in a forecast of falling revenue: in years when it fell by more than 10%, keeping last year's
+percentage missed SG&A by 2.2% of revenue (the median), and following half of the fall by 1.4%. Fitting a fixed cost and a rate to each company's own last five or ten
+years did worse than keeping last year's percentage: so few years cannot tell a fixed cost from growth and inflation, and a third of the "fixed costs" came out below zero.
 
-**Look at what it does to a company that grows fast on thin margins.** It adds up over the years: with growth of 10% a year, SG&A of 20% of revenue is 18% after
-five. In five years of growth of 5% to 20% the 80% put SG&A too low by about 1% of revenue where SG&A was large (and 100% put it too high by as much). For a grocer
-that grows 14% a year, whose SG&A is mostly its stores, it raised the operating margin from 8% to 11% and the value on the DCF tab by half: type 100%, or 90%, for such a company.
+A share of growth below 100% adds up over the years, most of all for a company that grows fast on thin margins: a grocer's SG&A is mostly its stores, and
+grows with them, so leave it at 100% there, or look hard at the operating margin it gives.
 
 **The assumptions' starting values** are guesses from the reported periods, so that the sheet works as it comes: the last
 period's value (for half years and quarters, the average of the last year's), kept within limits so that one extraordinary year is not

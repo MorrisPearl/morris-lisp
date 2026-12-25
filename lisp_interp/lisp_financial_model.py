@@ -103,7 +103,7 @@ NAME_PREFIX = {ASSUMPTIONS: "assumption_", INCOME: "income_", BALANCE: "balance_
 # other tabs' is in column B), and the lines that have none: one that never changes, and the checks, which are always 0.
 SPARKLINE_TABS = (ASSUMPTIONS, INCOME, BALANCE, CASH_FLOW)
 SPARKLINE_COLUMN = 1            # (counted from 0: column B)
-LINES_WITHOUT_SPARKLINE = ("days", "check", "cash-check", "overhead-growth-share")
+LINES_WITHOUT_SPARKLINE = ("days", "check", "cash-check", "overhead-growth-share", "overhead-decline-share")
 SPARKLINE_OPTIONS = '{"charttype","line";"linewidth",2;"color","#1f4e79";"empty","ignore";"nan","ignore"}'
 
 NOTES_HEADINGS = ("How to read this sheet", "How the forecast works", "The Quality and Risk tab", "The DCF tab",
@@ -132,12 +132,16 @@ SMOOTHED_YEARS = 3
 # average: after a quarter with a big loss or gain its growth is hundreds of percent, which would swamp the other three.
 # (The growth of each segment's revenue does too.)
 MEDIAN_ASSUMPTIONS = ("growth", "noninterest-growth", "premium-growth")
-# Overhead -- SG&A and research and development -- doesn't follow revenue all the way: it grows by this share of
-# revenue's growth, so as a percentage of revenue it falls when revenue grows and rises when revenue falls (1 would keep the
-# percentage as it was). 0.8 is a middle figure: of about 2,200 companies with over $100 million of revenue, 2009 to 2025, SG&A
+# Overhead -- SG&A and research and development -- can be told to follow only a share of revenue's growth, and another of its
+# falls, as part of it is fixed. Both start at 1: overhead stays the same percentage of revenue.
+OVERHEAD_GROWTH_SHARE = 1.0
+OVERHEAD_DECLINE_SHARE = 1.0
+# What companies' overhead has done, which the sheet mentions: of about 2,200 with over $100 million of revenue, 2009 to 2025, SG&A
 # followed about 0.9 of revenue's growth over five years, and about half of its falls. The cost of revenue followed nearly all of
-# both, so it stays a percentage of revenue. (A fixed cost and a rate fitted to each company's own years did worse than either.)
-OVERHEAD_GROWTH_SHARE = 0.8
+# both, so it is always a percentage of revenue. (A fixed cost and a rate fitted to each company's own years did worse than
+# last year's percentage.)
+USUAL_OVERHEAD_GROWTH_SHARE = 0.9
+USUAL_OVERHEAD_DECLINE_SHARE = 0.5
 OVERHEAD_ASSUMPTIONS = ("research-percent", "selling-percent")
 
 
@@ -682,12 +686,14 @@ class Model:
 
     def overhead_change(self, i):
         """What overhead as a percentage of revenue is multiplied by in forecast period i, as part of a formula:
-        (1 + share x growth) / (1 + growth), as overhead grows by a share of revenue's growth (OVERHEAD_GROWTH_SHARE).
+        (1 + share x growth) / (1 + growth), as overhead follows a share of revenue's growth: one share when revenue
+        grows, and another when it falls (at 1 the percentage doesn't change).
         That is a year's change, as the growth is over a year before. A quarter's percentage is made from the quarter
         before it, so it has a quarter of the change (the power 1/4); and the first, made from the average of the last
         four quarters, whose middle is two and a half quarters before it, has 2.5/4 of it."""
         growth = self.ref(ASSUMPTIONS, "growth", i, ASSUMPTIONS)
-        share = self.ref(ASSUMPTIONS, "overhead-growth-share", i, ASSUMPTIONS)
+        share = "IF(%s<0,%s,%s)" % (growth, self.ref(ASSUMPTIONS, "overhead-decline-share", i, ASSUMPTIONS),
+                                    self.ref(ASSUMPTIONS, "overhead-growth-share", i, ASSUMPTIONS))
         change = "(1+%s*%s)/(1+%s)" % (share, growth, growth)
         if self.lag == 1:
             return change
@@ -750,7 +756,7 @@ class Model:
         lines.append(Line("costs-header", "Costs and taxes", "money", ("section",), None))
         for key in ("gross-margin", "research-percent", "selling-percent"):
             lines.append(self.main_line_from_series(key))
-        lines.append(self.overhead_growth_line())
+        lines += self.overhead_share_lines()
         for key in ("other-operating-percent", "tax-rate"):
             lines.append(self.main_line_from_series(key))
         lines.append(None)
@@ -777,13 +783,18 @@ class Model:
         line.editable = True
         return line
 
-    def overhead_growth_line(self):
-        """How much of revenue's growth overhead follows (OVERHEAD_GROWTH_SHARE). The reported periods have none: a
-        company's own ratio of the two in one year jumps about too much to be a guide."""
-        line = Line("overhead-growth-share", "Growth of R&D and SG&A, as a share of revenue growth", "percent", (),
-                    self.held_cells("overhead-growth-share", OVERHEAD_GROWTH_SHARE, lambda i: None))
-        line.editable = True
-        return line
+    def overhead_share_lines(self):
+        """How much of revenue's growth, and of its falls, overhead follows. The reported periods have none: a company's
+        own ratio of the two in one year jumps about too much to be a guide."""
+        lines = []
+        for key, change, start, usual in (
+                ("overhead-growth-share", "growth", OVERHEAD_GROWTH_SHARE, USUAL_OVERHEAD_GROWTH_SHARE),
+                ("overhead-decline-share", "decline", OVERHEAD_DECLINE_SHARE, USUAL_OVERHEAD_DECLINE_SHARE)):
+            line = Line(key, "R&D and SG&A follow this much of revenue %s (usual: %d%%)" % (change, round(100 * usual)), "percent", (),
+                        self.held_cells(key, start, lambda i: None))
+            line.editable = True
+            lines.append(line)
+        return lines
 
     def total_growth_line(self):
         """With revenue by segment, the growth of the total is a result, worked out in every period."""
@@ -1121,9 +1132,10 @@ class Model:
         return rows
 
     def overhead_note(self):
-        """The Notes tab's line on research and development and SG&A, which follow only part of revenue's growth."""
-        return ("Research and development and SG&A grow by only a share of revenue's growth (%d%% to begin with), as part of them is fixed: their percentages of revenue fall as revenue grows, and rise if it falls. "
-                "That is a middle figure: companies' overhead has followed about 90%% of revenue's growth over five years, and about half of its falls. Set the share to 100%% on the Assumptions tab to keep the percentages as they are, as for a store chain that grows by opening stores." % round(100 * OVERHEAD_GROWTH_SHARE))
+        """The Notes tab's line on letting research and development and SG&A follow only part of revenue's changes."""
+        return ("Research and development and SG&A stay the same percentages of revenue unless you change two rows of the Assumptions tab: how much of revenue's growth they follow, and how much of its decline, both 100%% to begin with. "
+                "Part of overhead is fixed: companies' has usually followed about %d%% of revenue's growth over five years, and about %d%% of its falls. With those shares it falls as a percentage of revenue when revenue grows, and rises when revenue falls."
+                % (round(100 * USUAL_OVERHEAD_GROWTH_SHARE), round(100 * USUAL_OVERHEAD_DECLINE_SHARE)))
 
     def forecast_notes(self):
         """The Notes tab's lines on how the forecast works, for this kind of company."""
