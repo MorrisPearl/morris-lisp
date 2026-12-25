@@ -516,7 +516,7 @@ class TestMaps(LispTestCase):
         spec = self.specs[-1]
         self.assertEqual((spec["kind"], spec["title"], len(spec["places"])), ("map", "T", 3))   # Alpine: no shape
         self.assertEqual(spec["fill"]["values"], [50000.0, 80000.0, None])
-        self.assertEqual([p[2] for p in spec["symbols"]["points"]], [1000.0, 4000.0])          # 0: no symbol
+        self.assertEqual([p[2] for p in spec["symbols"]["layers"][0]["points"]], [1000.0, 4000.0])          # 0: no symbol
         self.assertEqual(spec["symbols"]["legend_values"], [2500.0, 1000.0, 250.0])   # round numbers
         if not lisp_charts.MATPLOTLIB_AVAILABLE:
             return
@@ -539,7 +539,7 @@ class TestMaps(LispTestCase):
         self.run_lisp('(plot-map (table-head c 2) :symbols-on c :data d :symbols "n")')    # New York's two
         spec = self.specs[-1]
         self.assertEqual(len(spec["places"]), 2)
-        self.assertEqual([value for _, _, value in spec["symbols"]["points"]], [9.0])   # not California's: off the map
+        self.assertEqual([value for _, _, value in spec["symbols"]["layers"][0]["points"]], [9.0])   # not California's: off the map
         self.assertLispError('(plot-map c :data d :fill "n" :colors "rainbows")', "isn't one of matplotlib's color maps")
         self.assertLispError('(plot-map (make-table "a" #(1)))', "must be a table from census-shapes")
         self.assertLispError('(plot-map c :data (make-table "code" #("1")) :fill "code")', "give :key")
@@ -547,6 +547,43 @@ class TestMaps(LispTestCase):
         self.run_lisp('(define c (census-shapes "county"))'
                       '(plot-map c :data (make-table "GEOID" #("36003") "n" #(9)) :fill "n" :title "M")')
         self.assertEqual(self.printed(), "[map] M\n  3 places, 1 colored by n\n")
+
+    def test_a_county_map_of_several_lists(self):
+        states = shapefile_zip([([square(-76, 41, 5)], ["36"]), ([square(-122, 35, 5)], ["06"])], [("GEOID", "C", 2)])
+        counties = shapefile_zip(self.RECORDS, self.FIELDS)
+
+        def fake_download(url, cache_hours, headers, who, shown_url=None):
+            return states if "_state_" in url else counties
+        patcher = mock.patch.object(self.lisp_maps.lisp_http, "download", fake_download)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.run_lisp('(define a (make-table "county" #("36001" "36001" "06001" "66010") "deposits" #(10 20 90 5)))'
+                      '(define b (make-table "fips" #(36003 6001) "loans" #(60 0)))')
+        self.run_lisp('(plot-county-map (list (list "A" a) (list "B" b :value "loans" :color "black")) :title "T")')
+        spec = self.specs[-1]
+        first, second = spec["symbols"]["layers"]
+        self.assertEqual(sorted(p[2] for p in first["points"]), [30.0, 90.0])     # a county's rows added up
+        self.assertEqual([p[2] for p in second["points"]], [60.0])                # 0: no symbol
+        self.assertEqual((first["symbol"], second["symbol"], second["color"]), ("circle", "square", "black"))
+        self.assertEqual(spec["symbols"]["largest"], 90.0)                        # one scale for both
+        self.assertIn("Not on this map: $5 of A (1 county)", spec["symbols"]["label"])      # Guam
+        self.assertEqual((len(spec["places"]), len(spec["borders"])), (3, 2))     # three counties, two states
+        self.run_lisp('(plot-county-map a :area "states")')
+        self.assertIsNone(self.specs[-1]["symbols"]["layers"][0]["name"])         # a table by itself
+        self.assertEqual(self.lisp_maps.short_dollars(2226790500000), "$2.23 trillion")
+        self.assertEqual(self.lisp_maps.short_dollars(500), "$500")
+        self.assertLispError('(plot-county-map a :area "europe")', ":area is one of")
+        self.assertLispError('(plot-county-map (list (list "B" b)))', "give B's :value")
+        if not lisp_charts.MATPLOTLIB_AVAILABLE:
+            return
+        fig = lisp_charts.Figure()
+        lisp_charts.FigureCanvasAgg(fig)
+        ax = fig.add_subplot(111)
+        lisp_charts.draw_chart_on_axes(fig, ax, spec)
+        self.assertEqual([t.get_text() for t in ax.get_legend().get_texts()], ["A", "B"])
+        self.assertAlmostEqual(self.lisp_maps.area_correction("circle"), 1.0)
+        self.assertAlmostEqual(self.lisp_maps.area_correction("square"), math.pi / 4, places=2)
+        self.assertEqual(self.lisp_maps.area_correction("plus"), 1.0)
 
     def test_where_a_symbol_goes(self):
         big, small = np.array(square(0, 0, 10), dtype=float), np.array(square(20, 0, 1), dtype=float)

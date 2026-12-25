@@ -168,7 +168,7 @@ files in `examples/` and `lib/` from anywhere:
 | `sofr_and_mortgage_rates.lsp` | whether the 30-year mortgage rate can be told from SOFR (it can't; the 10-year yield tells it) | a FRED key |
 | `yield_curve_example.lsp` | today's Treasury yield curve from the Treasury and from the Fed: zero rates and forward rates, charted | nothing: free downloads |
 | `yield_slope_example.lsp` | the slope of the Treasury curve as expected rates, a term premium and convexity since 1972, and as real yields and inflation since 2004, charted | nothing: free downloads |
-| `map_example.lsp` | maps colored by a value | Census and BEA keys |
+| `map_example.lsp` | maps colored by a value, and banks' deposits by county | Census, BEA, and FDIC keys |
 | `plot_chart_example.lsp` | `plot-chart`: lines, symbols, bars, categories, two axes | nothing |
 | `report_example.lsp` | a table written as a text report with control breaks: mortgages with subtotals by zip code and state and a grand total, on pages; a letter to each client | nothing |
 | `deal_example.lsp` | a structured deal as a tree: a pool of mortgages divided by sequential and pro-rata splits into bonds, run at two prepayment speeds; and a PAC with its companion | nothing |
@@ -1566,7 +1566,8 @@ log scale; shading, reference lines, and notes; a band and values printed on the
 histogram (`plot-histogram`); and panels that share an X axis (`plot-panels`).
 `map_example.lsp` draws the Census Bureau's outlines (`census-shapes`) with `plot-map`:
 each place colored by a value (per capita income for every county, on a log scale) or a
-symbol sized by one, with the states' borders drawn on top.
+symbol sized by one, with the states' borders drawn on top. It also draws two banks' deposits in each county where they
+have branches (`fdic-county-deposits`, `plot-county-map`), a color and shape for each bank.
 
 ---
 

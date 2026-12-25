@@ -41,7 +41,7 @@ HOW THE CODE IS ORGANIZED
     lisp_clock.py         current-time, time-add, sleep, sleep-until
     lisp_charts.py        the plot- builtins, and save-chart
     lisp_plot_chart.py    plot-chart, plot-histogram, plot-panels
-    lisp_maps.py          census-shapes, plot-map  (maps, from the Census's boundary files)
+    lisp_maps.py          census-shapes, plot-map, plot-county-map  (maps, from the Census's boundary files)
     lisp_csv.py           load-csv, write-columns-csv
     lisp_sqlite.py        sqlite-open, sqlite-query, sqlite-write-table, ...
     lisp_cloud_database.py  cloud-database (the database of market history on Cloudflare, read through sqlite-open)
@@ -56,7 +56,7 @@ HOW THE CODE IS ORGANIZED
     lisp_special_situations.py  special-situations (tender offers, buyouts, spin-offs, bank conversions, liquidations, activists)
     lisp_insider_purchases.py  insiders-database (what every company's insiders have bought: kept on Cloudflare, by a job there that runs this file)
     lisp_insider_screen.py  insider-screen, insider-screen-backtest (companies whose insiders are buying, and whether that foretold anything)
-    lisp_fdic.py          fdic-balance-sheet, fdic-financials, fdic-loan-losses, fdic-get, ... (bank data from the FDIC)
+    lisp_fdic.py          fdic-balance-sheet, fdic-financials, fdic-loan-losses, fdic-county-deposits, fdic-get, ... (bank data from the FDIC)
     lisp_hmda.py          where banks' mortgages are (the HMDA data), for lisp_house_prices.py
     lisp_house_prices.py  house-price-appreciation, expected-house-price-appreciation, bank-house-prices (Zillow, on Cloudflare)
     lisp_local_economy.py  local-jobs, local-unemployment, bank-local-economy (the BLS's QCEW and LAUS, on Cloudflare)

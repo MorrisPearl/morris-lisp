@@ -260,17 +260,10 @@ class CountyPrices:
         self.forecast = {fips: ahead[metro_id] for fips, metro_id in metros.items() if metro_id in ahead}
 
 
-def latest_deposit_year(credentials_path, who):
-    newest = lisp_fdic.fdic_records(credentials_path, "sod", {"fields": "YEAR", "sort_by": "YEAR", "sort_order": "DESC", "limit": 1}, who)
-    if not newest:
-        raise LispError("%s: the FDIC sent no Summary of Deposits" % who)
-    return int(newest[0]["YEAR"])
-
-
 def branches(credentials_path, certs, who):
     """The branches of the banks with these certificate numbers (None: every bank's), from the latest Summary of Deposits: (year, [(cert, county FIPS
     code, deposits in dollars)], {cert: RSSD number})."""
-    year = latest_deposit_year(credentials_path, who)
+    year = lisp_fdic.latest_deposit_year(credentials_path, who)
     if certs is None:
         filters = ["YEAR:%d" % year]
     else:

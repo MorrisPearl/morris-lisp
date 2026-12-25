@@ -3,7 +3,7 @@
 ; Maps: the Census Bureau's outlines of states, counties, census tracts,
 ; and ZIP code areas (census-shapes), drawn with an equal-area projection
 ; (plot-map) -- each place colored by a value, a symbol on each sized by a
-; value, or both. See "Maps" in the library manual.
+; value, or both -- and banks' deposits by county (plot-county-map). See "Maps" in the library manual.
 ;
 ; The outlines need no key; the data here comes from the Census and the
 ; BEA, so it needs your credentials file ("us_census_api_key" and
@@ -49,7 +49,17 @@
           :data people :key "zip code tabulation area" :symbols "B01003_001E" :symbol-label "people"
           :symbol-size 18 :format "{:,.0f}" :title "People in each ZIP code area, New York")
 
-; --- 5. Census tracts -----------------------------------------------------------------------
+; --- 5. Where banks' deposits are ---------------------------------------------------------
+; The counties where each bank has branches, and the deposits in each, from the FDIC's Summary of
+; Deposits; then a symbol in each county, its area in proportion to the deposits, with a color and
+; shape for each bank. :area is "us", "lower-48", or "states" (just the states that have some).
+(define mt-deposits (fdic-county-deposits creds "M&T Bank Corporation"))
+(define key-deposits (fdic-county-deposits creds "KeyCorp"))
+(display-table (table-head mt-deposits 5) '(("deposits" ",")))
+(plot-county-map (list (list "M&T" mt-deposits) (list "KeyCorp" key-deposits))
+                 :area "states" :title "Deposits by county")
+
+; --- 6. Census tracts -----------------------------------------------------------------------
 ; Manhattan's census tracts -- neighborhoods of about 4,000 people -- by
 ; median household income. A tract's code is its state's, its county's,
 ; and its own, which census-get gives in three columns.

@@ -781,6 +781,22 @@ of a **holding company** ("KeyCorp", "JPMorgan Chase & Co."), whose banks are ad
 (display-table (fdic-loan-losses creds '(628 21761)))      ; the same, by certificate numbers
 ```
 
+#### `(fdic-county-deposits creds bank [:year y])`
+Where a bank's deposits are: the counties in which it has branches, from the FDIC's Summary of Deposits at June 30, as a
+table of `county` (the county's 5-digit FIPS code), `name`, `state`, `branches` (how many), and `deposits` (dollars), most
+deposits first. `bank` is a certificate number, a list of them, the name of a bank open now, or the name of a holding
+company, whose banks are added up. `:year` is the Summary of Deposits' year (the latest unless given).
+
+A bank books each account at one of its branches, so the county of its head office, or of the branch that holds large
+companies' accounts, can have far more than the people and businesses there deposit: JPMorgan Chase books over a third of
+its deposits in New York County.
+
+```lisp
+(define chase (fdic-county-deposits creds "JPMorgan Chase & Co."))
+(display-table (table-head chase 10))
+(plot-county-map chase :title "JPMorgan Chase's deposits")        ; a map of them: see "Maps"
+```
+
 #### `(fdic-fields creds dataset [search])`
 What a dataset's fields mean: a table of `field`, `title`, and
 `description` — only those whose name or title contains `search`, if it's
@@ -1584,6 +1600,8 @@ Every dataset, as a table of `title`, `dataset` (the name to give
 - a symbol on each place, sized by a value (a *proportional symbol* map);
 - or both.
 
+`plot-county-map` draws one or more lists of amounts by county, such as several banks' deposits.
+
 A map goes where every chart goes: inline in a notebook, or a one-line
 summary at the console. `save-chart` saves it.
 
@@ -1668,6 +1686,42 @@ The 2020 ZCTA file's columns end in `20`; that's dropped, so it has
 (define ny-counties (census-shapes "county" :state "NY"))
 (define tracts (census-shapes "tract" :state "NY"))   ; New York's census tracts
 (define zips (census-shapes "zcta"))                   ; every ZIP code area
+```
+
+#### `(plot-county-map lists [options])`
+A map of amounts by county, such as banks' deposits, with a symbol in each county. A symbol's **area** is in proportion
+to its amount, on one scale for every list, so any two symbols on the map compare truly, whatever their shapes.
+
+`lists` is a table, or a list of `(name table [list options])`, one for each bank (or whatever) to be told apart. Each
+list has its own color and shape. A table needs a column of county FIPS codes (`county`, `fips`, or `GEOID`) and a
+column of amounts (`deposits`), which is what `fdic-county-deposits` gives. A county with more than one row has them added
+up, and an amount of 0 or less has no symbol.
+
+| List option | What it does |
+|---|---|
+| `:color`, `:symbol` | The list's color and shape (`"circle"`, `"square"`, `"triangle"`, `"diamond"`, `"star"`, ...). By default each list gets the next of each. |
+| `:key`, `:value` | The table's columns of county codes and of amounts, if they aren't the ones above |
+
+| Option | What it does |
+|---|---|
+| `:area` | `"us"` (the default): the whole country, with Alaska, Hawaii, and Puerto Rico. `"lower-48"`: the 48 contiguous states and DC. `"states"`: just the states that have amounts, each shown whole. |
+| `:title` | The title |
+| `:symbol-size` | The largest symbol's width, in points (default 40). A larger one makes small amounts easier to see. |
+| `:amount-label` | What the amounts are, for the legend (default `"deposits"`) |
+| `:format` | How the legend writes amounts, as for `plot-map`. By default they are dollars: `$2.5 billion`. |
+| `:county-lines` | `#f` to leave out the counties' outlines, and show only the states' |
+| `:width`, `:height`, `:legend` | As for `plot-map` (the default width is 11 inches) |
+
+Amounts in counties that aren't on the map (Alaska's on a map of the lower 48, or Guam's on any) are totaled in a note
+under the map, so nothing is left out without saying so. Connecticut replaced its counties with planning regions in 2022;
+amounts that still use the old counties are put where those counties were.
+
+```lisp
+(define mt (fdic-county-deposits creds "M&T Bank Corporation"))
+(define key (fdic-county-deposits creds "KeyCorp"))
+(plot-county-map (list (list "M&T" mt) (list "KeyCorp" key :color "red"))
+                 :area "states" :title "Deposits by county")
+(plot-county-map (list (list "M&T" mt) (list "KeyCorp" key)) :area "lower-48")
 ```
 
 #### `(plot-map shapes [options])`

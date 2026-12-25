@@ -15,6 +15,8 @@ builtins put them in tables:
   (fdic-get creds dataset [parameters])    any of the FDIC's datasets: failures,
                                            branch locations, history, ...
   (fdic-fields creds dataset [search])     what the fields of a dataset mean
+  (fdic-county-deposits creds bank [:year y])   the counties where a bank has branches, and the deposits in
+                                           each (plot-county-map, in lisp_maps.py, draws them)
   (fdic-loan-losses creds bank)            the loans by type (mortgages, commercial real estate, credit
                                            cards, ...) and how much of each has been lost a year since 2001
 
@@ -689,12 +691,59 @@ def fdic_loan_losses(credentials_path, bank):
     return make_table_value(columns)
 
 
+# ---------------------------------------------------------------------------
+# Where a bank's deposits are
+# ---------------------------------------------------------------------------
+# The Summary of Deposits ("sod") has every branch of every bank, with its county and its deposits at June 30.
+
+def latest_deposit_year(credentials_path, who):
+    newest = fdic_records(credentials_path, "sod", {"fields": "YEAR", "sort_by": "YEAR", "sort_order": "DESC", "limit": 1}, who)
+    if not newest:
+        raise LispError("%s: the FDIC sent no Summary of Deposits" % who)
+    return int(newest[0]["YEAR"])
+
+
+def fdic_county_deposits(credentials_path, bank, *options):
+    """(fdic-county-deposits creds bank [:year y]) -- the counties where a bank has branches, from the FDIC's Summary
+    of Deposits at June 30: a table of county (its 5-digit FIPS code), name, state, branches (how many), and deposits
+    (dollars), most deposits first. bank is a certificate number, a list of them, the name of a bank open now, or the
+    name of a holding company, whose banks are added up. :year is the Summary of Deposits' year (the latest unless
+    given). A bank books each account at one branch, so a head office's county can have far more than its neighbors
+    deposit there."""
+    who = "fdic-county-deposits"
+    options = keyword_options(options, ["year"], who)
+    certs = [cert for cert, _ in banks_given(credentials_path, bank, who)]
+    year = options.get("year") or latest_deposit_year(credentials_path, who)
+    counties = {}                            # county code -> [name, state, branches, deposits]
+    for cert in certs:
+        records = fdic_records(credentials_path, "sod", {"filters": "CERT:%d AND YEAR:%d" % (cert, year),
+                                                         "fields": "STCNTYBR,CNTYNAMB,STALPBR,DEPSUMBR"}, who)
+        for record in records:
+            if record.get("STCNTYBR") in (None, ""):
+                continue
+            code = "%05d" % int(record["STCNTYBR"])
+            county = counties.setdefault(code, [record.get("CNTYNAMB") or "", record.get("STALPBR") or "", 0, 0])
+            county[2] += 1
+            county[3] += 1000 * (record.get("DEPSUMBR") or 0)        # (the FDIC's are thousands)
+    if not counties:
+        raise LispError("%s: the FDIC's Summary of Deposits for %d has no branches of %s" % (who, year, bank))
+    rows = sorted(counties.items(), key=lambda item: -item[1][3])
+    return make_table_value([
+        ("county", column_vector([LispString(code) for code, _ in rows])),
+        ("name", column_vector([LispString(c[0]) for _, c in rows])),
+        ("state", column_vector([LispString(c[1]) for _, c in rows])),
+        ("branches", column_vector([c[2] for _, c in rows])),
+        ("deposits", column_vector([c[3] for _, c in rows])),
+    ])
+
+
 def safe_share(part, whole):
     return part / whole if part is not None and whole else None
 
 
 BUILTINS = {
     "fdic-loan-losses": fdic_loan_losses,
+    "fdic-county-deposits": fdic_county_deposits,
     "fdic-find-bank": fdic_find_bank,
     "fdic-balance-sheet": fdic_balance_sheet,
     "fdic-income-statement": fdic_income_statement,

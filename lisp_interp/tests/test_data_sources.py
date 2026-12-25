@@ -361,6 +361,12 @@ class TestFdic(LispTestCase):
             elif dataset == "institutions":
                 words = params.get("search", "").split(":", 1)[-1].lower()
                 records = [b for b in self.BANKS if words in b["NAME"].lower()]
+            elif dataset == "sod" and params.get("fields") == "YEAR":
+                records = [{"YEAR": 2026}]
+            elif dataset == "sod":
+                records = [{"STCNTYBR": 17167, "CNTYNAMB": "Sangamon", "STALPBR": "IL", "DEPSUMBR": 300},
+                           {"STCNTYBR": 6001, "CNTYNAMB": "Alameda", "STALPBR": "CA", "DEPSUMBR": 900},
+                           {"STCNTYBR": 17167, "CNTYNAMB": "Sangamon", "STALPBR": "IL", "DEPSUMBR": 700}]
             else:
                 records = [{"ID": i, "N": i * 10} for i in range(1234)]
             offset, limit = int(params.get("offset", 0)), int(params.get("limit", 10))
@@ -377,6 +383,15 @@ class TestFdic(LispTestCase):
         self.assertEqual(len(found), len(expected))
         for f, e in zip(found, expected):
             self.assertAlmostEqual(f, e, places=5)
+
+    def test_deposits_by_county(self):
+        self.run_lisp('(define d (fdic-county-deposits creds 1234))')
+        self.assertShows('(table-column d "county")', '#("17167" "06001")')       # most deposits first
+        self.assertEqual(self.column("d", "branches"), [2, 1])
+        self.assertEqual(self.column("d", "deposits"), [1000000, 900000])         # in dollars
+        self.assertEqual(self.requests[-1][1]["filters"], "CERT:1234 AND YEAR:2026")    # the latest year
+        self.run_lisp('(fdic-county-deposits creds 1234 :year 2019)')
+        self.assertEqual(self.requests[-1][1]["filters"], "CERT:1234 AND YEAR:2019")
 
     def test_quarters_from_year_to_date_figures(self):
         self.run_lisp('(define f (fdic-financials creds 1234 :count 4))')

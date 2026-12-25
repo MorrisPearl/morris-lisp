@@ -1,6 +1,6 @@
 """Charts for the Lisp interpreter: the plot- builtins and save-chart.
 The charts themselves are plot-chart, plot-histogram, and plot-panels, in
-lisp_plot_chart.py, and plot-map, in lisp_maps.py.
+lisp_plot_chart.py, and plot-map and plot-county-map, in lisp_maps.py.
 
 A chart goes through two steps:
   1. A builder turns Lisp values into a plain-data "chart spec", a dict
@@ -99,6 +99,9 @@ def make_chart_builtins(plot):
     def plot_map(shapes, *options):
         return show(lisp_maps.build_map_spec(shapes, options))
 
+    def plot_county_map(lists, *options):
+        return show(lisp_maps.build_county_map_spec(lists, options))
+
     def save_chart(filename, width=NIL, height=NIL, dpi=150.0):
         if last_chart["spec"] is None:
             raise LispError("save-chart: no chart has been plotted yet (call plot-chart, "
@@ -113,6 +116,7 @@ def make_chart_builtins(plot):
         "plot-histogram": plot_histogram,
         "plot-panels": plot_panels,
         "plot-map": plot_map,
+        "plot-county-map": plot_county_map,
         "save-chart": save_chart,
     }
 
