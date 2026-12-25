@@ -16,8 +16,8 @@ The table has company-screen's columns, worked out only from what was known on t
       mostly the companies that did badly that issue so many.) A count too small for a company that trades was filed in thousands, and is made whole.
       The shares are counted in two ways, since companies make mistakes in both: those on the cover of the latest report filed before the day, and the
       diluted shares of the latest quarter known on it. The cover's are used, unless the value they give is more than twice that of the diluted ones,
-      or less than half. Then the value nearer the public float is used: what the shares that insiders don't own were worth, in dollars, which a company
-      gives on the cover of its annual report, moved by the price since. (If it had given none by the day, the first one after it tells which is the mistake.
+      or less than half, and is also more than 10 times the public float, or less than half of it. Then the value nearer the public float is used. The
+      public float is what the shares that insiders don't own were worth, in dollars, which a company gives on the cover of its annual report, moved by the price since. (If it had given none by the day, the first one after it tells which is the mistake.
       One more than 20 times, or less than a twentieth of, the median of those the company has given is a mistake itself, and isn't looked at.
       The diluted shares of a quarter that began before the stock was first traded aren't used: they are an average with the months when it had few. The cover's count may be a thousand times too big, or be of one class of shares of two. The diluted count
       may be a thousand times too big too, and that of a company that has just gone public is an average with the months before, when it had few shares.)
@@ -84,11 +84,11 @@ FIRST_COVERS_YEAR = 2017                        # the covers of reports are read
 MOST_OLD_COVER = datetime.timedelta(days=400)   # the count on an older cover isn't used, nor
 MOST_OLD_FLOAT = datetime.timedelta(days=730)   # an older public float (it is of the middle of a year, and given early in the next)
 COVER_FILED_WITHIN = datetime.timedelta(days=14)              # a cover's count is of a few days before the report was filed
-SHARES_AGREE_WITHIN = 2.0                       # when the values by the cover and by the diluted shares differ more than this, the float decides
+SHARES_AGREE_WITHIN = 2.0                       # when the values by the cover and by the diluted shares differ more than this, the float may decide
 VALUE_OF_FLOATS_AT_MOST = 5.0                   # most companies are worth between 1 and 5 times their public float; one worth
 FEWEST_FLOATS, MOST_FLOATS = 0.1, 50.0          # fewer or more times than these is a mistake, unless it is the float that is wrong, by one of
 SCALES_OF_MISTAKES = (1e-6, 1e-3, 1e3, 1e6)     # these: then the value is, by the float put right, between
-FLOATS_AFTER_SCALING = (0.5, 10.0)              # this few and this many times the float
+USUAL_FLOATS = (0.5, 10.0)                      # this few and this many times the float
 FLOAT_OF_ITS_MEDIAN_AT_MOST = 20.0              # a float this many times the median of the company's own (or 1 over it) was mistyped
 FALL_OF_A_SPLIT = 3.0                           # a count that falls to less than 1 over this from one cover to the next, and stays there: a split
 SMALLEST_SPLIT = 1 / 500                        # (but not to less than this: that is a count filed in thousands)
@@ -381,7 +381,7 @@ def likelier_value(by_cover, by_diluted, public_float):
     """The market value to believe, of the one by the shares on the cover and the one by the diluted shares (either may be None, and so may the float)."""
     if not by_cover or not by_diluted:
         return by_cover or by_diluted
-    if public_float is None or 1 / SHARES_AGREE_WITHIN < by_cover / by_diluted < SHARES_AGREE_WITHIN:
+    if public_float is None or like_the_float(by_cover, public_float) or 1 / SHARES_AGREE_WITHIN < by_cover / by_diluted < SHARES_AGREE_WITHIN:
         return by_cover
     return min(by_cover, by_diluted, key=lambda value: floats_away(value, public_float))
 
@@ -394,7 +394,8 @@ def unlike_the_float(value, public_float):
 
 
 def like_the_float(value, public_float):
-    fewest, most = FLOATS_AFTER_SCALING
+    """Whether a market value is about what is usual for a company with the public float, in dollars."""
+    fewest, most = USUAL_FLOATS
     return fewest < value / public_float < most
 
 

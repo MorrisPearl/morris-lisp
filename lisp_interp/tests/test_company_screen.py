@@ -667,8 +667,14 @@ class TestScreenOfADayInThePast(ScreenTestCase):
     def test_the_first_public_float_after_the_day_if_there_was_none(self):
         self.shares("W2", 5 * M, 20 * M)
         self.cover_shares("W2", 20 * M, 20 * M)
-        self.cover("W2", "EntityPublicFloat", [("2026-06-30", 100 * M, "2026-09-20")])
+        self.cover("W2", "EntityPublicFloat", [("2026-06-30", 30 * M, "2026-09-20")])
         self.assertAlmostEqual(self.rows_then()["W2"]["market cap ($M)"], 5 * 40)
+
+    def test_the_cover_is_believed_if_its_value_is_usual_for_the_public_float(self):
+        self.shares("W2", 5 * M, 20 * M)
+        self.cover_shares("W2", 20 * M, 20 * M)
+        self.public_float("W2", 160 * M)                        # ($800 million is 5 times that, and $200 million 1.25 times)
+        self.assertAlmostEqual(self.rows_then()["W2"]["market cap ($M)"], 20 * 40)
 
     def test_the_public_float_decides_between_two_counts(self):
         for ticker, dollars in (("W2", 700 * M), ("W3", 150 * M)):
