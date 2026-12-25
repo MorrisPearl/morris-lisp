@@ -34,8 +34,10 @@ function fakeBucket() {
 
 let env;
 beforeEach(() => {
-  env = { DB: fakeD1(), HOUSING_DB: fakeD1(), SCREENS_DB: fakeD1(), PAST_SCREENS_DB: fakeD1(), COPIES: fakeBucket() };
+  env = { DB: fakeD1(), HOUSING_DB: fakeD1(), SCREENS_DB: fakeD1(), PAST_SCREENS_DB: fakeD1(), STORES_DB: fakeD1(), COPIES: fakeBucket() };
   env.HOUSING_DB.sqlite.exec(readFileSync(new URL("../house-schema.sql", import.meta.url), "utf8"));
+  env.STORES_DB.sqlite.exec(readFileSync(new URL("../stores-schema.sql", import.meta.url), "utf8"));
+  env.STORES_DB.sqlite.exec(`INSERT INTO filings VALUES (1, '2026-02-19', '2025-12-27', 'https://sec.example/1', 'table', 'store', NULL, '{"TX": 269}', '')`);
   env.DB.sqlite.exec(`
     INSERT INTO ticker_industry VALUES ('AAA', 'Banks'), ('AAA', 'Banks'), ('BBB', 'Women''s; "shoes" -- é'), (NULL, NULL);
     INSERT INTO price_targets VALUES ('BBB', '2026-12-15', 98.63, 99.0, 112, NULL), ('AAA', '2026-12-15', 0.1, 1e300, -5.5, 0.30000000000000004);
@@ -58,14 +60,14 @@ test("a copy makes its table again in an empty database, every value and its kin
   await copyDatabases(env, step, on("2027-01-05"));
   for (const [key, from, table] of [["finance/ticker_industry", env.DB, "ticker_industry"], ["finance/price_targets", env.DB, "price_targets"],
                                     ["house-prices/house_price_forecasts", env.HOUSING_DB, "house_price_forecasts"],
-                                    ["company-screens/screen 2026-12-23", env.SCREENS_DB, "screen 2026-12-23"]]) {
+                                    ["company-screens/screen 2026-12-23", env.SCREENS_DB, "screen 2026-12-23"], ["store-locations/filings", env.STORES_DB, "filings"]]) {
     const empty = new DatabaseSync(":memory:");
     empty.exec(scriptIn(`${key}/2027-01-05.sql.gz`));
     assert.deepEqual(rowsOf(empty, table), rowsOf(from.sqlite, table), key);
     const kindOf = (sqlite) => sqlite.prepare("SELECT sql FROM sqlite_master WHERE name = ?").get(table).sql;
     assert.equal(kindOf(empty), kindOf(from.sqlite));
   }
-  assert.match(lastLine().result, /^9 tables: 9 copied, the others/);
+  assert.match(lastLine().result, /^11 tables: 11 copied, the others/);
   assert.equal(lastLine().what, "copies of the databases");
 });
 
@@ -74,7 +76,7 @@ test("a table that has not changed is not copied again, though its rows were wri
   const before = scriptIn("finance/price_targets/2027-01-05.sql.gz");
   env.DB.sqlite.exec("INSERT OR REPLACE INTO price_targets SELECT * FROM price_targets WHERE ticker = 'AAA'");      // (it is now the last row written)
   env.SCREENS_DB.sqlite.exec(`DELETE FROM "screen 2026-12-23" WHERE ticker = 'KO'`);
-  assert.deepEqual(await copyDatabases(env, step, on("2027-02-05")), { tables: 9, newCopies: 1 });
+  assert.deepEqual(await copyDatabases(env, step, on("2027-02-05")), { tables: 11, newCopies: 1 });
   assert.equal(scriptIn("finance/price_targets/2027-01-05.sql.gz"), before);
   assert.ok(!env.COPIES.objects.has("finance/price_targets/2027-02-05.sql.gz"));
   assert.match(scriptIn("company-screens/screen 2026-12-23/2027-01-05.sql.gz"), /'KO'/);
@@ -129,7 +131,7 @@ test("a table that can't be copied is said, and doesn't stop the others", async 
   env.DB.sqlite.exec("DROP TABLE analyst_ratings");
   await assert.rejects(copyDatabases(env, step, on("2027-01-05")), /finance: analyst_ratings failed: there is no such table/);
   assert.ok(env.COPIES.objects.has("company-screens/screen 2026-12-23/2027-01-05.sql.gz"));
-  assert.match(lastLine().result, /^8 tables: 8 copied.*analyst_ratings failed/);
+  assert.match(lastLine().result, /^10 tables: 10 copied.*analyst_ratings failed/);
   assert.equal(lastRun().problems.length, 1);
 });
 

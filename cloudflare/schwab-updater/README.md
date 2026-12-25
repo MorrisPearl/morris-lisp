@@ -37,7 +37,7 @@ and the page's password does not open them.
 | `GET /api/tables` | the tables and their columns; `/api/tables?database=fed`, those of another database (the names are in the table below) |
 | `POST /api/query` | `{"sql": "SELECT ...", "params": [...], "offset": 0}` gives `{"columns", "rows", "next", "version"}` |
 
-There are seven databases. A request that names none is of `finance`; the others are asked for by name, as `"database": "fed"` in a query, or `?database=fed`
+There are eight databases. A request that names none is of `finance`; the others are asked for by name, as `"database": "fed"` in a query, or `?database=fed`
 after `/api/tables`:
 
 | Name | D1 database | In Lisp | What | Tables made by |
@@ -49,6 +49,7 @@ after `/api/tables`:
 | `screens` | `company-screens` | `(screens-database creds)` | the company-screen of each month | `src/company-screen.js` |
 | `past-screens` | `past-screens` | `(past-screens-database creds)` | the company-screens of past months, as they would have been | `load-past-screens.py` |
 | `insiders` | `insider-purchases` | `(insiders-database creds)` | the purchases of companies' insiders | `insiders-schema.sql` |
+| `stores` | `store-locations` | `(stores-database creds)` | how many stores companies have in each state | `stores-schema.sql` |
 
 What every table and column means is in the library manual, `doc/lisp_library_reference.md`, "What is stored on Cloudflare".
 
@@ -144,8 +145,8 @@ python3 load-past-screens.py past.db
 ```
 
 Several runs can each make some of the years at the same time (`:from`, `:to`, and a file for each), if each is started when the one before it has read the weekly
-prices, about half a minute: when four read them at once, D1 refuses ("D1 DB is overloaded"). They were last made on December 24, 2026, after the first run of the job
-below, with the 29 stocks it had found.
+prices, about half a minute: when four read them at once, D1 refuses ("D1 DB is overloaded"). They were last made on December 25, 2026, with
+the corrected market values and stopped stocks of that day.
 
 ## The stocks that no longer trade
 
@@ -175,6 +176,25 @@ npx wrangler workflows trigger schwab-updater-delisted-stocks
 ```
 
 The first 1,726 stocks were loaded from a computer, on December 24, 2026.
+
+## Companies' stores by state
+
+The D1 database `store-locations` (`stores-schema.sql`) has how many stores, restaurants, hospitals or warehouses about 700 companies had in each state, as the
+8,836 annual reports they filed from 2005 to December 2026 say. The API serves it to a query whose body has `"database": "stores"`; `(stores-database creds)` in Lisp is
+that database, and `store-backtest` reads it.
+
+**No job adds to it.** To add the reports filed since, in Lisp and then here:
+
+```lisp
+(store-locations-update creds "stores.db")
+```
+
+```bash
+python3 load-store-locations.py stores.db
+```
+
+The first reads only the reports that the database hasn't, no more than two a second, into the file; the second adds them to the database. The file isn't needed
+after that. The database was made with `wrangler d1 create store-locations`, and first loaded on December 25, 2026.
 
 ## The purchases of companies' insiders
 
@@ -445,6 +465,7 @@ again into Cloudflare's file storage, R2, in the bucket `morris-lisp-database-co
 | `house-prices` | `house_price_forecasts` |
 | `company-screens` | every month's screen |
 | `past-screens` | every screen (they could be made again, but it takes hours) |
+| `store-locations` | `companies` and `filings` (the same) |
 
 A copy is a script of SQL, compressed, that makes the table again: `finance/price_targets/2027-01-05.sql.gz`. A table that is as it was in its last copy is not
 copied again, so there is one copy of each past month's screen; one that has changed gets a new copy beside the old ones, so damage never takes the place of a good
@@ -487,6 +508,7 @@ estimates, but for that of `insider-purchases`.)
 | `house-prices` | its Workflow | the forecasts of past months |
 | `local-economy` | `load-local-economy.py`, then its Workflow | nothing |
 | `fed-holding-companies` | `load-fed-data.py`, with the files downloaded again | nothing |
+| `store-locations` | `store-locations-update`, then `load-store-locations.py`: over an hour | nothing |
 
 `npx wrangler d1 export company-screens --remote --output=company-screens.sql` writes a whole database to a file, if you want a copy of your own.
 
@@ -523,6 +545,7 @@ the Worker on a port of this computer, from a SQLite file, and the Lisp interpre
 | `src/containers.js`, `src/container-job.js` | the containers, and what those jobs share |
 | `container-jobs/` | the Python that runs in the containers, which uses the Lisp interpreter's own modules |
 | `past-screens-schema.sql`, `load-past-screens.py` | the database of the screens of days in the past, and the load of it from a file |
+| `stores-schema.sql`, `load-store-locations.py` | the database of companies' stores by state, and the load of new reports from a file |
 | `src/coverage.js` | what the database has of each kind of data: earliest day, latest day, rows |
 | `src/returns.js` | each stock's return over a year, with its market cap and dividend |
 | `src/api.js`, `src/readonly.js` | the read-only API, and the check that a statement only reads |

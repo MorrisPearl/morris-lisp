@@ -61,7 +61,7 @@ HOW THE CODE IS ORGANIZED
     lisp_house_prices.py  house-price-appreciation, expected-house-price-appreciation, bank-house-prices (Zillow, on Cloudflare)
     lisp_local_economy.py  local-jobs, local-unemployment, bank-local-economy (the BLS's QCEW and LAUS, on Cloudflare)
     lisp_sec_locations.py  company-locations, geographic-segments: where a company is, from its 10-K
-    lisp_store_backtest.py  store-locations-update, store-backtest
+    lisp_store_backtest.py  stores-database (kept on Cloudflare), store-locations-update, store-backtest
     lisp_mortgage_delinquency.py  mortgage-delinquency, bank-mortgage-delinquency (the CFPB's mortgages 30-89 and 90+ days late)
     lisp_bank_takeover.py  bank-takeover-model, -backtest, -screen: which banks get bought (FDIC mergers and Call Reports)
     lisp_bank_backtest.py  bank-economy-panel, bank-economy-backtest: do jobs, employment and house prices foretell bank results?

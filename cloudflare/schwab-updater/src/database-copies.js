@@ -23,6 +23,7 @@ export const TABLES_TO_COPY = [
   { database: "house-prices", binding: "HOUSING_DB", tables: ["house_price_forecasts"] },
   { database: "company-screens", binding: "SCREENS_DB", tablesThatBegin: "screen " },
   { database: "past-screens", binding: "PAST_SCREENS_DB", tablesThatBegin: "screen " },
+  { database: "store-locations", binding: "STORES_DB", tables: ["companies", "filings"] },
 ];
 const LAST_RUN = "last-run.json";
 const COPY_ENDING = ".sql.gz";

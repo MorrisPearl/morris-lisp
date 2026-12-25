@@ -1,10 +1,12 @@
 """Where companies' stores are, over the years, and whether jobs, unemployment and house prices there foretell their sales, profits and share
 prices, for the Lisp interpreter.
 
-  (store-locations-update creds [:path p])   read every consumer-facing company's 10-Ks for their tables of places by state (lisp_sec_locations.py)
-                                              into data/store_locations.db. The first time is about half an hour; after that only new filings.
-  (store-backtest creds [:path p :database d :house-database h])
+  (stores-database creds)                     the database on Cloudflare of companies' places by state, for sqlite-open
+  (store-backtest creds [:stores s :database d :house-database h])
                                               for each signal and later result, how closely they go together
+  (store-locations-update creds "stores.db")  read the 10-Ks that the database hasn't, of every consumer-facing company, for their tables of places by
+                                              state (lisp_sec_locations.py), into a file, which cloudflare/schwab-updater/load-store-locations.py then
+                                              adds to the database
 
 The companies are those of INDUSTRIES (businesses that sell where they are), now listed or since delisted (the screen backtest's dead stocks, which
 reach back to 2019, so earlier years have mostly survivors). For each year t, a company's weights are the counts by state of its latest 10-K filed by
@@ -20,7 +22,6 @@ import concurrent.futures
 import datetime
 import json
 import multiprocessing
-import os
 import sqlite3
 import time
 
@@ -40,8 +41,7 @@ from lisp_house_prices import MONTHS_PER_YEAR, months_before, rows_of
 from lisp_local_economy import AVERAGE_MONTHS, changes_of
 from lisp_tables import table_from_tuples
 
-DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
-DEFAULT_PATH = os.path.join(DATA, "store_locations.db")
+DATABASE_NAME = "stores"            # what the Worker calls the database (src/api.js there)
 INDUSTRIES = ("Restaurants", "Specialty Retail", "Apparel - Retail", "Grocery Stores", "Department Stores", "Discount Stores", "Home Improvement",
               "Auto - Dealerships", "Gambling, Resorts & Casinos", "Medical - Care Facilities", "Education & Training Services", "Leisure",
               "Residential Construction", "Waste Management", "Rental & Leasing Services", "Travel Lodging", "Personal Products & Services",
@@ -63,9 +63,30 @@ PERCENT = 100.0
 
 
 # ---------------------------------------------------------------------------
+# The database
+# ---------------------------------------------------------------------------
+
+def stores_database(credentials_path, who, given=None):
+    """The database of companies' places by state: the one given (a file's path, or a database on Cloudflare), or the one on Cloudflare that the
+    credentials file names."""
+    if given is not None:
+        return given if isinstance(given, lisp_cloud_database.LispCloudDatabase) else str(given)
+    market = lisp_cloud_database.database_from(credentials_path, who)
+    return lisp_cloud_database.LispCloudDatabase(market.url, market.key, DATABASE_NAME)
+
+
+def stores_database_fn(credentials_path):
+    """(stores-database creds) -- the database on Cloudflare of how many stores (restaurants, hospitals, warehouses ...) companies have in each state, as
+    their 10-Ks since 2005 say, to look at with sqlite-open: the tables companies (cik, ticker, name, industry, delisted) and filings (cik, filed,
+    report_date, url, kind, counts, checked, states, note). store-backtest reads it by itself."""
+    return stores_database(credentials_path, "stores-database")
+
+
+# ---------------------------------------------------------------------------
 # Reading the filings
 # ---------------------------------------------------------------------------
 
+# (The tables of the file, which are those of the database: cloudflare/schwab-updater/stores-schema.sql says what the columns are.)
 SCHEMA = ("CREATE TABLE IF NOT EXISTS companies (cik INTEGER PRIMARY KEY, ticker TEXT, name TEXT, industry TEXT, delisted INTEGER)",
           "CREATE TABLE IF NOT EXISTS filings (cik INTEGER, filed TEXT, report_date TEXT, url TEXT PRIMARY KEY, kind TEXT, counts TEXT, "
           "checked INTEGER, states TEXT, note TEXT)")
@@ -105,19 +126,22 @@ def read_filing(job):
     return (cik, filed, report_date, url, found.kind, found.counts, found.checked, json.dumps(found.states), "")
 
 
-def store_locations_update(credentials_path, *options):
-    """(store-locations-update creds [:path p]) -- read the 10-Ks since 2005 of every company of the consumer-facing industries for their places by
-    state, into the database at p (data/store_locations.db). Filings already read are not read again. Returns the number read."""
+def store_locations_update(credentials_path, path):
+    """(store-locations-update creds path) -- read the 10-Ks since 2005 of every company of the consumer-facing industries for their places by state,
+    but for those that the database on Cloudflare has already, into a file (path). Then `python3 load-store-locations.py path`, in
+    cloudflare/schwab-updater, adds what is in the file to the database. If it is stopped, it goes on from there the next time it is given the same
+    file. Returns the number of filings read."""
     who = "store-locations-update"
-    path = str(keyword_options(options, ("path",), who).get("path", DEFAULT_PATH))
-    database = sqlite3.connect(path)
+    already = "SELECT url FROM filings WHERE note = ''"
+    have = {url for url, in rows_of(stores_database(credentials_path, who), who, already)}
+    database = sqlite3.connect(str(path))
     for statement in SCHEMA:
         database.execute(statement)
+    have.update(url for url, in database.execute(already))
     companies = universe(credentials_path, who)
     database.executemany("INSERT OR REPLACE INTO companies VALUES (?, ?, ?, ?, ?)", [(cik, *about) for cik, about in companies.items()])
     database.commit()
     agent = lisp_sec.user_agent(credentials_path, who)
-    have = {row[0] for row in database.execute("SELECT url FROM filings WHERE note = ''")}
     jobs = []
     for cik, about in companies.items():
         try:
@@ -142,12 +166,12 @@ def store_locations_update(credentials_path, *options):
 # The panel: a row for each company and year
 # ---------------------------------------------------------------------------
 
-def usable_weights(database):
+def usable_weights(database, who):
     """{cik: [(filed date, {state: count}), ...] oldest first} of the filings whose table can be trusted: it names what it counts, does not fail to
     add up, and has SMALLEST_STATE_COUNT states or adds up."""
     found = {}
-    sql = "SELECT cik, filed, counts, checked, states FROM filings WHERE states IS NOT NULL ORDER BY filed"
-    for cik, filed, counts, checked, states in database.execute(sql):
+    sql = "SELECT cik, filed, counts, checked, states FROM filings WHERE states IS NOT NULL ORDER BY filed, url"
+    for cik, filed, counts, checked, states in rows_of(database, who, sql):
         states = json.loads(states)
         if counts and checked != 0 and (checked == 1 or len(states) >= SMALLEST_STATE_COUNT):
             found.setdefault(cik, []).append((datetime.date.fromisoformat(filed), states))
@@ -283,13 +307,10 @@ class CompanyPanel(Panel):
         return CompanyPanel(list(self.years), list(self.certs), list(self.industries), values)
 
 
-def build_panel(credentials_path, path, economy, housing, who):
-    if not os.path.exists(path):
-        raise LispError("%s: there is no %s -- (store-locations-update creds) makes it" % (who, path))
-    database = sqlite3.connect(path)
+def build_panel(credentials_path, stores, economy, housing, who):
     companies = {cik: (ticker, industry, delisted) for cik, ticker, industry, delisted
-                 in database.execute("SELECT cik, ticker, industry, delisted FROM companies")}
-    weights = usable_weights(database)
+                 in rows_of(stores, who, "SELECT cik, ticker, industry, delisted FROM companies")}
+    weights = usable_weights(stores, who)
     last_year = datetime.date.today().year - 1
     years = list(range(FIRST_SIGNAL_YEAR, last_year + 1))
     signals = StateSignals(economy, housing, years, who)
@@ -340,20 +361,22 @@ def findings(panel):
 
 
 def store_backtest(credentials_path, *options):
-    """(store-backtest creds [:path p :database d :house-database h]) -- do jobs, unemployment and house prices where a company's stores are
+    """(store-backtest creds [:stores s :database d :house-database h]) -- do jobs, unemployment and house prices where a company's stores are
     foretell its sales, profits and share price over the next year? A table as bank-economy-backtest's: signal, result, years, companies a year,
     rank correlation and t, effect of one standard deviation (holding fixed its revenue growth, operating margin and price change now) and t, top
-    fifth less bottom fifth and t, correlation over all years. Each company is compared with its industry's others in the same year. Needs
-    (store-locations-update creds) first."""
+    fifth less bottom fifth and t, correlation over all years. Each company is compared with its industry's others in the same year. It
+    reads (stores-database creds) for where the stores are, or the file or database s."""
     who = "store-backtest"
-    given = keyword_options(options, ("path", "database", "house-database"), who)
+    given = keyword_options(options, ("stores", "database", "house-database"), who)
+    stores = stores_database(credentials_path, who, given.get("stores"))
     economy = lisp_local_economy.economy_database(credentials_path, who, given.get("database"))
     housing = lisp_house_prices.housing_database(credentials_path, who, given.get("house-database"))
-    panel = build_panel(credentials_path, str(given.get("path", DEFAULT_PATH)), economy, housing, who)
+    panel = build_panel(credentials_path, stores, economy, housing, who)
     return table_from_tuples(findings(panel.within_industry()), BACKTEST_COLUMNS)
 
 
 BUILTINS = {
+    "stores-database": stores_database_fn,
     "store-locations-update": store_locations_update,
     "store-backtest": store_backtest,
 }

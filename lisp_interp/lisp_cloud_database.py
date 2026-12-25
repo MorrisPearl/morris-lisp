@@ -249,8 +249,8 @@ def use_cloud_database_fn(credentials_path):
 
 def cloud_database_tables_fn(database):
     """(cloud-database-tables database) -- what there is to ask a database on Cloudflare about, whichever of them it is (cloud-database, fed-database,
-    housing-database, economy-database, screens-database, past-screens-database, insiders-database): a table with a row for each column of each table, with
-    its table, column and type."""
+    housing-database, economy-database, screens-database, past-screens-database, insiders-database, stores-database): a table with a row for each column of
+    each table, with its table, column and type."""
     if not isinstance(database, LispCloudDatabase):
         raise LispError("cloud-database-tables: not a cloud database, from (cloud-database creds): %r" % (database,))
     path = "/api/tables" if database.name is None else "/api/tables?" + urllib.parse.urlencode({"database": database.name})

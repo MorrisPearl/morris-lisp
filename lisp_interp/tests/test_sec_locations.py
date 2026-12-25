@@ -3,7 +3,13 @@ made-up filings."""
 
 from support import *  # noqa: F401,F403 -- the interpreter's modules, mock, and LispTestCase
 
+import concurrent.futures
+import contextlib
 import datetime
+import importlib.util
+import io
+import sqlite3
+import tempfile
 
 import numpy
 
@@ -60,6 +66,100 @@ class TestTables(unittest.TestCase):
         self.assertEqual(lisp_sec_locations.place_kind("HomebuildingSouthCentralSegmentMember"), "region")
         self.assertIsNone(lisp_sec_locations.place_kind("NorthAmericaSegmentMember"))
         self.assertIsNone(lisp_sec_locations.place_kind("US"))
+
+
+WORKER = os.path.join(HERE, "..", "cloudflare", "schwab-updater")
+OLD_FILING = (1, "2025-02-20", "2024-12-31", "https://sec.example/old", "table", "store", 1, '{"OH": 4, "IA": 7}', "")
+UNREAD_FILING = (1, "2024-02-20", "2023-12-31", "https://sec.example/unread", None, None, None, None, "the SEC did not answer")
+STORES_PAGE = "<p>Our stores by state:</p>" + table(["State", "Stores"], ["Ohio", "5"], ["Iowa", "7"], ["Total", "12"])
+
+
+def loading_program():
+    """cloudflare/schwab-updater/load-store-locations.py, as a module."""
+    spec = importlib.util.spec_from_file_location("load_store_locations", os.path.join(WORKER, "load-store-locations.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@contextlib.contextmanager
+def opened(path):
+    """A connection to a database, whose changes are kept, and which is closed at the end."""
+    with contextlib.closing(sqlite3.connect(path)) as database, database:
+        yield database
+
+
+class ThreadsForProcesses(concurrent.futures.ThreadPoolExecutor):
+    """A pool that runs in this process, where the stand-in for the SEC is."""
+
+    def __init__(self, workers, mp_context):
+        super().__init__(workers)
+
+
+class TestTheDatabaseOfStores(LispTestCase):
+    """The database on Cloudflare is played by a file with its tables (stores-schema.sql)."""
+
+    def setUp(self):
+        super().setUp()
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.on_cloudflare = os.path.join(self.folder.name, "cloudflare.db")
+        self.new = os.path.join(self.folder.name, "stores.db")
+        with opened(self.on_cloudflare) as database, open(os.path.join(WORKER, "stores-schema.sql")) as schema:
+            database.executescript(schema.read())
+            database.execute("INSERT INTO companies VALUES (1, 'AAA', 'Triple A', 'Restaurants', 0)")
+            database.executemany("INSERT INTO filings VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [OLD_FILING, UNREAD_FILING])
+
+    def update(self):
+        """Runs store-locations-update, and returns the addresses of the filings it asked the SEC for."""
+        asked = []
+
+        def fetch(url, *pacing):
+            asked.append(url)
+            return STORES_PAGE
+
+        filings = [(filed, report, url) for _, filed, report, url, *_ in (OLD_FILING, UNREAD_FILING)]
+        filings.append(("2026-02-20", "2025-12-31", "https://sec.example/new"))
+        with (mock.patch.object(lisp_store_backtest, "stores_database", return_value=self.on_cloudflare),
+              mock.patch.object(lisp_store_backtest, "universe", return_value={1: ("AAA", "Triple A's", "Restaurants", 1)}),
+              mock.patch.object(lisp_store_backtest.lisp_sec, "user_agent", return_value="tests"),
+              mock.patch.object(lisp_sec_locations, "ten_ks", return_value=filings), mock.patch.object(lisp_sec_locations, "fetch", fetch),
+              mock.patch.object(concurrent.futures, "ProcessPoolExecutor", ThreadsForProcesses), mock.patch("builtins.print")):
+            read = self.run_lisp('(store-locations-update "creds" "%s")' % self.new)
+        self.assertEqual(read, len(asked))
+        return sorted(asked)
+
+    def test_only_what_the_database_has_not_is_read_and_a_second_run_reads_nothing(self):
+        self.assertEqual(self.update(), ["https://sec.example/new", "https://sec.example/unread"])
+        self.assertEqual(self.update(), [])
+
+    def test_what_was_read_is_added_to_the_database_by_the_loading_program(self):
+        self.update()
+        script = io.StringIO()
+        with mock.patch("builtins.print"), opened(self.new) as stores:
+            loading_program().write_script(script, stores)
+        for loads in ("1", "2"):                                      # (a second load of the same file changes nothing but the version)
+            with opened(self.on_cloudflare) as database:
+                database.executescript(script.getvalue())
+                self.assertEqual(database.execute("SELECT * FROM companies").fetchall(), [(1, "AAA", "Triple A's", "Restaurants", 1)])
+                self.assertEqual(database.execute("SELECT * FROM filings ORDER BY filed").fetchall(), [
+                    (1, "2024-02-20", "2023-12-31", "https://sec.example/unread", "table", "store", 1, '{"OH": 5, "IA": 7}', ""), OLD_FILING,
+                    (1, "2026-02-20", "2025-12-31", "https://sec.example/new", "table", "store", 1, '{"OH": 5, "IA": 7}', "")])
+                self.assertEqual(database.execute("SELECT value FROM cloud_settings WHERE key = 'data_version'").fetchall(), [(loads,)])
+
+    def test_the_weights_come_from_the_filings_whose_table_can_be_trusted(self):
+        with opened(self.on_cloudflare) as database:
+            database.executemany("INSERT INTO filings VALUES (2, ?, '', ?, 'table', ?, ?, ?, '')", [
+                ("2020-01-01", "does not add up", "store", 0, '{"OH": 5}'), ("2021-01-01", "counts nothing", "", 1, '{"OH": 6}'),
+                ("2022-01-01", "too few states", "store", None, '{"OH": 7}')])
+        self.assertEqual(lisp_store_backtest.usable_weights(self.on_cloudflare, "test"), {1: [(datetime.date(2025, 2, 20), {"OH": 4, "IA": 7})]})
+
+    def test_the_database_is_the_one_on_cloudflare_unless_a_file_is_given(self):
+        credentials = os.path.join(self.folder.name, "credentials.json")
+        with open(credentials, "w") as out:
+            out.write('{"financial_database_url": "https://updater.example", "financial_database_key": "the-key"}')
+        self.assertEqual(repr(self.run_lisp('(stores-database "%s")' % credentials)), "#<cloud-database updater.example stores>")
+        self.assertEqual(lisp_store_backtest.stores_database(credentials, "test", "stores.db"), "stores.db")
 
 
 class TestBacktestPieces(unittest.TestCase):

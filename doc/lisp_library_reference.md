@@ -1224,20 +1224,25 @@ its end about jobs, unemployment and house prices in the states where a company'
 stores, from its latest 10-K by then), against its next year's sales, profits and share price. Each company is compared with
 the others of its industry in the same year.
 
-<!-- not run by the tests: it needs the SEC (over an hour the first time), FMP and the databases on Cloudflare -->
+The stores are in a database on Cloudflare, [`(stores-database creds)`](#stores-by-state-stores-database-creds), with the 10-Ks filed
+from 2005 to December 2026.
+
+<!-- not run by the tests: it needs the SEC, FMP and the databases on Cloudflare -->
 ```lisp
-(store-locations-update creds)                   ; read the 10-Ks of consumer companies since 2005
 (display-table (store-backtest creds))
 ```
 
-#### `(store-locations-update creds [:path p])`
-Reads the location tables of the 10-Ks of consumer-facing industries (retail, restaurants, hospitals, storage and other
-REITs, casinos, homebuilders, utilities and more) into `data/store_locations.db`, including companies since delisted. It asks
-the SEC for no more than 2 filings a second, so the first run takes more than an hour; filings already read are not read again.
-
-#### `(store-backtest creds [:path p :database d :house-database h])`
+#### `(store-backtest creds [:stores s :database d :house-database h])`
 A row for each signal and result, with the columns of `bank-economy-backtest` (above); here `effect` holds fixed the
-company's sales growth, operating margin and share price change in the year just ended.
+company's sales growth, operating margin and share price change in the year just ended. `:stores` is a file to read the stores
+from instead, such as `store-locations-update` makes.
+
+#### `(store-locations-update creds "stores.db")`
+Reads the 10-Ks filed since those in the database, for their tables of places by state, into a new file. The companies are those of
+consumer-facing industries (retail, restaurants, hospitals, storage and other REITs, casinos, homebuilders, utilities and more),
+including those since delisted. It asks the SEC for no more than 2 filings a second, so a year's take some minutes. If it is stopped,
+give it the same file again, and it goes on from there. It returns the number of 10-Ks it read. The database on Cloudflare can't be changed from Lisp:
+`python3 load-store-locations.py stores.db`, in `cloudflare/schwab-updater`, adds to it what is in the file, which isn't needed after that.
 
 **What the backtest found** (run December 2026: 2008-2025, 214 companies with usable tables, about 80 a year with all the
 figures): **nothing**. Of the 32 pairs of signal and result, none had an `effect` or rank correlation with a `t` beyond 2.
@@ -3378,7 +3383,7 @@ the morning, New York time.
 
 ### What is stored on Cloudflare
 
-Seven databases are kept there. Each has a function that gives it as a value, to use where the path of a SQLite file goes. All of them use the same two entries of the
+Eight databases are kept there. Each has a function that gives it as a value, to use where the path of a SQLite file goes. All of them use the same two entries of the
 credentials file, `financial_database_url` and `financial_database_key` (above), so a computer that can read one can read them all, and nothing can be changed through them.
 
 | Database | What | How far back | Brought up to date |
@@ -3390,6 +3395,7 @@ credentials file, `financial_database_url` and `financial_database_key` (above),
 | `(housing-database creds)` | [House prices](#house-prices-housing-database-creds), and forecasts of them, by state, metropolitan area and county | March 2000 | the 20th of each month |
 | `(economy-database creds)` | [Jobs, pay and unemployment](#jobs-and-unemployment-economy-database-creds) by state and county | jobs from 2001, unemployment from 2000 | the 20th of each month |
 | `(fed-database creds)` | [Bank holding companies' reports](#holding-companies-reports-fed-database-creds) to the Federal Reserve | March 2025 | by hand, when there is a new file |
+| `(stores-database creds)` | [How many stores companies have in each state](#stores-by-state-stores-database-creds) | reports filed since 2005 | by hand, with `store-locations-update` |
 
 The mornings' updates begin at 11:00 UTC, 6 or 7 in New York, and those of the 20th at 12:00 UTC. The updater's own page (the address in `financial_database_url`, opened in a browser) says how each
 one went. How they work, and how to run one at once, is in `cloudflare/schwab-updater/README.md`. Beside the databases, a copy of the code on GitHub is saved on Cloudflare every day:
@@ -3535,12 +3541,32 @@ Functions that read it: `compare-companies` and `small-bank-screen` (see
 Fed's number of the company; `date`, the day the report is of; `name`; and `items`, every value of the report as JSON, by the Fed's code for it, in thousands of dollars.
 `json_extract(items, '$.BHCK4340')` is the net income of the year to date. The small companies, which are most of them, report only as of June and December.
 
+#### Stores by state: `(stores-database creds)`
+
+Functions that read it: [`store-backtest`](#do-they-foretell-how-chains-of-stores-do). It has the places (stores, restaurants, hospitals, warehouses) that about 700 companies
+said they had in each state, in the 10-Ks they filed from 2005 to December 2026.
+
+| Table | A row for each | Columns |
+|---|---|---|
+| `companies` | company that was looked at | `cik`, its number at the SEC; `ticker`; `name`; `industry`; `delisted`, 1 if its stock had stopped trading |
+| `filings` | 10-K | `cik`; `filed`, the day; `report_date`, the last day of the company's year; `url`; `kind`, where the numbers were (`table` or `list`); `counts`, what is counted, a word found near the table (`store`); `checked`, 1 if the states add up to the table's own total, 0 if they don't, NULL if it has none; `states`, the numbers, as JSON (`{"TX": 269, "NM": 33}`); `note`, what went wrong, if the 10-K couldn't be read |
+
+Seven of ten 10-Ks have no such table: their `kind`, `counts`, `checked` and `states` are NULL.
+
+<!-- not run by the tests: it reads the database on Cloudflare -->
+```lisp
+(with-sqlite (conn (stores-database creds))         ; Tractor Supply's stores in Texas, as each of the last five years' reports says
+  (display-table (sqlite-query conn "SELECT f.report_date, json_extract(f.states, '$.TX') AS texas
+                                       FROM filings f JOIN companies c ON c.cik = f.cik
+                                      WHERE c.ticker = 'TSCO' AND f.states IS NOT NULL ORDER BY f.filed DESC LIMIT 5")))
+```
+
 #### If a database is damaged
 
 Cloudflare keeps the last 30 days of every database, and can put one back as it was at any minute of them. The steps are under "If a database is damaged" in
 `cloudflare/schwab-updater/README.md`, with what can be loaded again from its source and what can't.
 
-What can't (the screens of each month, what analysts said on past days, the forecasts of house prices, the mortgage bonds' prices of more than ten years ago) is copied
+What can't (the screens of each month, what analysts said on past days, the forecasts of house prices, the mortgage bonds' prices of more than ten years ago), and what would take hours (the past screens, the stores by state), is copied
 on the 5th of each month into Cloudflare's file storage, and the copies are kept. In `cloudflare/schwab-updater`, `python3 load-copy.py` lists them, and puts one back:
 "The monthly copies" in the same README says how.
 

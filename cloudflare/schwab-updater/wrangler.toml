@@ -91,6 +91,12 @@ binding = "INSIDERS_DB"
 database_name = "insider-purchases"
 database_id = "b9963c09-2578-4be6-b3ee-8699ec8f37d2"
 
+# How many stores companies have in each state (stores-schema.sql), loaded by load-store-locations.py, served by the same API
+[[d1_databases]]
+binding = "STORES_DB"
+database_name = "store-locations"
+database_id = "8a9db83b-b070-4c47-b6c3-15dcff6e674c"
+
 # The copies of what could not be downloaded again, made once a month by src/database-copies.js
 [[r2_buckets]]
 binding = "COPIES"

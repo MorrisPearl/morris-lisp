@@ -81,6 +81,18 @@ describe("the other database, the Federal Reserve's", () => {
     assert.equal(unknown.status, 400);
     assert.match(unknown.text, /no database called other/);
   });
+
+  test("the stores by state are served too, under the name stores", async () => {
+    env.STORES_DB = fakeD1(":memory:");
+    env.STORES_DB.sqlite.exec(readFileSync(new URL("../stores-schema.sql", import.meta.url), "utf8"));
+    env.STORES_DB.sqlite.exec(`INSERT INTO companies VALUES (916365, 'TSCO', 'TRACTOR SUPPLY', 'Specialty Retail', 0);
+                               INSERT INTO filings VALUES (916365, '2026-02-19', '2025-12-27', 'https://sec.example/1', 'table', 'store', NULL, '{"TX": 269}', '');`);
+    const answer = await query("SELECT ticker, states FROM filings JOIN companies USING (cik) WHERE filed > ?", ["2026-01-01"], { database: "stores" });
+    assert.equal(answer.status, 200, answer.text);
+    assert.deepEqual(answer.rows, [["TSCO", '{"TX": 269}']]);
+    const tables = JSON.parse((await ask("/api/tables?database=stores")).text).tables;
+    assert.deepEqual(tables.map((table) => table.name), ["companies", "filings"]);
+  });
 });
 
 describe("what it will run", () => {
