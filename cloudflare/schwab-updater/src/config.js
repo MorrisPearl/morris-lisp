@@ -103,6 +103,11 @@ export const SCREEN_MINUTES = 20;                      // it is given a Schwab t
 export const SCREEN_FEWEST_STOCKS = 3000;              // a whole screen has about 4,600: one with fewer than this is missing something
 export const SCREEN_ROWS_PER_STATEMENT = 500;
 
+// The month's copies of what could not be downloaded again (database-copies.js).
+export const COPIES_CRON = "0 8 5 * *";                // (as in wrangler.toml) the 5th of each month, hours before the day's update: the month has its screen by then
+export const COPY_ROWS_PER_PAGE = 5000;
+export const COPY_STATEMENT_CHARACTERS = 50000;        // (D1 takes a statement of up to 100,000 bytes, and a character can be more than one)
+
 export const DAYS_IN_WEEK = 7;
 export const MONDAY = 1;
 export const MILLISECONDS_PER_SECOND = 1000;

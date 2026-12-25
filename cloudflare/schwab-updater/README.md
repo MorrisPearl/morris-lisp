@@ -1,6 +1,6 @@
 # Schwab updater
 
-A small Cloudflare Worker with seven jobs:
+A small Cloudflare Worker with eight jobs:
 
 1. **A page you sign in from, anywhere.** Open it, enter its password, click *Sign in to Schwab*, and sign in on Schwab's own page. The Worker keeps the
    tokens (encrypted) in the database. A Schwab sign-in lasts 7 days, so do this at least once a week. (Or sign in on the Mac, with `(schwab-login creds)`:
@@ -20,6 +20,7 @@ A small Cloudflare Worker with seven jobs:
 5. **The company-screen of each month** (below): the table of every company, made in a container, and kept.
 6. **The purchases of companies' insiders** (below): the shares that officers, directors and large owners have bought, brought up to date every morning.
 7. **The stocks that no longer trade** (below): their prices, and how each ended, brought up to date every month.
+8. **Copies of what could not be downloaded again** ("If a database is damaged", below), made every month.
 
 It does not touch accounts, positions or orders itself: it asks only for `/marketdata/v1/pricehistory` and `/marketdata/v1/instruments`. But the sign-in it
 keeps, and the tokens it gives the Lisp programs, can: see "The Schwab sign-in, shared with the Mac".
@@ -428,15 +429,58 @@ It asks before it does anything, since **it overwrites the whole database**: wha
 The next morning's update brings `finance` and `insider-purchases` forward again from where they were. `finance` also has the Schwab sign-in in it, so sign in again after
 restoring it to a day before the last sign-in.
 
-After 30 days, a database has to be made again from its sources, and some of it can't be. (Nobody has had to restore one or make one again yet, so the times are
+After 30 days, a table has to come from the monthly copies, below, or be made again from its source.
+
+### The monthly copies
+
+On the 5th of each month, at 08:00 UTC, the Workflow `schwab-updater-database-copies` (`src/database-copies.js`) copies the tables that no source could give
+again into Cloudflare's file storage, R2, in the bucket `morris-lisp-database-copies`:
+
+| Database | Tables copied |
+|---|---|
+| `finance` | `ticker_industry`, `analyst_estimates`, `analyst_ratings`, `price_targets`, `price_target_summaries`, `stock_dividend_history`, and `tba_prices` (FINRA keeps only ten years of those) |
+| `house-prices` | `house_price_forecasts` |
+| `company-screens` | every month's screen |
+| `past-screens` | every screen (they could be made again, but it takes hours) |
+
+A copy is a script of SQL, compressed, that makes the table again: `finance/price_targets/2027-01-05.sql.gz`. A table that is as it was in its last copy is not
+copied again, so there is one copy of each past month's screen; one that has changed gets a new copy beside the old ones, so damage never takes the place of a good
+copy. Nothing is ever deleted. The whole set, the first time, was 105 tables and 530,000 rows, and took two minutes. The updater's page says how each run went, under
+"copies of the databases". The tables `cloud_settings` and `cloud_runs`, with the Schwab sign-in in them, are never copied.
+
+`load-copy.py` lists the copies, and puts one back:
+
+```bash
+python3 load-copy.py
+python3 load-copy.py finance price_targets finance
+python3 load-copy.py finance price_targets finance 2027-01-05
+```
+
+The first line lists them. The second puts the newest copy of `price_targets` of `finance` into `finance`; the third, that of a day. A table with a primary key
+keeps the rows written since the copy was made, and those of the copy take the place of rows with the same key. A table without one (`ticker_industry`, and the
+screens) is replaced as a whole. If you aren't sure, put the copy into a new database first, and look at it there:
+
+```bash
+npx wrangler d1 create scratch
+python3 load-copy.py finance price_targets scratch
+npx wrangler d1 execute scratch --remote --command "SELECT COUNT(*) FROM price_targets"
+```
+
+(It was tried this way on December 24, 2026, with six tables of the four databases: every value was the same as in the original.)
+
+To make copies now, not on the 5th: `npx wrangler workflows trigger schwab-updater-database-copies`.
+
+### Making a database again
+
+(Nobody has had to restore one or make one again yet, so the times are
 estimates, but for that of `insider-purchases`.)
 
-| Database | Made again by | What would be lost |
+| Database | Made again by | What only the copies have |
 |---|---|---|
-| `finance` | the update, from an empty database with `ticker_industry` in it: some hours | the list `ticker_industry` itself; what analysts said on past days (`analyst_estimates`, `analyst_ratings`, the price targets); the dividends seen (`stock_dividend_history`) |
+| `finance` | the update, from an empty database with `ticker_industry` in it: some hours | the list `ticker_industry` itself; what analysts said on past days (`analyst_estimates`, `analyst_ratings`, the price targets); the dividends seen (`stock_dividend_history`); the mortgage bonds' prices of more than ten years ago (`tba_prices`) |
 | `insider-purchases` | its Workflow: about 40 minutes | nothing |
 | `company-screens` | nothing | every month's screen |
-| `past-screens` | `company-screen-backtest`, then `load-past-screens.py`: hours | nothing, but the prices would be on that day's footing |
+| `past-screens` | `company-screen-backtest`, then `load-past-screens.py`: hours | the screens as they are; new ones would have their prices on that day's footing |
 | `house-prices` | its Workflow | the forecasts of past months |
 | `local-economy` | `load-local-economy.py`, then its Workflow | nothing |
 | `fed-holding-companies` | `load-fed-data.py`, with the files downloaded again | nothing |
@@ -450,7 +494,7 @@ sign-in (including a code nobody here asked for), the encrypted tokens, the mark
 checked against the Mac's own values), a full fill of dividends and weekly and monthly prices batch by batch, the
 one-row-a-stock update a week later, each stock's return over a year (and again the week after), a day's update as a Workflow (waiting when Schwab says "too many requests", stopping when the sign-in has run out or
 Schwab answers nothing), what a fake FMP says of the stocks (all at first, then a share a day, a new stock, each of the seven tables, the ratings counted, a stock the plan does not cover, a wrong key, "too many requests"), and two batches at once; in `test/splits.test.js`, a split, a reverse split, a split already handled,
-a Schwab that is late, has no prices, or misses the split, and requests that fail; and, in `test/api.test.js`, the API: the key, what a statement may be (every kind of writing and every
+a Schwab that is late, has no prices, or misses the split, and requests that fail; in `test/database-copies.test.js`, that each copy makes its table again, value for value, that only what has changed is copied, and that the Schwab sign-in never is; and, in `test/api.test.js`, the API: the key, what a statement may be (every kind of writing and every
 way found of hiding one, refused), the answer a page at a time, and the version; and, in `test/handout.test.js`, the sign-in given to the Lisp programs: its key
 (no other opens it), a sign-in made on the Mac, and a token renewed when it has run out or been refused, and not in the middle of a batch. `test/serve.js` runs
 the Worker on a port of this computer, from a SQLite file, and the Lisp interpreter's own tests (`test_cloud_database.py` and `test_schwab_worker.py`, in
@@ -470,6 +514,7 @@ the Worker on a port of this computer, from a SQLite file, and the Lisp interpre
 | `src/schwab.js` | signing in, the encrypted tokens, asking Schwab |
 | `src/market.js`, `src/sources/` | FINRA, the Treasury, the New York Fed, FRED, and the current coupons |
 | `src/house-prices.js` | the monthly load of Zillow's house prices |
+| `src/database-copies.js`, `load-copy.py` | the monthly copies of what could not be downloaded again, and putting one back |
 | `src/local-economy.js`, `load-local-economy.py` | the monthly load of the BLS's jobs and unemployment, and the load of their history |
 | `src/company-screen.js`, `src/insider-purchases.js`, `src/delisted-stocks.js` | the three jobs whose work is Python, in a container: starting it, and saving what it found |
 | `src/containers.js`, `src/container-job.js` | the containers, and what those jobs share |

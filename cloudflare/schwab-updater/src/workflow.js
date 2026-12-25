@@ -4,6 +4,7 @@ import { WorkflowEntrypoint } from "cloudflare:workers";
 
 import { saveMonthsScreen, startScreenIfNeeded } from "./company-screen.js";
 import { runDay } from "./daily.js";
+import { copyDatabases } from "./database-copies.js";
 import { updateDelistedStocks } from "./delisted-stocks.js";
 import { loadHousePrices } from "./house-prices.js";
 import { updateInsiderPurchases } from "./insider-purchases.js";
@@ -32,6 +33,12 @@ export class InsiderPurchasesWorkflow extends WorkflowEntrypoint {
 export class DelistedStocksWorkflow extends WorkflowEntrypoint {
   async run(event, step) {
     return updateDelistedStocks(this.env, step);
+  }
+}
+
+export class DatabaseCopiesWorkflow extends WorkflowEntrypoint {
+  async run(event, step) {
+    return copyDatabases(this.env, step);
   }
 }
 

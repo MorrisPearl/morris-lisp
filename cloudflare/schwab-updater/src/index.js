@@ -11,7 +11,7 @@
 
 import { handleApi } from "./api.js";
 import { handleHandout } from "./handout.js";
-import { LOGIN_PENDING_SECONDS, MILLISECONDS_PER_SECOND, MONTHLY_CRON } from "./config.js";
+import { LOGIN_PENDING_SECONDS, MILLISECONDS_PER_SECOND, COPIES_CRON, MONTHLY_CRON } from "./config.js";
 import { loginPage, messagePage, statusPage } from "./page.js";
 import { authorizeUrl, signInWithCode } from "./schwab.js";
 import { isLoggedIn, loginCookie, logoutCookie, passwordIsRight } from "./session.js";
@@ -125,6 +125,8 @@ export function makeWorker(clock = () => new Date()) {
         await startWorkflow(env.HOUSE_PRICES, "house-prices-" + marketToday(clock()));
         await startWorkflow(env.LOCAL_ECONOMY, "local-economy-" + marketToday(clock()));
         await startWorkflow(env.DELISTED_STOCKS, "delisted-stocks-" + marketToday(clock()));
+      } else if (event.cron === COPIES_CRON) {
+        await startWorkflow(env.DATABASE_COPIES, "database-copies-" + marketToday(clock()));
       } else {
         await startUpdate(env, "daily-" + marketToday(clock()));
         await startWorkflow(env.INSIDER_PURCHASES, "insider-purchases-" + marketToday(clock()));

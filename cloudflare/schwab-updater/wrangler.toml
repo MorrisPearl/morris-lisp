@@ -7,8 +7,8 @@ compatibility_date = "2026-11-01"
 # which is over 40 minutes.
 [triggers]
 # The second is for the monthly loads, the 20th of each month: house prices (house-prices.js), jobs and unemployment (local-economy.js), and the stocks that no
-# longer trade (delisted-stocks.js).
-crons = ["0 11 * * *", "0 12 20 * *"]
+# longer trade (delisted-stocks.js). The third is for the copies of the databases (database-copies.js), the 5th of each month.
+crons = ["0 11 * * *", "0 12 20 * *", "0 8 5 * *"]
 
 [[workflows]]
 name = "schwab-updater-house-prices"
@@ -34,6 +34,11 @@ class_name = "InsiderPurchasesWorkflow"
 name = "schwab-updater-delisted-stocks"
 binding = "DELISTED_STOCKS"
 class_name = "DelistedStocksWorkflow"
+
+[[workflows]]
+name = "schwab-updater-database-copies"
+binding = "DATABASE_COPIES"
+class_name = "DatabaseCopiesWorkflow"
 
 [[workflows]]
 name = "schwab-updater-update"
@@ -85,6 +90,11 @@ database_id = "34dcc2eb-2e32-4e13-9f6f-280b087c9510"
 binding = "INSIDERS_DB"
 database_name = "insider-purchases"
 database_id = "b9963c09-2578-4be6-b3ee-8699ec8f37d2"
+
+# The copies of what could not be downloaded again, made once a month by src/database-copies.js
+[[r2_buckets]]
+binding = "COPIES"
+bucket_name = "morris-lisp-database-copies"
 
 # The computers that make the company-screen, read the insiders' purchases, and look for the stocks that no longer trade: containers with Python, each started when it is needed and stopped when it is
 # done (src/containers.js). The screen takes about 400 MB; "basic" has 1 GB and a quarter of a processor. The image is Docker Hub's own, so deploying needs no

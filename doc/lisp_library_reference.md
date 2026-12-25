@@ -3538,6 +3538,10 @@ Fed's number of the company; `date`, the day the report is of; `name`; and `item
 Cloudflare keeps the last 30 days of every database, and can put one back as it was at any minute of them. The steps are under "If a database is damaged" in
 `cloudflare/schwab-updater/README.md`, with what can be loaded again from its source and what can't.
 
+What can't (the screens of each month, what analysts said on past days, the forecasts of house prices, the mortgage bonds' prices of more than ten years ago) is copied
+on the 5th of each month into Cloudflare's file storage, and the copies are kept. In `cloudflare/schwab-updater`, `python3 load-copy.py` lists them, and puts one back:
+"The monthly copies" in the same README says how.
+
 ### Do industries separate returns?
 
 (In `lib/industry_returns.lsp`.) Stocks are put in industries on the idea that those in

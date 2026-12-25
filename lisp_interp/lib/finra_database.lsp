@@ -4,7 +4,7 @@
 ;
 ;   (finra-tba-update creds "financial_data.db")
 ;
-; The first time, it makes the database and fills it with ten years of history (FINRA's TBA prices start in January 2017, so that is what there is). After
+; The first time, it makes the database and fills it with ten years of history, which is as far back as FINRA keeps it. After
 ; that, each call asks FINRA only for what the database lacks, from a week before its last day (FINRA corrects a day's prices now and then) to today, so it
 ; takes seconds. Run it as often as you like; a day's prices come the next morning, and there are none for weekends and holidays.
 ;

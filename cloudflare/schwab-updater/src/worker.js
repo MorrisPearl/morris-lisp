@@ -2,4 +2,6 @@
 
 export { default } from "./index.js";
 export { DelistedStocksContainer, InsiderPurchasesContainer, ScreenContainer } from "./containers.js";
-export { CompanyScreenWorkflow, DelistedStocksWorkflow, HousePricesWorkflow, InsiderPurchasesWorkflow, LocalEconomyWorkflow, UpdateWorkflow } from "./workflow.js";
+export {
+  CompanyScreenWorkflow, DatabaseCopiesWorkflow, DelistedStocksWorkflow, HousePricesWorkflow, InsiderPurchasesWorkflow, LocalEconomyWorkflow, UpdateWorkflow,
+} from "./workflow.js";
