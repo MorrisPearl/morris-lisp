@@ -183,6 +183,7 @@ class AssetManagerModel(model.Model):
             *(["The net flows (:flows) split the growth of AUM in two: organic growth, the new money clients put in less what they took out over the AUM at the start, and the market and other, the rest. In the forecast both are assumptions, and the growth of AUM is their sum; the flows are organic growth times the AUM at the start. Organic growth is the measure of an asset manager's business that the market's ups and downs hide."]
               if self.h.flows is not None else []),
             "Operating expenses (compensation, distribution, and general and administrative) are percentages of revenue, so the operating margin is an assumption. Interest uses last period's debt and cash, so no formula refers to itself.",
+            self.overhead_note(),
             "Receivables and payables follow days of revenue. Plant and equipment is last period's plus capital expenditures less depreciation; intangibles fall by their amortization. Debt is last period's plus what is borrowed (repaid), an assumption. Equity is last period's plus net income and stock compensation, less dividends and repurchases.",
             "Cash is last period's plus the net change in cash on the Cash Flow tab. Goodwill, investments, and the other assets and liabilities stay as they were.",
             "Nothing keeps cash from going negative if the payouts are more than the company earns: change the assumptions, or the borrowing.",

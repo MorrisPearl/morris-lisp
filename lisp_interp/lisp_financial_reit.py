@@ -225,6 +225,7 @@ class REITModel(model.Model):
     def forecast_notes(self):
         return [
             "Revenue (rent) is last year's times one plus the growth assumed. Costs are percentages of revenue, and interest is a rate on last period's debt, as for an ordinary company.",
+            self.overhead_note(),
             "Funds from operations (FFO), on the Income Statement, is net income plus the depreciation and amortization of real estate and impairments, less the gains on selling properties: what the properties earn before depreciation that does not match their wear. Amortization here includes any that is not of real estate, which the company's own FFO leaves out; and a company's own FFO counts other adjustments (its share of joint ventures, for one). Gains and impairments are not forecast.",
             "Dividends are the percentage of FFO assumed (the REIT's payout of FFO, not of net income).",
             "The real estate is the plant: last period's plus what is spent on property (acquired, developed and improved: a percentage of revenue) less depreciation. Sales of property are not forecast.",

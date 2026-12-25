@@ -103,7 +103,7 @@ NAME_PREFIX = {ASSUMPTIONS: "assumption_", INCOME: "income_", BALANCE: "balance_
 # other tabs' is in column B), and the lines that have none: one that never changes, and the checks, which are always 0.
 SPARKLINE_TABS = (ASSUMPTIONS, INCOME, BALANCE, CASH_FLOW)
 SPARKLINE_COLUMN = 1            # (counted from 0: column B)
-LINES_WITHOUT_SPARKLINE = ("days", "check", "cash-check")
+LINES_WITHOUT_SPARKLINE = ("days", "check", "cash-check", "overhead-growth-share")
 SPARKLINE_OPTIONS = '{"charttype","line";"linewidth",2;"color","#1f4e79";"empty","ignore";"nan","ignore"}'
 
 NOTES_HEADINGS = ("How to read this sheet", "How the forecast works", "The Quality and Risk tab", "The DCF tab",
@@ -132,6 +132,13 @@ SMOOTHED_YEARS = 3
 # average: after a quarter with a big loss or gain its growth is hundreds of percent, which would swamp the other three.
 # (The growth of each segment's revenue does too.)
 MEDIAN_ASSUMPTIONS = ("growth", "noninterest-growth", "premium-growth")
+# Overhead -- SG&A and research and development -- doesn't follow revenue all the way: it grows by this share of
+# revenue's growth, so as a percentage of revenue it falls when revenue grows and rises when revenue falls (1 would keep the
+# percentage as it was). 0.8 is a middle figure: of about 2,200 companies with over $100 million of revenue, 2009 to 2025, SG&A
+# followed about 0.9 of revenue's growth over five years, and about half of its falls. The cost of revenue followed nearly all of
+# both, so it stays a percentage of revenue. (A fixed cost and a rate fitted to each company's own years did worse than either.)
+OVERHEAD_GROWTH_SHARE = 0.8
+OVERHEAD_ASSUMPTIONS = ("research-percent", "selling-percent")
 
 
 # ---------------------------------------------------------------------------
@@ -673,25 +680,43 @@ class Model:
             return known[-self.lag:]
         return known[-SMOOTHED_YEARS:] if smoothed else known[-1:]
 
-    def assumption_cells(self, key, series, limits, smoothed, history_cell, middle="AVERAGE"):
+    def overhead_change(self, i):
+        """What overhead as a percentage of revenue is multiplied by in forecast period i, as part of a formula:
+        (1 + share x growth) / (1 + growth), as overhead grows by a share of revenue's growth (OVERHEAD_GROWTH_SHARE).
+        That is a year's change, as the growth is over a year before. A quarter's percentage is made from the quarter
+        before it, so it has a quarter of the change (the power 1/4); and the first, made from the average of the last
+        four quarters, whose middle is two and a half quarters before it, has 2.5/4 of it."""
+        growth = self.ref(ASSUMPTIONS, "growth", i, ASSUMPTIONS)
+        share = self.ref(ASSUMPTIONS, "overhead-growth-share", i, ASSUMPTIONS)
+        change = "(1+%s*%s)/(1+%s)" % (share, growth, growth)
+        if self.lag == 1:
+            return change
+        periods_since = (self.lag + 1) / 2 if i == self.history_count else 1
+        return "((%s)^%g)" % (change, periods_since / self.lag)
+
+    def assumption_cells(self, key, series, limits, smoothed, history_cell, middle="AVERAGE", change=None):
         """The cells of an assumption's row, as a function of the period's index. A reported period's is worked out
         from the statements (`history_cell`). The first forecast period's is a formula of the reported periods that
         starts the forecast -- the last period's value, or the average of the last year's quarters (or of the last
-        years; or their median, if `middle` is "MEDIAN"), within the limits -- and each later period's is the period before's. All can be typed over."""
+        years; or their median, if `middle` is "MEDIAN"), within the limits -- and each later period's is the period before's. With `change`, a function of the
+        period that gives part of a formula, each forecast period's is also multiplied by that. All can be typed over."""
         positions = self.guess_positions(series, smoothed)
+
+        def changed(formula, i):
+            return "=%s" % formula if change is None else "=%s*%s" % (formula, change(i))
 
         def cell(i):
             if not self.is_forecast(i):
                 return history_cell(i)
             if i > self.history_count:
-                return "=" + self.ref(ASSUMPTIONS, key, i - 1, ASSUMPTIONS)
+                return changed(self.ref(ASSUMPTIONS, key, i - 1, ASSUMPTIONS), i)
             if not positions:
                 return 0.0
             refs = [self.ref(ASSUMPTIONS, key, j, ASSUMPTIONS) for j in positions]
             guess = refs[0] if len(refs) == 1 else "%s(%s)" % (middle, ",".join(refs))
             if limits != NO_LIMITS:
                 guess = "MIN(MAX(%s,%s),%s)" % (guess, "%.10g" % limits[0], "%.10g" % limits[1])
-            return "=" + guess
+            return changed(guess, i)
         return cell
 
     def held_cells(self, key, first, history_cell):
@@ -723,7 +748,10 @@ class Model:
         lines.append(self.total_growth_line() if self.segments else self.main_line_from_series("growth"))
         lines.append(None)
         lines.append(Line("costs-header", "Costs and taxes", "money", ("section",), None))
-        for key in ("gross-margin", "research-percent", "selling-percent", "other-operating-percent", "tax-rate"):
+        for key in ("gross-margin", "research-percent", "selling-percent"):
+            lines.append(self.main_line_from_series(key))
+        lines.append(self.overhead_growth_line())
+        for key in ("other-operating-percent", "tax-rate"):
             lines.append(self.main_line_from_series(key))
         lines.append(None)
         lines.append(Line("financing-header", "Interest, shares, and payouts", "money", ("section",), None))
@@ -744,7 +772,16 @@ class Model:
         _, label, number_format, series, limits, formula = self.assumptions[key]
         line = Line(key, label, number_format, (),
                     self.assumption_cells(key, series, limits, key in SMOOTHED_ASSUMPTIONS, formula,
-                                          "MEDIAN" if key in MEDIAN_ASSUMPTIONS else "AVERAGE"))
+                                          "MEDIAN" if key in MEDIAN_ASSUMPTIONS else "AVERAGE",
+                                          self.overhead_change if key in OVERHEAD_ASSUMPTIONS else None))
+        line.editable = True
+        return line
+
+    def overhead_growth_line(self):
+        """How much of revenue's growth overhead follows (OVERHEAD_GROWTH_SHARE). The reported periods have none: a
+        company's own ratio of the two in one year jumps about too much to be a guide."""
+        line = Line("overhead-growth-share", "Growth of R&D and SG&A, as a share of revenue growth", "percent", (),
+                    self.held_cells("overhead-growth-share", OVERHEAD_GROWTH_SHARE, lambda i: None))
         line.editable = True
         return line
 
@@ -1083,11 +1120,18 @@ class Model:
             rows.append(row)
         return rows
 
+    def overhead_note(self):
+        """The Notes tab's line on research and development and SG&A, which follow only part of revenue's growth."""
+        return ("Research and development and SG&A grow by only a share of revenue's growth (%d%% to begin with), as part of them is fixed: their percentages of revenue fall as revenue grows, and rise if it falls. "
+                "That is a middle figure: companies' overhead has followed about 90%% of revenue's growth over five years, and about half of its falls. Set the share to 100%% on the Assumptions tab to keep the percentages as they are, as for a store chain that grows by opening stores." % round(100 * OVERHEAD_GROWTH_SHARE))
+
     def forecast_notes(self):
         """The Notes tab's lines on how the forecast works, for this kind of company."""
         return [
             "Revenue is the revenue of the year before (for quarters and half years, the same one a year before) times one plus the growth assumption.",
-            "Costs are a percentage of revenue (cost of revenue as one less the gross margin). Interest uses last period's debt and cash, so no formula refers to itself.",
+            "Costs are a percentage of revenue (cost of revenue as one less the gross margin).",
+            self.overhead_note(),
+            "Interest uses last period's debt and cash, so no formula refers to itself.",
             "Receivables, inventory, and payables follow from days of revenue or cost of revenue. Plant and equipment is last period's plus capital expenditures less depreciation.",
             "Debt is last period's plus what is borrowed (repaid), an assumption. Equity is last period's plus net income and stock compensation, less dividends and repurchases.",
             "Cash is last period's plus the net change in cash on the Cash Flow tab. Goodwill, intangibles, short-term investments, and the other assets and liabilities stay as they were.",

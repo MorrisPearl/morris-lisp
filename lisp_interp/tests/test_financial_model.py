@@ -405,6 +405,83 @@ class TestQuarterlyModel(LispTestCase):
         self.assertIn("growth needs at least 5", str(caught.exception))
 
 
+class TestOverheadGrowth(LispTestCase):
+    """SG&A and research and development grow by a share of revenue's growth, fm.OVERHEAD_GROWTH_SHARE to begin with."""
+
+    OVERHEAD = (("selling", "selling-percent"), ("research", "research-percent"))
+
+    def setUp(self):
+        super().setUp()
+        self.model = build()
+        self.sheets = evaluated(self.model)
+
+    def v(self, tab, key, i):
+        return value(self.sheets, self.model, tab, key, i)
+
+    def growth_of(self, key, i):
+        return self.v("Income Statement", key, i) / self.v("Income Statement", key, i - 1) - 1
+
+    def test_overhead_grows_by_80_percent_of_revenues_growth_and_the_cost_of_revenue_by_all_of_it(self):
+        for i in (3, 4, 5):
+            self.assertAlmostEqual(self.growth_of("revenue", i), 0.10)
+            self.assertAlmostEqual(self.growth_of("cost-of-revenue", i), 0.10)
+            self.assertAlmostEqual(self.growth_of("other-operating", i), 0.10)
+            for key, _ in self.OVERHEAD:
+                self.assertAlmostEqual(self.growth_of(key, i), 0.08)
+        self.assertAlmostEqual(self.v("Assumptions", "selling-percent", 5), 0.12 * (1.08 / 1.10) ** 3)      # (12% of revenue reported)
+
+    def test_when_revenue_falls_overhead_falls_less_so_it_is_more_of_revenue(self):
+        set_input(self.sheets, self.model, "Assumptions", "growth", 3, -0.20)
+        for key, percent in self.OVERHEAD:
+            self.assertAlmostEqual(self.growth_of(key, 3), -0.16)
+            self.assertGreater(self.v("Assumptions", percent, 3), self.v("Assumptions", percent, 2))
+
+    def test_a_share_of_100_percent_keeps_the_percentages_of_revenue_as_they_were(self):
+        set_input(self.sheets, self.model, "Assumptions", "overhead-growth-share", 3, 1.0)
+        for i in (3, 4, 5):
+            self.assertAlmostEqual(self.v("Assumptions", "selling-percent", i), 0.12)
+            self.assertAlmostEqual(self.v("Assumptions", "research-percent", i), 0.05)
+
+    def test_a_percentage_typed_over_goes_on_from_there(self):
+        set_input(self.sheets, self.model, "Assumptions", "selling-percent", 3, 0.20)
+        self.assertAlmostEqual(self.v("Income Statement", "selling", 3), 0.20 * 1210 * 1.1)
+        self.assertAlmostEqual(self.v("Assumptions", "selling-percent", 4), 0.20 * 1.08 / 1.10)
+        for i in range(6):
+            self.assertAlmostEqual(self.v("Balance Sheet", "check", i), 0, places=6)
+
+    def test_the_row_is_an_assumption_to_change_with_nothing_in_the_reported_periods(self):
+        layout = self.model.layouts["Assumptions"]
+        row = self.model.sheets()[0]["cells"][layout.row_of["overhead-growth-share"] - 1]
+        self.assertEqual([cell[0] if cell else None for cell in row[1:6]], [None, None, None, None, fm.OVERHEAD_GROWTH_SHARE])
+        self.assertIn("input", row[5][1])
+        self.assertTrue(row[6][0].startswith("=F"))                     # (later periods follow the one before)
+
+    def test_the_formula_names_the_growth_and_the_share(self):
+        row = self.model.layouts["Assumptions"].row_of["selling-percent"]
+        self.assertEqual(self.model.sheets()[0]["cells"][row - 1][5][0],
+                         "=E%d*(1+OFFSET(overhead_growth_share,0,F$5)*OFFSET(revenue_growth,0,F$5))/(1+OFFSET(revenue_growth,0,F$5))" % row)
+
+    def test_with_segments_it_follows_the_growth_of_their_total(self):
+        self.model = build(segments=lambda totals: [("Widgets", [0.6 * t for t in totals]), ("Services", [0.4 * t for t in totals])])
+        self.sheets = evaluated(self.model)
+        set_input(self.sheets, self.model, "Assumptions", "segment-growth-0", 3, 0.20)      # (and the other grows 10%: 16% in all)
+        self.assertAlmostEqual(self.growth_of("revenue", 3), 0.16)
+        self.assertAlmostEqual(self.growth_of("selling", 3), 0.8 * 0.16)
+
+    def test_quarters_and_half_years_come_to_the_same_over_a_year(self):
+        for period, history, a_year in (("quarterly", 6, 4), ("semiannual", 4, 2)):
+            self.model = build(period, history=history, forecast=2 * a_year, quarterly_facts=True)
+            self.sheets = evaluated(self.model)
+            percent = [self.v("Assumptions", "selling-percent", i) for i in range(self.model.count)]
+            reported = sum(percent[history - a_year:history]) / a_year
+            forecast = sum(percent[history:history + a_year]) / a_year
+            self.assertAlmostEqual(forecast / reported, 1.08 / 1.10, places=4, msg=period)
+            self.assertAlmostEqual(percent[-1] / percent[-1 - a_year], 1.08 / 1.10, places=6, msg=period)
+
+    def test_the_notes_explain_it(self):
+        self.assertTrue(any("grow by only a share of revenue's growth (80% to begin with)" in note for note in self.model.sources_for_notes()))
+
+
 class TestHalfYearModel(LispTestCase):
 
     def setUp(self):
