@@ -3,9 +3,13 @@ __pycache__/
 
 .ipynb_checkpoints/
 .claude/*
-lisp_interp/Untitled*.ipynb
-lisp_interp/*/Untitled*.ipynb
-/*/Untitled*.ipynb
+
+**/Untitled*.ipynb
+
+data/
+lisp_interp/examples/lambda_0.6.txt
+lisp_interp/examples/low_to_high_seed1.txt
+
 nb
 nb/*.*
 
@@ -17,8 +21,10 @@ lisp_interp/notebooks/.virtual_documents/
 */spy_holdings.csv
 */spy_holdings.xlsx
 	
-lisp_interp/**/*.png
+**/*.png
 # we don't need any .png output in the repository.
+
+**/*.log
 
 lisp_interp/**/mortgage_report.txt
 lisp_interp/**/mortgage_report.html
