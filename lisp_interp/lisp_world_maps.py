@@ -138,9 +138,10 @@ def world_table(places, columns):
     return make_table_value(table)
 
 
-def place(code, name, country, rings, more):
-    """A row of a table of places. more: the values of its other columns."""
-    shape = lisp_maps.WorldShape(rings, country.natural_earth_code, country.continent)
+def place(code, name, country, rings, more, parents=()):
+    """A row of a table of places. more: the values of its other columns. parents: the outlines of the level above
+    it, which a map draws darker."""
+    shape = lisp_maps.WorldShape(rings, country.natural_earth_code, country.continent, str(name), parents)
     values = {"GEOID": LispString(code), "NAME": LispString(name), "country": LispString(country.code),
               "continent": LispString(country.continent), "shape": shape}
     values.update(more)
@@ -151,9 +152,17 @@ def place(code, name, country, rings, more):
 # States, provinces, and districts
 # ---------------------------------------------------------------------------
 
+def country_outline(country):
+    """A country's outline, as one of the darker ones."""
+    return lisp_maps.WorldShape(country.rings, country.natural_earth_code, country.continent, country.name)
+
+
 def natural_earth_provinces(countries, who):
     rows, parts = natural_earth("10m", "cultural", "ne_10m_admin_1_states_provinces", who)
     by_code = {country.natural_earth_code: country for country in countries}
+    # each country's outline, from the same 1:10 million map as the provinces, so they line up
+    outlines = {country.natural_earth_code: country_outline(country) for country in all_countries("10m", who)
+                if country.natural_earth_code in by_code and country.rings}
     places = []
     for row, rings in zip(rows, parts):
         country = by_code.get(text(row, "adm0_a3"))
@@ -162,7 +171,9 @@ def natural_earth_provinces(countries, who):
             if not code or code.endswith("~"):              # (a province without an ISO code of its own)
                 code = text(row, "adm1_code")
             places.append(place(code, text(row, "name"), country, rings,
-                                {"type": LispString(text(row, "type_en"))}))
+                                {"type": LispString(text(row, "type_en"))},
+                                [outlines[country.natural_earth_code]] if country.natural_earth_code in outlines
+                                else []))
     return places
 
 
@@ -170,6 +181,19 @@ def geojson_rings(geometry):
     """The rings of a GeoJSON Polygon or MultiPolygon, as arrays of (longitude, latitude)."""
     polygons = geometry["coordinates"] if geometry["type"] == "MultiPolygon" else [geometry["coordinates"]]
     return [np.array(ring, dtype=float)[:, :2] for polygon in polygons for ring in polygon]
+
+
+def geoboundaries_parents(country, level, who):
+    """The outlines above one country's places at a level: its states or provinces for "admin2", the country for
+    "admin1", from geoBoundaries too, so they line up. Natural Earth's outline of the country, if geoBoundaries has
+    none."""
+    above = "admin1" if level == "admin2" else "admin0"
+    try:
+        return [row["shape"] for row in geoboundaries_places(country, above, who)]
+    except LispError as e:
+        if "geoBoundaries has no" not in str(e):
+            raise
+        return [country_outline(country)]
 
 
 def geoboundaries_places(country, level, who):
@@ -217,6 +241,9 @@ def world_shapes(level, *options):
     "admin2" needs :in, since each country is a file of its own.
     :resolution (countries only) is "10m", "50m", or "110m"; the default is
     10m for countries asked for by name, 50m otherwise.
+
+    A map of "admin1" also outlines the countries, darker, and a map of
+    "admin2" the states or provinces (plot-map's :borders #f leaves them out).
     :source "geoboundaries" takes "admin1" from geoBoundaries, which agrees
     with its "admin2", instead of from Natural Earth."""
     who = "world-shapes"
@@ -249,7 +276,13 @@ def world_shapes(level, *options):
         if any(w in [name.lower() for name in CONTINENTS] for w in wanted):
             raise LispError("%s: :in must name countries, not continents, for geoBoundaries: each country is a "
                             "file of its own" % who)
-        places = [row for country in countries for row in geoboundaries_places(country, level, who)]
+        places = []
+        for country in countries:
+            rows = geoboundaries_places(country, level, who)       # (first: its error names the level asked for)
+            parents = geoboundaries_parents(country, level, who)
+            for row in rows:
+                row["shape"].parents = parents
+            places.extend(rows)
         columns = ["country", "continent", "license", "provider"]
     if not places:
         raise LispError("%s: there are no %s places there" % (who, level))

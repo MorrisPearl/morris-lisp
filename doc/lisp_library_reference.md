@@ -1669,10 +1669,19 @@ a projection fitted to it.
 (plot-map (world-shapes "admin0") :fill "population" :log #t)              ; every country
 (plot-map (world-shapes "admin0" :in "Africa") :fill "gdp" :log #t :cities #t)
 (plot-map (world-shapes "admin1" :in "France") :cities #t :lines (list "roads" "rivers"))
-(plot-map (world-shapes "admin2" :in "Kenya")
-          :borders (world-shapes "admin1" :in "Kenya" :source "geoboundaries")
-          :lines "roads" :cities #t)
+(plot-map (world-shapes "admin2" :in "Kenya") :names #t :parent-names #t :width 12 :lines "roads")
 ```
+
+**The level above, outlined darker.** A map of `"admin1"` also outlines the countries, and a map of `"admin2"` the
+states or provinces, in a heavier line. `:borders #f` leaves them out, and `:borders` with a table draws that table's
+outlines instead. For provinces the countries' outlines are from the same source as the provinces. For districts, the
+provinces' outlines are geoBoundaries' (another download for each country), or the country's own where geoBoundaries has
+no provinces for it.
+
+**Names.** `:names #t` writes each place's name on it, and `:parent-names #t` the darker-outlined places' names in bigger
+letters. Names don't cover one another: the outlined places' are written first, then the cities' (`:cities`), then the
+places' own, the largest first, and one with no room is left out. To see more of them, make the map bigger with `:width`.
+`:names` works on a map of the Census's places too.
 
 **Where it comes from.** Each file is downloaded when it is first asked for, and kept for good with the Census's
 boundary files. No key is needed.
@@ -1793,6 +1802,7 @@ up, and an amount of 0 or less has no symbol.
 | `:format` | How the legend writes amounts, as for `plot-map`. By default they are dollars: `$2.5 billion`. |
 | `:county-lines` | `#f` to leave out the counties' outlines, and show only the states' |
 | `:cities` | `#t` or how many: name the major cities (see above) |
+| `:names` | `#t` or how many: name the counties that have amounts, the largest first |
 | `:lines`, `:line-color`, `:line-width` | Roads, railroads, or rivers, as for `plot-map` |
 | `:width`, `:height`, `:legend` | As for `plot-map` (the default width is 11 inches) |
 
@@ -1849,7 +1859,9 @@ such as a column `table-join` added, or `ALAND`.
 | `:symbol-color` | The symbols' color (default red). They're partly see-through. |
 | `:symbol` | The symbols' shape: `"circle"` (the default), `"square"`, `"triangle"`, `"diamond"`, `"star"`, ... (as for `plot-chart`) |
 | `:format` | How the legends write values: a template, such as `"${:,.0f}"` or `"{:.1%}"`, as for `plot-chart`'s `:y-format` |
-| `:borders` | Another table from `census-shapes` whose outlines are drawn on top, such as the states' over a map of counties |
+| `:borders` | Another table from `census-shapes` whose outlines are drawn on top, such as the states' over a map of counties. `world-shapes`' `"admin1"` and `"admin2"` outline the level above by themselves; `#f` leaves that out. |
+| `:names` | `#t` to write each place's name on it (its `NAME`), a number to name only that many of the largest, or the name of another column of `shapes` to write. A name that would cover another is left out, so a bigger map shows more. |
+| `:parent-names` | `#t` to name the darker-outlined countries or provinces (`world-shapes` `"admin1"` and `"admin2"` only), in bigger letters |
 | `:edge-color`, `:edge-width` | The places' outlines (default white and thin when colored, gray otherwise) |
 | `:title`, `:legend` | The title, and `#f` for no legends |
 | `:cities` | `#t` or how many: name the major cities (see above) |

@@ -71,7 +71,7 @@ class TestPlotChart(LispTestCase):
         self.assertEqual(a["x"], [datetime.date(2024, 1, 1), datetime.date(2024, 3, 1)])   # the NaN is left out
         self.assertEqual(a["y"], [1.0, 3.0])
         self.assertEqual((a["line"], a["symbol"], a["bars"]), ("solid", None, False))      # a line, unless told
-        self.assertEqual((a["line_width"], a["symbol_size"]), (0.3, 9.0))
+        self.assertEqual((a["line_width"], a["symbol_size"]), (1.8, 9.0))
         self.assertEqual((b["line"], b["symbol"], b["bars"], b["color"]), ("dashed", "square", True, "red"))
         self.assertEqual(b["line_width"], 3.0)          # #t: the second series gets the second symbol
         self.assertEqual(spec["legend"], "best")
@@ -570,6 +570,9 @@ class TestMaps(LispTestCase):
         self.assertEqual(spec["symbols"]["largest"], 90.0)                        # one scale for both
         self.assertIn("Not on this map: $5 of A (1 county)", spec["symbols"]["label"])      # Guam
         self.assertEqual((len(spec["places"]), len(spec["borders"])), (3, 2))     # three counties, two states
+        self.run_lisp('(plot-county-map a :names 1)')
+        self.assertEqual((self.specs[-1]["names"]["count"], len(self.specs[-1]["names"]["places"])), (1, 2))
+        self.assertLispError('(plot-county-map a :names "x")', ":names is")
         self.run_lisp('(plot-county-map a :area "states")')
         self.assertIsNone(self.specs[-1]["symbols"]["layers"][0]["name"])         # a table by itself
         self.assertEqual(self.lisp_maps.short_dollars(2226790500000), "$2.23 trillion")

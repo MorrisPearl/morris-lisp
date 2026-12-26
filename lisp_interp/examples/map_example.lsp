@@ -72,10 +72,10 @@
           :title "Median household income, Manhattan's census tracts")
 
 ; --- 7. The rest of the world ---------------------------------------------------------------
-; Countries, colored by population; then one country's districts, with its roads and major cities.
-; Each file is downloaded the first time it is asked for.
+; Countries, colored by population; then one country's districts (with the counties outlined darker, and
+; named), with its roads and major cities. Each file is downloaded the first time it is asked for.
 (plot-map (world-shapes "admin0" :in "Africa") :fill "population" :log #t :cities #t
           :title "Africa, by population")
 (plot-map (world-shapes "admin2" :in "Kenya")
-          :borders (world-shapes "admin1" :in "Kenya" :source "geoboundaries")
-          :lines "roads" :cities #t :title "Kenya's sub-counties and main roads")
+          :names #t :parent-names #t :width 12 :lines "roads" :cities #t
+          :title "Kenya's sub-counties and main roads")

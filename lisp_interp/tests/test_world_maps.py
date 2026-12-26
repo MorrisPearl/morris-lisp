@@ -59,6 +59,8 @@ class TestWorldMaps(LispTestCase):
             if "/FRA/" in url:
                 raise lisp_core.LispError("%s: %s returned HTTP 404 Not Found" % (who, url))
             if "geoboundaries.org/api" in url:
+                if "/ADM0/" in url:                            # (none: Natural Earth's outline is used instead)
+                    raise lisp_core.LispError("%s: %s returned HTTP 404 Not Found" % (who, url))
                 return json.dumps(about).encode()
             return json.dumps(district).encode()
         kept = tempfile.mkdtemp()
@@ -93,6 +95,43 @@ class TestWorldMaps(LispTestCase):
         self.assertLispError('(world-shapes "admin2" :in "Africa")', "not continents")
         self.assertLispError('(world-shapes "admin2" :in "France")', "geoBoundaries has no admin2 for France")
         self.assertLispError('(world-shapes "admin0" :source "geoboundaries")', ":source is")
+
+    def test_darker_outlines_and_names(self):
+        self.run_lisp('(define provinces (world-shapes "admin1" :in (list "France" "Kenya")))')
+        self.run_lisp("(plot-map provinces)")
+        spec = self.specs[-1]
+        self.assertEqual(len(spec["borders"]), 2)                               # the two countries
+        self.assertEqual(spec["border_width"], self.lisp_maps.PARENT_BORDER_WIDTH)
+        self.assertIsNone(spec["names"])
+        self.assertEqual(spec["parent_names"], [])
+        self.run_lisp("(plot-map provinces :borders #f)")
+        self.assertEqual(self.specs[-1]["borders"], [])
+        self.run_lisp('(plot-map (world-shapes "admin0"))')
+        self.assertEqual(self.specs[-1]["borders"], [])                         # nothing above a country
+
+        self.run_lisp("(plot-map provinces :names #t :parent-names #t)")
+        spec = self.specs[-1]
+        self.assertEqual(sorted(name for _, _, name in spec["names"]["places"]), ["Ain", "Meru"])
+        self.assertIsNone(spec["names"]["count"])
+        self.assertEqual(sorted(name for _, _, name in spec["parent_names"]), ["France", "Kenya"])
+        self.assertIn("names for 2 places", self.lisp_maps.summary_text(spec))
+        self.run_lisp('(plot-map provinces :names "GEOID")')
+        self.assertIn("FR-01", [name for _, _, name in self.specs[-1]["names"]["places"]])
+        self.run_lisp("(plot-map provinces :names 1)")
+        self.assertEqual(self.specs[-1]["names"]["count"], 1)
+        self.assertLispError("(plot-map provinces :names 0)", ":names is")
+        self.assertLispError('(plot-map (world-shapes "admin0") :parent-names #t)', ":parent-names is for")
+
+        # a district's map outlines the provinces: here there's only the district's own file
+        self.run_lisp('(plot-map (world-shapes "admin2" :in "Kenya") :parent-names #t)')
+        self.assertEqual([name for _, _, name in self.specs[-1]["parent_names"]], ["Igembe"])
+        if not lisp_charts.MATPLOTLIB_AVAILABLE:
+            return
+        self.run_lisp("(plot-map provinces :names #t :parent-names #t)")
+        fig = lisp_charts.Figure()
+        lisp_charts.FigureCanvasAgg(fig)
+        lisp_charts.draw_chart_on_axes(fig, fig.add_subplot(111), self.specs[-1])
+        self.assertIn("France", [text.get_text() for text in fig.axes[0].texts])
 
     def test_what_a_map_shows(self):
         def view(source):

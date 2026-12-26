@@ -5378,7 +5378,7 @@ A series' line connects its points from left to right.
 | `:legend` | `#t` | `#t` shows the series' names wherever they fit best. A place puts them there: `"upper left"`, `"upper right"`, `"lower left"`, `"lower right"`, `"upper center"`, `"lower center"`, `"center left"`, `"center right"`, `"center"`, `"right"`, or `"best"`. `#f` shows no legend. |
 | `:bars` | `"grouped"` | How the bars of different series at the same X are arranged: side by side (`"grouped"`, in the order of the series), or on top of one another (`"stacked"`). A stack builds up from 0 with the positive values and down from 0 with the negative ones. |
 | `:bar-width` | `0.8` | The share of the room between neighboring X values that the bars at one X take, together |
-| `:line-width` | `1.5` | Lines' width, in points |
+| `:line-width` | `1.8` | Lines' width, in points |
 | `:symbol-size` | `6` | Symbols' size, in points |
 | `:grid` | `#t` | Faint grid lines |
 | `:horizontal` | `#f` | `#t` turns the chart on its side. The X values go down the side, the first at the top, and the Y values go across. Bars go across, which leaves room for many bars and long category names. |

@@ -93,6 +93,10 @@ CITY_COAST_KM = 15              # a city this near a place on the map is on it: 
 CITY_DOT_SIZE = 3               # points
 CITY_FONT_SIZE = 8              # points
 CITY_LABEL_GAP = 3              # points from the dot to the name
+NAME_FONT_SIZE = 7              # points: a place's name (:names)
+PARENT_NAME_FONT_SIZE = 11      # points: a country's or province's name (:parent-names)
+BORDER_WIDTH = 0.8              # points: the darker outlines of :borders, and of a county map's states
+PARENT_BORDER_WIDTH = 1.6       # points: the darker outlines of world-shapes' countries and provinces
 
 # The kinds of place, with the names they can be asked for by.
 LEVEL_NAMES = {"nation": "nation", "state": "state", "county": "county", "tract": "tract",
@@ -142,12 +146,15 @@ class Shape:
 
 
 class WorldShape(Shape):
-    """The outline of a place from world-shapes, with its country (Natural Earth's code) and continent."""
+    """The outline of a place from world-shapes, with its country (Natural Earth's code), continent, and name, and
+    the places of the level above that a map of it outlines: its country, or its country's states or provinces."""
 
-    def __init__(self, rings, country, continent):
+    def __init__(self, rings, country, continent, name="", parents=()):
         Shape.__init__(self, rings)
         self.country = country
         self.continent = continent
+        self.name = name
+        self.parents = list(parents)
 
 
 class LineShape(Shape):
@@ -776,39 +783,122 @@ def map_lines(options, shapes, on_map, project, who):
             for (kind, part), segments in groups.items()]
 
 
-def draw_cities(fig, ax, cities):
+# ---------------------------------------------------------------------------
+# Writing names on a map
+# ---------------------------------------------------------------------------
+
+def parent_places(shapes):
+    """The places of the level above the drawn ones (world-shapes' countries or provinces), each once."""
+    found = {}
+    for shape in shapes:
+        if isinstance(shape, WorldShape):
+            for parent in shape.parents:
+                found[id(parent)] = parent
+    return list(found.values())
+
+
+def names_by_area(named_rings):
+    """(x, y, name) for each (name, rings on the map), at the middle of its largest piece, the biggest place first."""
+    ordered = sorted(named_rings, key=lambda one: -max(abs(ring_area(ring)) for ring in one[1]))
+    return [(float(x), float(y), name) for name, rings in ordered if name for x, y in [center_of(rings)]]
+
+
+def map_names(option, table, drawn, on_map, who):
+    """The places' names for a map's spec, or None without :names: how many to write (None: all that fit), and
+    (x, y, name) for each drawn place, the biggest first. The names are the NAME column's, or the column's that
+    :names gives."""
+    if option is None or is_off(option):
+        return None
+    column, count = "NAME", None
+    if is_number(option) and option is not True and option >= 1:
+        count = int(option)
+    elif isinstance(option, str):
+        column = str(option)
+    elif option is not True:
+        raise LispError("%s: :names is #t, how many to write (1 or more), or the column of names to write" % who)
+    names = column_values(find_column(table_columns(table, who), column, who))
+    return {"count": count,
+            "places": names_by_area([("" if names[j] is None else str(names[j]), on_map[j]) for j in drawn])}
+
+
+def parent_name_places(option, shapes, project, who):
+    """(x, y, name) for each country or province outlined, with :parent-names."""
+    if option is None or is_off(option):
+        return []
+    parents = parent_places(shapes)
+    if not parents:
+        raise LispError("%s: :parent-names is for world-shapes' \"admin1\" and \"admin2\", which know the country "
+                        "or province each place is in" % who)
+    projected = [(parent.name, project(parent)) for parent in parents]
+    return names_by_area([(name, rings) for name, rings in projected if rings])
+
+
+class Labels:
+    """Writes names on a drawn map, keeping each off the others and on the map. Make one once the map's size is
+    settled."""
+
+    def __init__(self, fig, ax):
+        ax.apply_aspect()
+        self.ax = ax
+        self.renderer = fig.canvas.get_renderer()
+        self.pixels = fig.dpi / 72                          # pixels in a point
+        self.edge = ax.get_window_extent(self.renderer)
+        self.taken = []                                     # the boxes of the dots and names drawn, in pixels
+
+    def write(self, x, y, name, positions, size, dot=None):
+        """Write name by (x, y) at the first of positions -- (dx, dy in points, horizontal and vertical alignment)
+        -- where it covers nothing and stays on the map. dot: the box of a dot that goes with it. Returns whether
+        it was written."""
+        halo = [matplotlib.patheffects.withStroke(linewidth=2.5, foreground="white")]
+        for dx, dy, horizontal, vertical in positions:
+            label = self.ax.annotate(name, (x, y), xytext=(dx, dy), textcoords="offset points", ha=horizontal,
+                                     va=vertical, fontsize=size, parse_math=False,
+                                     path_effects=halo, zorder=5, annotation_clip=False)
+            label.set_in_layout(False)
+            box = label.get_window_extent(self.renderer)
+            inside = (self.edge.x0 <= box.x0 and box.x1 <= self.edge.x1
+                      and self.edge.y0 <= box.y0 and box.y1 <= self.edge.y1)
+            if inside and not any(box.overlaps(other) for other in self.taken):
+                self.taken.append(box)
+                if dot is not None:
+                    self.taken.append(dot)
+                return True
+            label.remove()
+        return False
+
+
+def centered_positions(size):
+    """Where a place's name can go: on its middle, or else just above or below it."""
+    return [(0, 0, "center", "center"), (0, size, "center", "center"), (0, -size, "center", "center")]
+
+
+def write_names(labels, names, count, size):
+    """Write places' names, (x, y, name) with the most important first, until count are written (None: all)."""
+    written = 0
+    for x, y, name in names:
+        if written == count:
+            break
+        written += labels.write(x, y, name, centered_positions(size), size)
+
+
+def draw_cities(labels, cities):
     """A dot and a name for each city, the biggest first, until there are as many as were asked for. A city
-    whose name would cover another's (or run off the map) is passed over. Call this once the map's size is settled."""
-    ax.apply_aspect()
-    renderer = fig.canvas.get_renderer()
-    pixels = fig.dpi / 72                               # pixels in a point
-    edge = ax.get_window_extent(renderer)
-    halo = [matplotlib.patheffects.withStroke(linewidth=2.5, foreground="white")]
+    whose name would cover another (or run off the map) is passed over."""
     # Where the name can go: right of the dot, left, above, below -- (dx, dy, horizontal and vertical alignment)
     places = [(1, 0, "left", "center"), (-1, 0, "right", "center"), (0, 1, "center", "bottom"), (0, -1, "center", "top")]
-    taken = []                                          # the boxes of the dots and names drawn, in pixels
+    positions = [(dx * CITY_LABEL_GAP, dy * CITY_LABEL_GAP, across, up) for dx, dy, across, up in places]
     drawn = 0
     for x, y, name in cities["places"]:
         if drawn == cities["count"]:
             break
-        column, row = ax.transData.transform((x, y))
-        half = CITY_DOT_SIZE * pixels / 2
+        column, row = labels.ax.transData.transform((x, y))
+        half = CITY_DOT_SIZE * labels.pixels / 2
         dot = matplotlib.transforms.Bbox([[column - half, row - half], [column + half, row + half]])
-        if any(dot.overlaps(box) for box in taken):
+        if any(dot.overlaps(box) for box in labels.taken):
             continue
-        for dx, dy, horizontal, vertical in places:
-            label = ax.annotate(name, (x, y), xytext=(dx * CITY_LABEL_GAP, dy * CITY_LABEL_GAP),
-                                textcoords="offset points", ha=horizontal, va=vertical, fontsize=CITY_FONT_SIZE,
-                                parse_math=False, path_effects=halo, zorder=5, annotation_clip=False)
-            label.set_in_layout(False)
-            box = label.get_window_extent(renderer)
-            inside = edge.x0 <= box.x0 and box.x1 <= edge.x1 and edge.y0 <= box.y0 and box.y1 <= edge.y1
-            if inside and not any(box.overlaps(other) for other in taken):
-                ax.plot(x, y, "o", color="black", markersize=CITY_DOT_SIZE, markeredgewidth=0, zorder=5)
-                taken += [dot, box]
-                drawn += 1
-                break
-            label.remove()
+        if labels.write(x, y, name, positions, CITY_FONT_SIZE, dot=dot):
+            labels.ax.plot(x, y, "o", color="black", markersize=CITY_DOT_SIZE, markeredgewidth=0, zorder=5)
+            drawn += 1
 
 
 # ---------------------------------------------------------------------------
@@ -818,7 +908,7 @@ def draw_cities(fig, ax, cities):
 MAP_OPTIONS = ["title", "data", "key", "fill", "fill-label", "colors", "log", "fill-min", "fill-max", "format",
                "symbols", "symbol-label", "symbols-on", "symbol-data", "symbol-key", "symbol-size", "symbol-color",
                "symbol", "borders", "edge-color", "edge-width", "legend", "width", "height", "cities", "lines",
-               "line-color", "line-width"]
+               "line-color", "line-width", "names", "parent-names"]
 DATA_KEYS = ["GEOID", "fips", "geoid", "zip", "zcta"]      # a data table's code column, if :key doesn't say
 LEGEND_SHARE = [1, 1 / 4, 1 / 16]                           # the symbol legend's values, of the largest
 
@@ -963,10 +1053,17 @@ def build_map_spec(shapes_table, options, who="plot-map"):
                    "layers": [layer], "largest": largest, "size": float(size),
                    "legend_values": legend_values(largest)}
 
-    borders = []
-    if options.get("borders") is not None:
-        border_shapes, _ = shapes_and_codes(options["borders"], who, ":borders")
-        borders = [rings for rings in projected_shapes(border_shapes, project) if rings]
+    # The darker outlines: :borders' places, or else the countries or provinces that world-shapes' places are in
+    border_option = options.get("borders")
+    border_width = BORDER_WIDTH
+    if border_option is None:
+        border_shapes = parent_places([shapes[j] for j in drawn])
+        border_width = PARENT_BORDER_WIDTH
+    elif is_off(border_option):
+        border_shapes = []
+    else:
+        border_shapes, _ = shapes_and_codes(border_option, who, ":borders")
+    borders = [rings for rings in projected_shapes(border_shapes, project) if rings]
 
     if extent:
         left, right, bottom, top = extent
@@ -989,7 +1086,9 @@ def build_map_spec(shapes_table, options, who="plot-map"):
             "cities": map_cities(options.get("cities"), [shapes[j] for j in drawn], [on_map[j] for j in drawn],
                                  project, who),
             "lines": map_lines(options, [shapes[j] for j in drawn], [on_map[j] for j in drawn], project, who),
-            "fill": fill, "symbols": symbols, "borders": borders, "format": value_format,
+            "names": map_names(options.get("names"), shapes_table, drawn, on_map, who),
+            "parent_names": parent_name_places(options.get("parent-names"), [shapes[j] for j in drawn], project, who),
+            "fill": fill, "symbols": symbols, "borders": borders, "border_width": border_width, "format": value_format,
             "edge_color": str(options.get("edge-color", "white" if fill else "gray")),
             "edge_width": float(options.get("edge-width", 0.3 if fill else 0.5)),
             "legend": not is_off(options.get("legend", True))}
@@ -1000,7 +1099,7 @@ def build_map_spec(shapes_table, options, who="plot-map"):
 # ---------------------------------------------------------------------------
 
 COUNTY_MAP_OPTIONS = ["area", "title", "amount-label", "symbol-size", "format", "county-lines", "legend", "width",
-                      "height", "cities", "lines", "line-color", "line-width"]
+                      "height", "cities", "lines", "line-color", "line-width", "names"]
 LIST_OPTIONS = ["color", "symbol", "key", "value"]
 AREAS = ["us", "lower-48", "states"]
 # The lists' colors and shapes, in turn, unless they say otherwise
@@ -1043,6 +1142,22 @@ def county_list(entry, number, who):
         raise LispError("%s: there's no symbol %r -- the symbols are %s" % (who, symbol, ", ".join(SYMBOLS)))
     return {"name": name, "color": str(options.get("color") or LIST_COLORS[number % len(LIST_COLORS)]),
             "symbol": symbol, "amounts": amounts}
+
+
+def county_names(option, lists, centers, resolution, who):
+    """With :names, the names of the counties that have amounts, the largest total first, as in a map's spec."""
+    if option is None or is_off(option):
+        return None
+    if option is not True and not (is_number(option) and option >= 1):
+        raise LispError("%s: :names is #t, or how many counties to name: 1 or more" % who)
+    table = census_shapes("county", Keyword(":resolution"), resolution)
+    columns = table_columns(table, who)
+    names = dict(zip((str(c) for c in column_values(find_column(columns, "GEOID", who))),
+                     (str(n) for n in column_values(find_column(columns, "NAME", who)))))
+    totals = {code: sum(one["amounts"].get(code, 0.0) for one in lists) for code in centers}
+    places = [(float(centers[code][0]), float(centers[code][1]), names[code])
+              for code in sorted(centers, key=lambda code: -totals[code]) if code in names]
+    return {"count": None if option is True else int(option), "places": places}
 
 
 def county_shapes(codes, resolution, who):
@@ -1136,7 +1251,8 @@ def build_county_map_spec(lists, options, who="plot-county-map"):
                                  [rings for rings in on_map.values() if rings], project, who),
             "lines": map_lines(options, [counties[c] for c, rings in on_map.items() if rings],
                                [rings for rings in on_map.values() if rings], project, who),
-            "fill": None, "symbols": symbols, "borders": state_rings,
+            "names": county_names(options.get("names"), lists, centers, resolution, who), "parent_names": [],
+            "fill": None, "symbols": symbols, "borders": state_rings, "border_width": BORDER_WIDTH,
             "format": value_format, "dollars": value_format is None,
             "edge_color": "white" if county_lines else PLAIN_COLOR, "edge_width": 0.4 if county_lines else 0.0,
             "legend": not is_off(options.get("legend", True))}
@@ -1207,7 +1323,7 @@ def draw(fig, ax, spec):
     if spec["borders"]:
         ax.add_collection(matplotlib.collections.PatchCollection(
             [matplotlib.patches.PathPatch(outline_path(rings)) for rings in spec["borders"]],
-            facecolor="none", edgecolor=BORDER_COLOR, linewidth=0.8))
+            facecolor="none", edgecolor=BORDER_COLOR, linewidth=spec["border_width"]))
 
     for lines in spec["lines"]:
         collection = matplotlib.collections.LineCollection(lines["segments"], colors=lines["color"],
@@ -1270,8 +1386,13 @@ def draw(fig, ax, spec):
                       ncol=min(len(list_entries), 4), frameon=False, title_fontsize="large")
     fig.tight_layout()
     fig.tight_layout()          # (again: the first only then knows the shape the map's equal aspect leaves it)
+    # Names, the most important first, since a name that would cover an earlier one is left out
+    labels = Labels(fig, ax)
+    write_names(labels, spec["parent_names"], None, PARENT_NAME_FONT_SIZE)
     if spec["cities"]:
-        draw_cities(fig, ax, spec["cities"])
+        draw_cities(labels, spec["cities"])
+    if spec["names"]:
+        write_names(labels, spec["names"]["places"], spec["names"]["count"], NAME_FONT_SIZE)
 
 
 def summary_text(spec):
@@ -1292,6 +1413,12 @@ def summary_text(spec):
             lines.append("  " + symbols["label"].split("\n", 1)[1])
     if spec["lines"]:
         lines.append("  %d stretches of lines" % sum(len(one["segments"]) for one in spec["lines"]))
+    if spec["borders"]:
+        lines.append("  %d darker outlines" % len(spec["borders"]))
+    if spec["names"]:
+        lines.append("  names for %d places" % len(spec["names"]["places"]))
+    if spec["parent_names"]:
+        lines.append("  %d names of countries or provinces" % len(spec["parent_names"]))
     cities = spec["cities"]
     if cities:
         lines.append("  up to %d city names, of %d cities on the map" % (cities["count"], len(cities["places"])))
