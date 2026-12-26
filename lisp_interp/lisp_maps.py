@@ -29,6 +29,10 @@ country has the contiguous states in the projection usually used for them
 west), and Alaska, Hawaii, and Puerto Rico each in its own, moved into the
 empty corners below; Alaska is drawn at 35% of the scale, as on most maps
 of the country. A map of anything smaller has one projection fitted to it.
+
+Either map can name the major cities on it (:cities). They come from Natural
+Earth's "populated places" file (https://www.naturalearthdata.com, in the
+public domain), which is downloaded once and kept with the boundary files.
 """
 
 import datetime
@@ -53,12 +57,24 @@ try:
     import matplotlib.colors
     import matplotlib.markers
     import matplotlib.ticker
+    import matplotlib.patheffects
+    import matplotlib.transforms
     from matplotlib import rcParams
 except ImportError:
     matplotlib = None           # (lisp_charts checks for matplotlib before anything is drawn)
 
 BOUNDARIES_URL = "https://www2.census.gov/geo/tiger/GENZ{year}/shp/{name}.zip"
 EARTH_RADIUS_KM = 6371.0
+
+# The cities that :cities names
+CITIES_NAME = "ne_10m_populated_places_simple"
+CITIES_URL = "https://naciscdn.org/naturalearth/10m/cultural/%s.zip" % CITIES_NAME
+US_CODES = {"USA", "PRI", "VIR", "GUM", "ASM", "MNP"}       # the countries whose places the Census maps
+CITY_COUNT = 25                 # how many :cities #t names
+CITY_COAST_KM = 15              # a city this near a place on the map is on it: simplified shorelines miss some ports
+CITY_DOT_SIZE = 3               # points
+CITY_FONT_SIZE = 8              # points
+CITY_LABEL_GAP = 3              # points from the dot to the name
 
 # The kinds of place, with the names they can be asked for by.
 LEVEL_NAMES = {"nation": "nation", "state": "state", "county": "county", "tract": "tract",
@@ -136,7 +152,7 @@ def dbf_value(text, kind):
     """A .dbf field's value: a number for a numeric field (None if it's
     blank), text for anything else."""
     if kind in "NF":
-        if not text:
+        if not text or text.startswith("*"):        # (stars: a number too wide for the field)
             return None
         number = float(text)
         return int(number) if number.is_integer() and "." not in text else number
@@ -218,6 +234,14 @@ def maps_directory():
             or os.path.join(os.path.expanduser("~"), ".cache", "morris_lisp", "maps"))
 
 
+def keep_file(path, data):
+    """Write a downloaded file, under another name first and then renamed, so a download cut short isn't kept."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".part", "wb") as f:
+        f.write(data)
+    os.replace(path + ".part", path)
+
+
 def boundary_file(level, state, year, resolution, who):
     """The bytes of the zipped boundary file for the level (and the state,
     for a level with a file for each state), and where it's kept. Without
@@ -248,10 +272,7 @@ def boundary_file(level, state, year, resolution, who):
                 continue
             raise
         path = os.path.join(directory, name + ".zip")
-        os.makedirs(directory, exist_ok=True)
-        with open(path + ".part", "wb") as f:    # (then renamed, so a download cut short isn't kept)
-            f.write(data)
-        os.replace(path + ".part", path)
+        keep_file(path, data)
         return data, path
     raise LispError("%s: the Census has no %s boundary file%s at resolution %s%s" % (
         who, level, " for state %s" % state if state else "", resolution,
@@ -443,12 +464,135 @@ def center_of(rings):
 
 
 # ---------------------------------------------------------------------------
+# Major cities
+# ---------------------------------------------------------------------------
+
+def us_cities(who):
+    """Natural Earth's populated places in the United States and its territories: (name, longitude, latitude),
+    the biggest first. (Their "pop_max" is mostly a metropolitan area's population, so a big city's suburbs can rank
+    high too, but their names seldom fit next to the city's.)"""
+    path = os.path.join(maps_directory(), CITIES_NAME + ".zip")
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            data = f.read()
+    else:
+        data = lisp_http.download(CITIES_URL, 0, None, who)
+        keep_file(path, data)
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise LispError("%s: %s isn't a zip file -- delete it, and it will be downloaded again" % (who, path))
+    names, rows = read_dbf(archive.read(CITIES_NAME + ".dbf"), "utf-8")
+    places = [dict(zip(names, row)) for row in rows]
+    places = [place for place in places if str(place["adm0_a3"]) in US_CODES]
+    places.sort(key=lambda place: -(place["pop_max"] or 0))
+    return [(" ".join(str(place["name"]).split()), place["longitude"], place["latitude"]) for place in places]
+
+
+def distance_to_outline(point, rings):
+    """How far a point is from the nearest edge of the rings, in the units of their points."""
+    nearest = math.inf
+    for ring in rings:
+        starts, edges = ring, np.roll(ring, -1, axis=0) - ring
+        lengths = np.sum(edges ** 2, axis=1)
+        along = np.clip(np.sum((point - starts) * edges, axis=1) / np.where(lengths > 0, lengths, 1), 0, 1)
+        nearest = min(nearest, np.sqrt(np.sum((starts + along[:, None] * edges - point) ** 2, axis=1)).min())
+    return nearest
+
+
+def is_on_map(point, outlines):
+    """Whether a point is inside one of the outlines (each a place's rings and the box around them), or nearly."""
+    for rings, (low, high) in outlines:
+        if np.any(point < low - CITY_COAST_KM) or np.any(point > high + CITY_COAST_KM):
+            continue
+        # (inside: an odd number of the rings around it, so a hole is outside)
+        inside = sum(matplotlib.path.Path(ring).contains_point(point) for ring in rings) % 2 == 1
+        if inside or distance_to_outline(point, rings) <= CITY_COAST_KM:
+            return True
+    return False
+
+
+def map_cities(option, shapes, on_map, project, who):
+    """The cities for a map's spec, or None without :cities: how many to name, and every city that is on one of
+    the drawn places, as (x, y, name), the biggest first. shapes are the drawn places' outlines, and
+    on_map the same outlines on the map."""
+    if option is None or is_off(option):
+        return None
+    if option is True:
+        count = CITY_COUNT
+    elif is_number(option) and option >= 1:
+        count = int(option)
+    else:
+        raise LispError("%s: :cities is #t, or how many to name: 1 or more" % who)
+
+    def outline(rings):
+        points = np.vstack(rings)
+        return rings, (points.min(axis=0), points.max(axis=0))
+    # On a map with insets, a city is looked for only in its own part: a Mexican city could otherwise land in
+    # the Hawaii inset, which is drawn where Mexico would be
+    regions = [place_region(shape) for shape in shapes]
+    inset = "contiguous" in regions and set(regions) & set(INSETS)
+    outlines = {}
+    for region, rings in zip(regions, on_map):
+        outlines.setdefault(region if inset else None, []).append(outline(rings))
+
+    cities = []
+    leaders = {}                        # on a map with insets, the biggest city of each inset
+    for name, lon, lat in us_cities(who):
+        shape = Shape([np.array([[lon, lat]])])
+        rings = project(shape)
+        region = place_region(shape) if inset else None
+        if rings and is_on_map(rings[0][0], outlines.get(region, [])):
+            cities.append((float(rings[0][0][0]), float(rings[0][0][1]), name))
+            if region in INSETS:
+                leaders.setdefault(region, cities[-1])
+    # (those are named first: otherwise Alaska's and Hawaii's cities would be too small to be among the first)
+    first = list(leaders.values())
+    return {"count": count, "places": first + [city for city in cities if city not in first]}
+
+
+def draw_cities(fig, ax, cities):
+    """A dot and a name for each city, the biggest first, until there are as many as were asked for. A city
+    whose name would cover another's (or run off the map) is passed over. Call this once the map's size is settled."""
+    ax.apply_aspect()
+    renderer = fig.canvas.get_renderer()
+    pixels = fig.dpi / 72                               # pixels in a point
+    edge = ax.get_window_extent(renderer)
+    halo = [matplotlib.patheffects.withStroke(linewidth=2.5, foreground="white")]
+    # Where the name can go: right of the dot, left, above, below -- (dx, dy, horizontal and vertical alignment)
+    places = [(1, 0, "left", "center"), (-1, 0, "right", "center"), (0, 1, "center", "bottom"), (0, -1, "center", "top")]
+    taken = []                                          # the boxes of the dots and names drawn, in pixels
+    drawn = 0
+    for x, y, name in cities["places"]:
+        if drawn == cities["count"]:
+            break
+        column, row = ax.transData.transform((x, y))
+        half = CITY_DOT_SIZE * pixels / 2
+        dot = matplotlib.transforms.Bbox([[column - half, row - half], [column + half, row + half]])
+        if any(dot.overlaps(box) for box in taken):
+            continue
+        for dx, dy, horizontal, vertical in places:
+            label = ax.annotate(name, (x, y), xytext=(dx * CITY_LABEL_GAP, dy * CITY_LABEL_GAP),
+                                textcoords="offset points", ha=horizontal, va=vertical, fontsize=CITY_FONT_SIZE,
+                                parse_math=False, path_effects=halo, zorder=5, annotation_clip=False)
+            label.set_in_layout(False)
+            box = label.get_window_extent(renderer)
+            inside = edge.x0 <= box.x0 and box.x1 <= edge.x1 and edge.y0 <= box.y0 and box.y1 <= edge.y1
+            if inside and not any(box.overlaps(other) for other in taken):
+                ax.plot(x, y, "o", color="black", markersize=CITY_DOT_SIZE, markeredgewidth=0, zorder=5)
+                taken += [dot, box]
+                drawn += 1
+                break
+            label.remove()
+
+
+# ---------------------------------------------------------------------------
 # Building a map's spec
 # ---------------------------------------------------------------------------
 
 MAP_OPTIONS = ["title", "data", "key", "fill", "fill-label", "colors", "log", "fill-min", "fill-max", "format",
                "symbols", "symbol-label", "symbols-on", "symbol-data", "symbol-key", "symbol-size", "symbol-color",
-               "symbol", "borders", "edge-color", "edge-width", "legend", "width", "height"]
+               "symbol", "borders", "edge-color", "edge-width", "legend", "width", "height", "cities"]
 DATA_KEYS = ["GEOID", "fips", "geoid", "zip", "zcta"]      # a data table's code column, if :key doesn't say
 LEGEND_SHARE = [1, 1 / 4, 1 / 16]                           # the symbol legend's values, of the largest
 
@@ -608,6 +752,8 @@ def build_map_spec(shapes_table, options, who="plot-map"):
             "width": width, "height": float(height),
             "extent": (left - margin, right + margin, bottom - margin, top + margin),
             "places": [{"rings": on_map[j]} for j in drawn],
+            "cities": map_cities(options.get("cities"), [shapes[j] for j in drawn], [on_map[j] for j in drawn],
+                                 project, who),
             "fill": fill, "symbols": symbols, "borders": borders, "format": value_format,
             "edge_color": str(options.get("edge-color", "white" if fill else "gray")),
             "edge_width": float(options.get("edge-width", 0.3 if fill else 0.5)),
@@ -619,7 +765,7 @@ def build_map_spec(shapes_table, options, who="plot-map"):
 # ---------------------------------------------------------------------------
 
 COUNTY_MAP_OPTIONS = ["area", "title", "amount-label", "symbol-size", "format", "county-lines", "legend", "width",
-                      "height"]
+                      "height", "cities"]
 LIST_OPTIONS = ["color", "symbol", "key", "value"]
 AREAS = ["us", "lower-48", "states"]
 # The lists' colors and shapes, in turn, unless they say otherwise
@@ -751,6 +897,8 @@ def build_county_map_spec(lists, options, who="plot-county-map"):
     return {"kind": "map", "title": str(options.get("title", "")), "width": width, "height": float(height),
             "extent": (left - margin, right + margin, bottom - margin, top + margin),
             "places": [{"rings": rings} for rings in on_map.values() if rings],
+            "cities": map_cities(options.get("cities"), [counties[c] for c, rings in on_map.items() if rings],
+                                 [rings for rings in on_map.values() if rings], project, who),
             "fill": None, "symbols": symbols, "borders": state_rings,
             "format": value_format, "dollars": value_format is None,
             "edge_color": "white" if county_lines else PLAIN_COLOR, "edge_width": 0.4 if county_lines else 0.0,
@@ -879,6 +1027,8 @@ def draw(fig, ax, spec):
                       ncol=min(len(list_entries), 4), frameon=False, title_fontsize="large")
     fig.tight_layout()
     fig.tight_layout()          # (again: the first only then knows the shape the map's equal aspect leaves it)
+    if spec["cities"]:
+        draw_cities(fig, ax, spec["cities"])
 
 
 def summary_text(spec):
@@ -897,6 +1047,9 @@ def summary_text(spec):
                                                           value_text(sum(p[2] for p in layer["points"]), spec)))
         if "\n" in symbols["label"]:
             lines.append("  " + symbols["label"].split("\n", 1)[1])
+    cities = spec["cities"]
+    if cities:
+        lines.append("  up to %d city names, of %d cities on the map" % (cities["count"], len(cities["places"])))
     return "\n".join(lines) + "\n"
 
 

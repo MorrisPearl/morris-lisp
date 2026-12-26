@@ -57,7 +57,7 @@
 (define key-deposits (fdic-county-deposits creds "KeyCorp"))
 (display-table (table-head mt-deposits 5) '(("deposits" ",")))
 (plot-county-map (list (list "M&T" mt-deposits) (list "KeyCorp" key-deposits))
-                 :area "states" :title "Deposits by county")
+                 :area "states" :cities #t :title "Deposits by county")
 
 ; --- 6. Census tracts -----------------------------------------------------------------------
 ; Manhattan's census tracts -- neighborhoods of about 4,000 people -- by

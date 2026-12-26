@@ -1,6 +1,8 @@
 """Charts and maps: plot-chart, plot-histogram, plot-panels, and plot-map.
 support.py says how to run them."""
 
+import zipfile
+
 from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
 
 
@@ -584,6 +586,39 @@ class TestMaps(LispTestCase):
         self.assertAlmostEqual(self.lisp_maps.area_correction("circle"), 1.0)
         self.assertAlmostEqual(self.lisp_maps.area_correction("square"), math.pi / 4, places=2)
         self.assertEqual(self.lisp_maps.area_correction("plus"), 1.0)
+
+    def test_major_cities(self):
+        fields = [("name", "C", 20), ("adm0_a3", "C", 3), ("pop_max", "N", 10), ("latitude", "N", 10),
+                  ("longitude", "N", 10)]
+        places = [("Bigton", "USA", 900, 42.2, -74.0),          # in Albany county
+                  ("Lake City", "USA", 700, 43.0, -74.0),       # in the lake in it
+                  ("Coast  City", "USA", 500, 42.5, -71.95),    # just off Bronx county's shore
+                  ("Lakeside", "USA", 100, 37.5, -119.5),       # in Alameda county
+                  ("Nowhere", "USA", 800, 30.0, -90.0),         # on none of the counties
+                  ("Abroad", "CAN", 950, 43.0, -74.0)]
+        records = [([], list(place)) for place in places]
+        with zipfile.ZipFile(io.BytesIO(shapefile_zip(records, fields))) as made:
+            dbf = made.read("cb_test.dbf")
+        with zipfile.ZipFile(os.path.join(self.kept, self.lisp_maps.CITIES_NAME + ".zip"), "w") as kept:
+            kept.writestr(self.lisp_maps.CITIES_NAME + ".dbf", dbf)
+        self.run_lisp('(define c (census-shapes "county")) (plot-map c)')
+        self.assertIsNone(self.specs[-1]["cities"])
+        self.run_lisp("(plot-map c :cities #t)")
+        cities = self.specs[-1]["cities"]
+        self.assertEqual(cities["count"], self.lisp_maps.CITY_COUNT)
+        self.assertEqual([name for _, _, name in cities["places"]], ["Bigton", "Coast City", "Lakeside"])
+        self.run_lisp('(plot-map (census-shapes "county" :state "NY") :cities 1)')
+        spec = self.specs[-1]
+        self.assertEqual([name for _, _, name in spec["cities"]["places"]], ["Bigton", "Coast City"])
+        self.assertIn("up to 1 city names, of 2 cities", self.lisp_maps.summary_text(spec))
+        self.assertLispError('(plot-map c :cities "yes")', ":cities is #t, or how many")
+        if not lisp_charts.MATPLOTLIB_AVAILABLE:
+            return
+        fig = lisp_charts.Figure()
+        lisp_charts.FigureCanvasAgg(fig)
+        ax = fig.add_subplot(111)
+        lisp_charts.draw_chart_on_axes(fig, ax, spec)
+        self.assertEqual([label.get_text() for label in ax.texts], ["Bigton"])        # only one asked for
 
     def test_where_a_symbol_goes(self):
         big, small = np.array(square(0, 0, 10), dtype=float), np.array(square(20, 0, 1), dtype=float)

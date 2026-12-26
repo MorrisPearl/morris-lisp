@@ -563,7 +563,7 @@ This puts Census and BEA numbers for New York's counties side by side:
 projection. Places can be colored by one value, and a symbol drawn on
 each can be sized by another, matched to the places by these codes. This
 map colors every county by its per capita income (BEA), with the states'
-borders drawn over it:
+borders drawn over it (add `:cities #t` to name the major cities):
 
 ```lisp
 (define income (bea-regional creds "CAINC1" 3 "COUNTY" :start-year 2024 :end-year 2024))

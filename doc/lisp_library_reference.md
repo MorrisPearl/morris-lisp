@@ -1641,6 +1641,22 @@ A map of the whole country is drawn the usual way:
 A map of anything smaller, such as one state or one county's tracts, has
 a projection fitted to it.
 
+**Major cities.** Both `plot-map` and `plot-county-map` name cities with
+`:cities #t` (25 names at most) or `:cities n` (at most *n*).
+
+- The biggest cities on the map are named first. Only cities in the places
+  drawn are named: a map of New York and New Jersey doesn't name
+  Philadelphia.
+- A city whose name would cover another's is passed over, so ask for more
+  names on a bigger map (`:width`), or fewer to keep it clear.
+- On a map of the whole country, Alaska, Hawaii, and Puerto Rico each have
+  their biggest city named.
+- The cities come from [Natural Earth](https://www.naturalearthdata.com)'s
+  "populated places" file (public domain), which is downloaded once and kept
+  with the boundary files. Its populations are mostly of metropolitan areas,
+  and a few are odd (Irvine, California, has 3 million), which changes the
+  order in which cities are tried.
+
 #### `(census-shapes level [:state s :year y :resolution r])`
 The places of one kind, as a table: a row for each place, with its codes
 and names as the Census gives them, and its outline in the `shape`
@@ -1710,6 +1726,7 @@ up, and an amount of 0 or less has no symbol.
 | `:amount-label` | What the amounts are, for the legend (default `"deposits"`) |
 | `:format` | How the legend writes amounts, as for `plot-map`. By default they are dollars: `$2.5 billion`. |
 | `:county-lines` | `#f` to leave out the counties' outlines, and show only the states' |
+| `:cities` | `#t` or how many: name the major cities (see above) |
 | `:width`, `:height`, `:legend` | As for `plot-map` (the default width is 11 inches) |
 
 Amounts in counties that aren't on the map (Alaska's on a map of the lower 48, or Guam's on any) are totaled in a note
@@ -1721,7 +1738,7 @@ amounts that still use the old counties are put where those counties were.
 (define key (fdic-county-deposits creds "KeyCorp"))
 (plot-county-map (list (list "M&T" mt) (list "KeyCorp" key :color "red"))
                  :area "states" :title "Deposits by county")
-(plot-county-map (list (list "M&T" mt) (list "KeyCorp" key)) :area "lower-48")
+(plot-county-map (list (list "M&T" mt) (list "KeyCorp" key)) :area "lower-48" :cities #t)
 ```
 
 #### `(plot-map shapes [options])`
@@ -1768,6 +1785,7 @@ such as a column `table-join` added, or `ALAND`.
 | `:borders` | Another table from `census-shapes` whose outlines are drawn on top, such as the states' over a map of counties |
 | `:edge-color`, `:edge-width` | The places' outlines (default white and thin when colored, gray otherwise) |
 | `:title`, `:legend` | The title, and `#f` for no legends |
+| `:cities` | `#t` or how many: name the major cities (see above) |
 | `:width`, `:height` | The map's size in inches. The default is 8 wide, and as tall as the map needs. |
 
 The color bar is beside the map. The symbols' sizes (three round values),
