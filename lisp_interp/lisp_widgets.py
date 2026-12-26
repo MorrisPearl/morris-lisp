@@ -19,6 +19,7 @@ import base64
 import contextlib
 import datetime
 import difflib
+import html
 
 import numpy as np
 
@@ -30,6 +31,7 @@ from lisp_core import (
 from lisp_tables import column_values, drawing_part_of, make_table_value, table_columns
 
 SLIDER_PRELOAD_LIMIT = 50      # column-slider draws every value ahead of time when there are no more than this
+SLIDER_WIDTH = "400px"         # column-slider's
 GRID_ROWS_SHOWN = 15           # a grid is this many rows tall at most (it scrolls), unless it is given a :layout
 GRID_CHARACTER_WIDTH = 8       # pixels that a character of the text of a grid takes (a little more than it does)
 GRID_COLUMN_PADDING = 24       # pixels of room around the widest text of a column
@@ -363,6 +365,11 @@ def slider_label(value):
     return str(value)
 
 
+def current_value_html(description, label):
+    """What is written above a slider: what it is of, and the value it is at."""
+    return "%s: <b>%s</b>" % (html.escape(description), html.escape(label))
+
+
 def rows_with_value(table, column, value, who):
     """The rows of the table whose column is value, as a table."""
     columns = table_columns(table, who)
@@ -393,7 +400,8 @@ def drawn_outputs(draw, table, rows, value):
 
 def column_slider(table, column, draw, *options):
     """(column-slider table column draw [:value v :description s :preload #f]) -- a slider over the distinct values of
-    the table's column, in order, and below it what (draw rows value) shows for the rows that have the value the slider
+    the table's column, in order -- the lowest at its left end and the highest at its right, with the value it is at
+    above it -- and below it what (draw rows value) shows for the rows that have the value the slider
     is at. draw is a function of those rows (a table) and the value; it can plot, display, and print. Every value is
     drawn when the slider is made, so that the picture follows the slider as it is dragged; with :preload #f (the
     default for more than 50 values) each is drawn the first time the slider comes to it. :value is where it starts (the first value,
@@ -430,14 +438,21 @@ def column_slider(table, column, draw, *options):
             outputs_at(place)
     out.outputs = outputs_at(start)
 
+    # the lowest value, the slider, and the highest value in a row, and above it the column's name and the value it is at
     slider = widgets.SelectionSlider(options=[(label, place) for place, label in enumerate(labels)], value=start,
-                                     description=str(options.get("description", name)), continuous_update=True)
+                                     readout=False, continuous_update=True,
+                                     layout=widgets.Layout(width=SLIDER_WIDTH))
+    description = str(options.get("description", name))
+    current = widgets.HTML(value=current_value_html(description, labels[start]))
+    row = widgets.HBox([widgets.Label(labels[0]), slider, widgets.Label(labels[-1])])
+    above = widgets.VBox([current, row], layout=widgets.Layout(align_items="center", width="max-content"))
 
     def show(change):
+        current.value = current_value_html(description, labels[change["new"]])
         out.outputs = outputs_at(change["new"])
 
     slider.observe(show, names="value")
-    return widgets.VBox([slider, out])
+    return widgets.VBox([above, out])
 
 
 # ---------------------------------------------------------------------------

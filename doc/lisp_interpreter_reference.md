@@ -5885,7 +5885,8 @@ notebook doesn't see it; it is for a function that is given the widget to find w
 
 #### A slider over a column: `column-slider`
 `(column-slider table column draw [:value v] [:description s] [:preload #f])` makes a slider over the distinct values of
-the table's `column`, in order (numbers, dates, or text; missing values are left out). Below it is what `(draw rows value)`
+the table's `column`, in order (numbers, dates, or text; missing values are left out): the lowest at the left end, the
+highest at the right, and above it the column's name (or `:description`) and the value it is at. Below it is what `(draw rows value)`
 shows for the rows that have the value the slider is at: `draw` gets those rows, as a table, and the value, and can plot,
 display, and print. The slider starts at the first value, or at `:value`.
 

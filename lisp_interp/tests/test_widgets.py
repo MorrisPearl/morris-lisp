@@ -39,29 +39,38 @@ class TestColumnSlider(LispTestCase):
         # (display prints, as it does in a notebook, so that the slider catches it)
         self.env = lisp_builtins.make_global_env(output=lambda text: print(text, end=""))
 
+    def parts(self, box):
+        """A column slider's (current value, lowest value's label, slider, highest value's label)."""
+        current, row = box.children[0].children
+        lowest, slider, highest = row.children
+        return current, lowest, slider, highest
+
     def shown(self, box):
         return "".join(output.get("text", "") for output in box.children[1].outputs)
 
     def test_the_slider_has_the_values_in_order_and_shows_the_rows_of_the_one_it_is_at(self):
         self.run_lisp(self.TABLE + '(define (draw rows year) (display (list year (table-column rows "v"))))')
         box = self.run_lisp('(column-slider t "year" draw)')
-        slider = box.children[0]
+        current, lowest, slider, highest = self.parts(box)
+        self.assertEqual((lowest.value, highest.value, current.value), ("2019", "2021", "year: <b>2019</b>"))
+        self.assertFalse(slider.readout)
         self.assertEqual([label for label, _ in slider.options], ["2019", "2020", "2021"])
-        self.assertEqual((slider.value, slider.description), (0, "year"))        # starts at the first
+        self.assertEqual(slider.value, 0)                                        # starts at the first
         self.assertEqual(self.shown(box), "(2019 #(2))")
         slider.value = 2
         self.assertEqual(self.shown(box), "(2021 #(1 3))")
+        self.assertEqual(current.value, "year: <b>2021</b>")
 
     def test_each_value_is_drawn_once_ahead_of_time_or_when_first_wanted(self):
         self.run_lisp(self.TABLE + '(define drawn 0) (define (draw rows year) (set! drawn (+ drawn 1)))')
         box = self.run_lisp('(column-slider t "year" draw)')
-        box.children[0].value = 2
+        self.parts(box)[2].value = 2
         self.assertShows("drawn", "3")
         self.run_lisp('(set! drawn 0)')
         box = self.run_lisp('(column-slider t "year" draw :preload #f :value 2020)')
         self.assertShows("drawn", "1")
-        box.children[0].value = 0
-        box.children[0].value = 1
+        self.parts(box)[2].value = 0
+        self.parts(box)[2].value = 1
         self.assertShows("drawn", "2")
 
     def test_an_error_in_draw_is_shown_and_mistakes_are_reported(self):
@@ -729,7 +738,7 @@ class TestWidgetsInAKernel(unittest.TestCase):
         self.frontend.run('(define t (make-table "n" #(1 2) "v" #(1 2)))'
                           '(define s (column-slider t "n" (lambda (rows n) (display-html (format "<b>{}</b>" n)))))')
         for place, expected in ((1, "<b>2</b>"), (0, "<b>1</b>")):      # (it starts at place 0)
-            self.frontend.run('(widget-set! (car (widget-get s "children")) "value" %d)' % place)
+            self.frontend.run('(widget-set! (cadr (widget-get (cadr (widget-get (car (widget-get s "children")) "children")) "children")) "value" %d)' % place)
             found = self.frontend.run('(widget-get (cadr (widget-get s "children")) "outputs")')
             self.assertIn(expected, "".join(found.results))
 

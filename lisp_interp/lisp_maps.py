@@ -445,7 +445,7 @@ NATIONAL_PROJECTIONS = {"contiguous": (-96.0, 37.5, 29.5, 45.5, 1.0),
                         "puerto rico": (-66.5, 18.0, 17.0, 19.0, 1.0)}
 INSETS = {"alaska": ((-152.0, 63.5), (0.12, 0.10)),      # (a point in it, where that point goes)
           "hawaii": ((-157.5, 20.5), (0.30, 0.05)),
-          "puerto rico": ((-66.4, 18.2), (0.85, 0.02))}
+          "puerto rico": ((-66.4, 18.2), (0.95, 0.02))}           # (east of Florida's tip, clear of it)
 
 
 def ring_area(ring):
