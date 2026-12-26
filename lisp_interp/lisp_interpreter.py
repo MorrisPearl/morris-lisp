@@ -79,6 +79,8 @@ HOW THE CODE IS ORGANIZED
     lisp_census.py        census-get, census-profile, ... (demographic and economic data from the Census)
     lisp_bls.py           bls-series, bls-local-area, ... (prices, jobs, and pay from the BLS)
     lisp_bea.py           bea-series, bea-nipa, bea-regional, ... (national and regional accounts from the BEA)
+    lisp_worldbank.py     worldbank-data, worldbank-series, worldbank-search, ... (the World Bank's DataBank)
+    lisp_imf.py           imf-data, imf-series, imf-indicators, imf-countries (the IMF's DataMapper)
     lisp_tastytrade.py    tastytrade-*                     (downloads from tastytrade)
     lisp_futures.py       futures-curve-fit, futures-leg-carry (a futures curve's rich, cheap, and carry)
     lisp_google.py        google-*  (send tables to a new Google spreadsheet)

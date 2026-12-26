@@ -52,6 +52,7 @@ that use all this are described in
   - [The rest of the world](#the-rest-of-the-world)
   - [BLS data](#bls-data)
   - [BEA data](#bea-data)
+  - [World Bank and IMF data](#world-bank-and-imf-data)
   - [SQLite](#sqlite)
   - [tastytrade (real broker data)](#tastytrade-real-broker-data)
   - [Schwab (your accounts)](#schwab-your-accounts)
@@ -2187,6 +2188,70 @@ What there is to ask for:
 - a stacked bar chart of what made GDP grow;
 - core PCE inflation and the saving rate, in panels;
 - the 15 states with the highest per capita income.
+
+### World Bank and IMF data
+
+(In `lisp_worldbank.py` and `lisp_imf.py`.) Statistics for the countries of the world, as tables. Neither needs a key.
+
+- The **World Bank**'s [Indicators API](https://api.worldbank.org) serves the databases of its
+  [DataBank](https://databank.worldbank.org): the World Development Indicators (about 1,500 statistics on some 200
+  countries, many from 1960) and about 70 other databases.
+- The **IMF**'s [DataMapper](https://www.imf.org/external/datamapper) has about 130 statistics, among them the World
+  Economic Outlook's, which include **forecasts** about five years ahead. A table doesn't mark which years are
+  forecasts, and even the latest past years are often estimates.
+
+Both give yearly numbers, and identify a country by its three-letter code, which is also the `GEOID` of
+[`world-shapes`](#the-rest-of-the-world), so a table of data goes straight onto a map with `:data d :key "country"`.
+A few codes differ: Kosovo is `XKX` at the World Bank, `UVK` at the IMF, and `KOS` on the maps.
+
+```lisp
+(worldbank-search "life expectancy")                            ; find a statistic's code
+(define life (worldbank-data "SP.DYN.LE00.IN" :start-year 2018 :latest #t))
+(plot-map (world-shapes "admin0") :data life :key "country" :fill "value")
+(worldbank-series "NY.GDP.MKTP.KD.ZG" '("USA" "IND") :start-year 2000)   ; to chart
+
+(imf-indicators "inflation")
+(imf-data "PCPIPCH" :countries '("WEOWORLD" "ADVEC" "KEN") :start-year 2024)
+(imf-series "GGXWDG_NGDP" '("USA" "JPN"))                       ; government debt, percent of GDP
+```
+
+Data is kept for 12 hours, and the lists of countries and indicators for 30 days; `:cache-hours 0` downloads again.
+
+#### `(worldbank-data indicator [:countries c :start-year y :end-year y :latest #t :aggregates #t :source s])`
+A row for each country: `country`, `name`, and a column for each year (`"2024"`), with NaN where there is no value.
+
+| Option | What it does |
+|---|---|
+| `:countries` | A code (`"KEN"` or `"KE"`) or a list of them. The default is every country. |
+| `:start-year`, `:end-year` | The years. The default is the last 10. |
+| `:latest` | `#t`: instead of the years, columns `value` and `year`, each country's newest value in them |
+| `:aggregates` | `#t` to include the World Bank's groups of countries, such as the World (`WLD`) and the euro area |
+| `:source` | Another database than the World Development Indicators, by its number from `worldbank-sources` |
+
+#### `(worldbank-series indicator countries [:start-year y :end-year y :source s])`
+The same, turned around: a `year` column and a column for each country, named by its code.
+
+#### `(worldbank-search words [:source s])`
+The indicators whose names have all the words in them: `code`, `name`, `source`. It searches the World Development
+Indicators; `:source "all"` searches every database (a 15 MB download).
+
+#### `(worldbank-countries [:aggregates #t])` and `(worldbank-sources)`
+The countries (`country`, `name`, `region`, `income`, `capital`, `longitude`, `latitude`), and the databases
+(`source`, `name`, `updated`).
+
+#### `(imf-data indicator [:countries c :start-year y :end-year y :aggregates #t])`
+A row for each country: `country`, `name`, and a column for each year. The default is the last 10 years and all the
+forecasts. `:countries` may include the IMF's regions and groups (`"WEOWORLD"`, `"ADVEC"`, `"AFQ"`); `:aggregates #t`
+includes them all.
+
+#### `(imf-series indicator countries [:start-year y :end-year y])`
+A `year` column and a column for each country (or region or group).
+
+#### `(imf-indicators [words])` and `(imf-countries [:aggregates #t])`
+The statistics (`code`, `name`, `unit`, `dataset`, `source`), and the countries (`country`, `name`, `kind`).
+
+`examples/world_data_example.lsp` charts growth and debt for a few countries, and maps GDP per person and forecast
+inflation.
 
 ### SQLite
 

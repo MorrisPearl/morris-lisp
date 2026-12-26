@@ -125,6 +125,8 @@ one.
 | How consumers feel | `(fred-table creds "UMCSENT")` | University of Michigan, via FRED |
 | Corporate profits, all companies together | `(bea-series creds "corporate-profits")` | BEA |
 | GDP of each state | `(bea-regional creds "SAGDP1" 3 "STATE")` (line 1 is real GDP) | BEA |
+| Any country's GDP per person | `(worldbank-data "NY.GDP.PCAP.CD")` | World Bank |
+| The outlook for each country's growth | `(imf-data "NGDP_RPCH")`, with forecasts | IMF |
 
 ### Prices and inflation
 
@@ -295,6 +297,13 @@ It publishes:
 
 Its numbers are in numbered tables; `bea-parameter-values` finds them.
 Functions: `bea-series`, `bea-nipa`, `bea-regional`, `bea-get`.
+
+**The World Bank and the International Monetary Fund (IMF)**, international
+agencies, publish statistics for nearly every country, mostly yearly. The
+World Bank's are wide: people, health, schooling, the economy, the
+environment. The IMF's are about economies and government finances, and its
+World Economic Outlook forecasts about five years ahead. Neither needs a key.
+Functions: `worldbank-search`, `worldbank-data`, `imf-indicators`, `imf-data`.
 
 **Census Bureau**, also part of the Department of Commerce. It counts and
 describes people, households, and homes in every place, down to
@@ -590,6 +599,8 @@ borders drawn over it (add `:cities #t` to name the major cities):
 | `census-get`, `census-variables`, `census-geographies`, `census-datasets` | Any Census dataset | Census | [Census data](lisp_library_reference.md#census-data) |
 | `census-shapes`, `plot-map`, `plot-county-map` | Outlines of places, and maps of them; amounts by county | Census | [Maps](lisp_library_reference.md#maps) |
 | `world-shapes`, `world-lines` | Countries, provinces, and districts anywhere; roads, railroads, rivers | Natural Earth, geoBoundaries | [Maps](lisp_library_reference.md#maps) |
+| `worldbank-data`, `worldbank-series`, `worldbank-search`, `worldbank-countries`, `worldbank-sources` | Statistics for every country, by year | World Bank | [World Bank and IMF data](lisp_library_reference.md#world-bank-and-imf-data) |
+| `imf-data`, `imf-series`, `imf-indicators`, `imf-countries` | Countries' economies and government finances, with forecasts | IMF | [World Bank and IMF data](lisp_library_reference.md#world-bank-and-imf-data) |
 | `fred-table` | Any FRED series, by date | FRED | [FRED](lisp_library_reference.md#fred-federal-reserve-bank-of-st-louis-data) |
 | `http-get-json`, `http-get-csv`, `http-get-text` | Anything at a web address | any website | [Downloading data from the web](lisp_library_reference.md#downloading-data-from-the-web) |
 | `sec-income-statement`, `sec-balance-sheet`, `sec-cash-flow-statement`, `sec-financials`, `sec-values`, `sec-facts`, `sec-concepts`, `sec-company` | Companies' financial statements | SEC | [SEC financial statements](lisp_library_reference.md#sec-financial-statements) |

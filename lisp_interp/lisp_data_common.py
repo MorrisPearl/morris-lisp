@@ -151,3 +151,30 @@ def records_table(records, columns=None):
             return LispString(json.dumps(value))
         return value
     return make_table_value([(name, column_vector([lisp_value(r.get(name)) for r in records])) for name in columns])
+
+
+def countries_table(values, names, codes, latest=False):
+    """A row for each country: its code, its name, and a column for each year, with NaN where there's no value.
+    values is {code: {year: number}}, names {code: name}, and codes the order of the rows. With latest, the
+    columns are instead each country's newest value and the year it is for."""
+    columns = [("country", column_vector([LispString(code) for code in codes])),
+               ("name", column_vector([LispString(names.get(code, code)) for code in codes]))]
+    if latest:
+        newest = [max(values[code]) for code in codes]
+        columns.append(("value", column_vector([values[code][year] for code, year in zip(codes, newest)])))
+        columns.append(("year", column_vector(newest)))
+    else:
+        for year in sorted({year for code in codes for year in values[code]}):
+            columns.append((str(year), column_vector([values[code].get(year, math.nan) for code in codes])))
+    return make_table_value(columns)
+
+
+def years_table(values, codes):
+    """A row for each year, oldest first: a year column, and a column for each country (named by its code), with
+    NaN where it has no value. values is {code: {year: number}}."""
+    years = sorted({year for code in codes for year in values[code]})
+    columns = [("year", column_vector(years))]
+    for code in codes:
+        columns.append((code, column_vector([values[code].get(year, math.nan) for year in years])))
+    return make_table_value(columns)
+
