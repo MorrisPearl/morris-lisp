@@ -50,6 +50,7 @@ that use all this are described in
   - [Census data](#census-data)
   - [Maps](#maps)
   - [The rest of the world](#the-rest-of-the-world)
+  - [Population and economic statistics on maps](#population-and-economic-statistics-on-maps)
   - [BLS data](#bls-data)
   - [BEA data](#bea-data)
   - [World Bank and IMF data](#world-bank-and-imf-data)
@@ -1802,7 +1803,9 @@ up, and an amount of 0 or less has no symbol.
 | `:format` | How the legend writes amounts, as for `plot-map`. By default they are dollars: `$2.5 billion`. |
 | `:county-lines` | `#f` to leave out the counties' outlines, and show only the states' |
 | `:cities` | `#t` or how many: name the major cities (see above) |
-| `:names` | `#t` or how many: name the counties that have amounts, the largest first |
+| `:names` | `#t` or how many: name the counties that have amounts, the largest first (without lists, the biggest counties) |
+| `:states` | Which states to draw, such as `'("NY" "NJ")`, in place of `:area` |
+| `:color-by`, `:size-by`, `:creds`, `:year` | Color counties, or size symbols, by a Census statistic (see "Population and economic statistics on maps" below) |
 | `:lines`, `:line-color`, `:line-width` | Roads, railroads, or rivers, as for `plot-map` |
 | `:width`, `:height`, `:legend` | As for `plot-map` (the default width is 11 inches) |
 
@@ -1859,6 +1862,7 @@ such as a column `table-join` added, or `ALAND`.
 | `:symbol-color` | The symbols' color (default red). They're partly see-through. |
 | `:symbol` | The symbols' shape: `"circle"` (the default), `"square"`, `"triangle"`, `"diamond"`, `"star"`, ... (as for `plot-chart`) |
 | `:format` | How the legends write values: a template, such as `"${:,.0f}"` or `"{:.1%}"`, as for `plot-chart`'s `:y-format` |
+| `:color-by`, `:size-by`, `:creds`, `:year` | Color places, or size symbols, by a named Census or World Bank statistic (see "Population and economic statistics on maps" above) |
 | `:borders` | Another table from `census-shapes` whose outlines are drawn on top, such as the states' over a map of counties. `world-shapes`' `"admin1"` and `"admin2"` outline the level above by themselves; `#f` leaves that out. |
 | `:names` | `#t` to write each place's name on it (its `NAME`), a number to name only that many of the largest, or the name of another column of `shapes` to write. A name that would cover another is left out, so a bigger map shows more. |
 | `:parent-names` | `#t` to name the darker-outlined countries or provinces (`world-shapes` `"admin1"` and `"admin2"` only), in bigger letters |
@@ -1891,6 +1895,75 @@ and gray for "no data", are shown below it. Returns `'()`.
 (plot-map manhattan :data incomes :key '("state" "county" "tract") :fill "B19013_001E"
           :format "${:,.0f}" :fill-label "median household income")
 ```
+
+### Population and economic statistics on maps
+
+(In `lisp_map_measures.py`.) `plot-county-map` and `plot-map` can color places, or size a symbol on each, by a
+statistic named in the call, which they fetch themselves:
+
+- `:color-by` colors the places.
+- `:size-by` draws a symbol on each place, its area in proportion to the value.
+- For **US counties and states**, the statistics are population and demographics from the Census Bureau's American
+  Community Survey (ACS), its 5-year estimates. Give `:creds`, your credentials file.
+- For the **world's countries** (`world-shapes "admin0"`), they are economic and demographic statistics from the World
+  Bank's World Development Indicators. No key is needed.
+
+```lisp
+(plot-county-map '() :creds creds :color-by "median-household-income")            ; every county, colored
+(plot-county-map '() :creds creds :size-by "population" :area "lower-48")         ; a symbol on every county
+(plot-county-map '() :creds creds :color-by "poverty-rate" :states '("NY" "NJ"))
+(define mt (fdic-county-deposits creds "M&T Bank Corporation"))
+(plot-county-map (list (list "M&T" mt)) :creds creds :color-by "65-or-over" :area "states")
+(plot-map (census-shapes "state") :creds creds :color-by "bachelors-degree-or-higher")
+(plot-map (world-shapes "admin0") :color-by "gdp-per-capita" :log #t :size-by "population" :width 14)
+(plot-map (world-shapes "admin0" :in "Africa") :color-by "life-expectancy" :year 2022)
+```
+
+| Option | What it does |
+|---|---|
+| `:color-by`, `:size-by` | The statistic: a name below, an ACS variable (`"B19013_001E"`), or a World Bank indicator's code (`"SP.DYN.LE00.IN"`) |
+| `:creds` | The credentials file, for the Census's statistics |
+| `:year` | The ACS's year, or the World Bank's. By default the latest ACS, and each country's newest value in the last ten years. |
+
+The legend says what the numbers are and their year, and `:format`, `:colors`, `:log`, `:fill-min`, `:fill-max`,
+`:fill-label`, `:symbol-label`, `:symbol-size`, `:symbol-color`, and `:symbol` work as for `plot-map`.
+
+On a county map, the lists' symbols show their amounts, so a statistic can only color the counties there (in grays, so
+the symbols stand out, unless `:colors` says otherwise). Without lists (`'()`), use either option, or both.
+
+**For US counties and states** (percents are of the people, households, or homes the statistic is about):
+
+| Name | What it is |
+|---|---|
+| `population`, `households`, `median-age` | |
+| `population-density` | People per square mile of land |
+| `under-18`, `65-or-over` | Percent of the population |
+| `white-non-hispanic`, `black`, `asian`, `hispanic`, `foreign-born` | Percent of the population |
+| `median-household-income`, `per-capita-income` | Dollars |
+| `poverty-rate`, `unemployment-rate`, `labor-force-participation` | Percent |
+| `bachelors-degree-or-higher` | Percent of those 25 and over |
+| `median-home-value`, `median-gross-rent` | Dollars |
+| `homeownership-rate`, `vacancy-rate` | Percent |
+
+**For countries:**
+
+| Name | What it is |
+|---|---|
+| `population`, `population-growth`, `population-density`, `urban` | Density is per square kilometer |
+| `under-15`, `65-or-over` | Percent of the population |
+| `life-expectancy`, `fertility-rate`, `infant-mortality`, `literacy-rate` | |
+| `gdp`, `gdp-per-capita`, `gdp-per-capita-ppp`, `gni-per-capita` | US dollars; `ppp` adjusts for prices |
+| `gdp-growth`, `inflation`, `unemployment-rate` | Percent |
+| `poverty-rate`, `gini` | Poverty below the international line; the Gini index of inequality |
+| `government-debt`, `trade` | Percent of GDP |
+| `internet-users`, `electricity-access` | Percent of the population |
+
+Countries report at different speeds, and some not at all: `literacy-rate`, `government-debt`, `gini`, and
+`poverty-rate` leave many countries gray. `worldbank-search` finds other indicators.
+
+#### `(map-measures)`
+The names, as a table of `measure`, `places`, `source`, and `code` (the Census's variables or the World Bank's
+indicator).
 
 ### BLS data
 

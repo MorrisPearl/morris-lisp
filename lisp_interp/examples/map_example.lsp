@@ -79,3 +79,11 @@
 (plot-map (world-shapes "admin2" :in "Kenya")
           :names #t :parent-names #t :width 12 :lines "roads" :cities #t
           :title "Kenya's sub-counties and main roads")
+
+; --- 8. Statistics by name --------------------------------------------------------------------
+; :color-by colors places, and :size-by sizes a symbol on each, by a statistic the map fetches itself:
+; the Census's for counties (with :creds), the World Bank's for countries. (map-measures) lists them.
+(plot-county-map '() :creds creds :color-by "median-household-income" :title "Median household income")
+(plot-county-map '() :creds creds :size-by "population" :area "lower-48" :title "Where people live")
+(plot-map (world-shapes "admin0") :color-by "gdp-per-capita" :log #t :size-by "population" :width 14
+          :title "GDP per person, and population")

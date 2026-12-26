@@ -207,6 +207,7 @@ out, as [section 6](#6-putting-sources-together) shows.
 | To know | Ask | From |
 |---|---|---|
 | Population, age, race, education, income, and housing of any place | `(census-profile creds "state:*")` | Census |
+| The same, on a map of US counties, or GDP and life expectancy on a map of countries | `(plot-county-map '() :creds creds :color-by "median-age")` | Census, World Bank |
 | Any of the American Community Survey's 28,000 numbers | `(census-variables creds "acs/acs5" "commute")` to find one, then `census-get` | Census |
 | Exact counts from the 2020 census | `(census-get creds "dec/dhc" '("NAME" "P1_001N") "state:*" :year 2020)` | Census |
 | The population of each state, each year | `(bea-regional creds "SAINC1" 2 "STATE")` | BEA |

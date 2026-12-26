@@ -14,6 +14,10 @@ colored by a value, and a symbol drawn on each, sized by a value.
         fdic-county-deposits): a symbol in each county, its area in
         proportion to the amount, with a color and shape for each list
 
+Both can color places, or size symbols, by a statistic named with :color-by
+or :size-by: the Census's population and demographics for counties and
+states, the World Bank's for countries (lisp_map_measures).
+
 The boundaries are the Census's cartographic boundary files
 (https://www.census.gov/geographies/mapping-files.html): its boundaries
 simplified for maps and clipped to the shoreline. Each is a zipped
@@ -908,7 +912,7 @@ def draw_cities(labels, cities):
 MAP_OPTIONS = ["title", "data", "key", "fill", "fill-label", "colors", "log", "fill-min", "fill-max", "format",
                "symbols", "symbol-label", "symbols-on", "symbol-data", "symbol-key", "symbol-size", "symbol-color",
                "symbol", "borders", "edge-color", "edge-width", "legend", "width", "height", "cities", "lines",
-               "line-color", "line-width", "names", "parent-names"]
+               "line-color", "line-width", "names", "parent-names", "color-by", "size-by", "creds", "year"]
 DATA_KEYS = ["GEOID", "fips", "geoid", "zip", "zcta"]      # a data table's code column, if :key doesn't say
 LEGEND_SHARE = [1, 1 / 4, 1 / 16]                           # the symbol legend's values, of the largest
 
@@ -995,6 +999,74 @@ def legend_values(largest):
     return sorted({round_number_below(largest * share) for share in LEGEND_SHARE}, reverse=True)
 
 
+def measure_of_places(name, table, shapes, codes, options, who):
+    """(values, label, format) of the statistic :color-by or :size-by names, for places: the World Bank's for
+    world-shapes' countries, or the Census's for its counties or states. values: one for each place, None where
+    there is none."""
+    import lisp_map_measures                                # (imported here: only a map with statistics needs it)
+    name, year = str(name), options.get("year")
+    if is_world(shapes):
+        if any(isinstance(shape, WorldShape) and shape.parents for shape in shapes):
+            raise LispError("%s: the World Bank's statistics are for whole countries: use (world-shapes \"admin0\")"
+                            % who)
+        found, label, value_format = lisp_map_measures.world_bank_values(name, year, who)
+    else:
+        lengths = {len(code) for code in codes}
+        if lengths not in ({5}, {2}):
+            raise LispError("%s: the Census's statistics are for counties or states: use census-shapes' \"county\" "
+                            "or \"state\"" % who)
+        land_areas = {}
+        if "ALAND" in [column for column, _ in table_columns(table, who)]:
+            land_areas = dict(zip(codes, column_values(find_column(table_columns(table, who), "ALAND", who))))
+        found, label, value_format = lisp_map_measures.census_values(
+            name, "county" if lengths == {5} else "state", land_areas, options.get("creds") and str(options["creds"]),
+            year, who)
+    return [found.get(code) for code in codes], label, value_format
+
+
+def color_scale(options, label, column, values, default_colors, value_format, who):
+    """A map's fill: what colors the places. values: one for each place drawn; value_format: how the color bar
+    writes them, unless :format says."""
+    log = not is_off(options.get("log", False))
+    if log and any(v is not None and v <= 0 for v in values):
+        raise LispError("%s: a log scale (:log #t) needs values above 0" % who)
+    colors = str(options.get("colors", default_colors))
+    if matplotlib is not None and colors not in matplotlib.colormaps:
+        raise LispError("%s: %r isn't one of matplotlib's color maps, such as \"viridis\", \"Blues\", "
+                        "\"YlOrRd\", or \"RdBu\"" % (who, colors))
+    return {"label": str(options.get("fill-label", label)), "column": column, "values": values, "colors": colors,
+            "log": log, "min": options.get("fill-min"), "max": options.get("fill-max"),
+            "format": number_format(options.get("format"), who, ":format") or value_format}
+
+
+def symbol_layer(options, values, rings_of_places, default_color, who):
+    """The one layer of symbols a column of values makes: a point on each place with a value above 0 (a symbol
+    can't be smaller than nothing)."""
+    points = [(center_of(rings), value) for rings, value in zip(rings_of_places, values)
+              if rings and value is not None and value > 0]
+    symbol = str(options.get("symbol", "circle"))
+    if symbol not in SYMBOLS:
+        raise LispError("%s: there's no symbol %r -- the symbols are %s" % (who, symbol, ", ".join(SYMBOLS)))
+    return {"name": None, "color": str(options.get("symbol-color", default_color)), "symbol": symbol,
+            "points": [(float(c[0]), float(c[1]), v) for c, v in points]}
+
+
+def symbols_spec(options, label, column, layer, size, value_format, who):
+    """A map's symbols, of one layer."""
+    largest = max((point[2] for point in layer["points"]), default=None)
+    return {"label": str(options.get("symbol-label", label)), "column": column, "layers": [layer], "largest": largest,
+            "size": float(size), "legend_values": legend_values(largest),
+            "format": number_format(options.get("format"), who, ":format") or value_format}
+
+
+def symbol_size(options, default, who):
+    """:symbol-size: the largest symbol's width, in points."""
+    size = options.get("symbol-size", default)
+    if not (is_number(size) and size > 0):
+        raise LispError("%s: :symbol-size is the largest symbol's width, in points: a number above 0" % who)
+    return size
+
+
 def build_map_spec(shapes_table, options, who="plot-map"):
     """The spec for (plot-map shapes [options])."""
     options = keyword_options(options, MAP_OPTIONS, who)
@@ -1013,45 +1085,39 @@ def build_map_spec(shapes_table, options, who="plot-map"):
     key = options.get("key")
     value_format = number_format(options.get("format"), who, ":format")
 
+    for plain, by in (("fill", "color-by"), ("symbols", "size-by")):
+        if options.get(plain) is not None and options.get(by) is not None:
+            raise LispError("%s: give :%s (a column) or :%s (a statistic), not both" % (who, plain, by))
+
     fill = None
     if options.get("fill") is not None:
         values = values_for_places(shapes_table, codes, data, key, options["fill"], who)
-        log = not is_off(options.get("log", False))
-        present = [values[j] for j in drawn if values[j] is not None]
-        if log and any(v <= 0 for v in present):
-            raise LispError("%s: a log scale (:log #t) needs values above 0" % who)
-        colors = str(options.get("colors", "viridis"))
-        if matplotlib is not None and colors not in matplotlib.colormaps:
-            raise LispError("%s: %r isn't one of matplotlib's color maps, such as \"viridis\", \"Blues\", "
-                            "\"YlOrRd\", or \"RdBu\"" % (who, colors))
-        fill = {"label": str(options.get("fill-label", options["fill"])), "column": str(options["fill"]),
-                "values": [values[j] for j in drawn], "colors": colors,
-                "log": log, "min": options.get("fill-min"), "max": options.get("fill-max")}
+        fill = color_scale(options, options["fill"], str(options["fill"]), [values[j] for j in drawn], "viridis",
+                           None, who)
+    elif options.get("color-by") is not None:
+        values, label, measure_format = measure_of_places(options["color-by"], shapes_table, shapes, codes, options,
+                                                          who)
+        fill = color_scale(options, label, str(options["color-by"]), [values[j] for j in drawn], "viridis",
+                           measure_format, who)
 
     symbols = None
-    if options.get("symbols") is not None:
+    column = options.get("symbols", options.get("size-by"))
+    if column is not None:
         if options.get("symbols-on") is not None:
             symbol_table = options["symbols-on"]
             symbol_shapes, symbol_codes = shapes_and_codes(symbol_table, who, ":symbols-on")
             symbol_rings = projected_shapes(symbol_shapes, project)
         else:
-            symbol_table, symbol_codes, symbol_rings = shapes_table, codes, on_map
-        values = values_for_places(symbol_table, symbol_codes, options.get("symbol-data", data),
-                                   options.get("symbol-key", key), options["symbols"], who)
-        points = [(center_of(rings), value) for rings, value in zip(symbol_rings, values)
-                  if rings and value is not None and value > 0]       # (a symbol can't be smaller than nothing)
-        symbol = str(options.get("symbol", "circle"))
-        if symbol not in SYMBOLS:
-            raise LispError("%s: there's no symbol %r -- the symbols are %s" % (who, symbol, ", ".join(SYMBOLS)))
-        size = options.get("symbol-size", 24)
-        if not (is_number(size) and size > 0):
-            raise LispError("%s: :symbol-size is the largest symbol's width, in points: a number above 0" % who)
-        largest = max((value for _, value in points), default=None)
-        layer = {"name": None, "color": str(options.get("symbol-color", "C3")), "symbol": symbol,
-                 "points": [(float(c[0]), float(c[1]), v) for c, v in points]}
-        symbols = {"label": str(options.get("symbol-label", options["symbols"])), "column": str(options["symbols"]),
-                   "layers": [layer], "largest": largest, "size": float(size),
-                   "legend_values": legend_values(largest)}
+            symbol_table, symbol_shapes, symbol_codes, symbol_rings = shapes_table, shapes, codes, on_map
+        if options.get("size-by") is not None:
+            values, label, measure_format = measure_of_places(column, symbol_table, symbol_shapes, symbol_codes,
+                                                              options, who)
+        else:
+            values = values_for_places(symbol_table, symbol_codes, options.get("symbol-data", data),
+                                       options.get("symbol-key", key), column, who)
+            label, measure_format = column, None
+        layer = symbol_layer(options, values, symbol_rings, "tab:red", who)
+        symbols = symbols_spec(options, label, str(column), layer, symbol_size(options, 24, who), measure_format, who)
 
     # The darker outlines: :borders' places, or else the countries or provinces that world-shapes' places are in
     border_option = options.get("borders")
@@ -1099,7 +1165,9 @@ def build_map_spec(shapes_table, options, who="plot-map"):
 # ---------------------------------------------------------------------------
 
 COUNTY_MAP_OPTIONS = ["area", "title", "amount-label", "symbol-size", "format", "county-lines", "legend", "width",
-                      "height", "cities", "lines", "line-color", "line-width", "names"]
+                      "height", "cities", "lines", "line-color", "line-width", "names", "states", "color-by", "size-by",
+                      "creds", "year", "colors", "log", "fill-min", "fill-max", "fill-label", "symbol-label",
+                      "symbol-color", "symbol"]
 LIST_OPTIONS = ["color", "symbol", "key", "value"]
 AREAS = ["us", "lower-48", "states"]
 # The lists' colors and shapes, in turn, unless they say otherwise
@@ -1111,6 +1179,7 @@ NOT_LOWER_48 = {"02", "15", "60", "66", "69", "72", "78"}   # Alaska, Hawaii, Pu
 RETIRED_COUNTIES_YEAR = 2021
 COUNTY_MAP_WIDTH = 11.0                                     # inches
 COUNTY_SYMBOL_SIZE = 40                                     # the largest symbol's width, in points
+COUNTY_STATISTIC_SIZE = 16                                  # smaller for :size-by, which has a symbol on every county
 
 
 def county_list(entry, number, who):
@@ -1144,8 +1213,9 @@ def county_list(entry, number, who):
             "symbol": symbol, "amounts": amounts}
 
 
-def county_names(option, lists, centers, resolution, who):
-    """With :names, the names of the counties that have amounts, the largest total first, as in a map's spec."""
+def county_names(option, lists, on_map, resolution, who):
+    """With :names, the counties' names, as in a map's spec: those that have amounts, the largest total first; or on
+    a map without lists, every county, the biggest first. on_map: {code: rings} of the counties drawn."""
     if option is None or is_off(option):
         return None
     if option is not True and not (is_number(option) and option >= 1):
@@ -1154,9 +1224,16 @@ def county_names(option, lists, centers, resolution, who):
     columns = table_columns(table, who)
     names = dict(zip((str(c) for c in column_values(find_column(columns, "GEOID", who))),
                      (str(n) for n in column_values(find_column(columns, "NAME", who)))))
-    totals = {code: sum(one["amounts"].get(code, 0.0) for one in lists) for code in centers}
-    places = [(float(centers[code][0]), float(centers[code][1]), names[code])
-              for code in sorted(centers, key=lambda code: -totals[code]) if code in names]
+    if lists:
+        totals = {}
+        for one in lists:
+            for code, amount in one["amounts"].items():
+                totals[code] = totals.get(code, 0.0) + amount
+        places = [(float(x), float(y), names[code])
+                  for code in sorted(totals, key=lambda code: -totals[code]) if code in names and on_map.get(code)
+                  for x, y in [center_of(on_map[code])]]
+    else:
+        places = names_by_area([(names.get(code, ""), rings) for code, rings in on_map.items() if rings])
     return {"count": None if option is True else int(option), "places": places}
 
 
@@ -1180,57 +1257,102 @@ def short_dollars(value):
     return "$" + tick_text(float("%.3g" % value))
 
 
+def states_drawn(options, area, codes, states, who):
+    """The codes of the states on a county map: those :states names, or those :area asks for."""
+    if options.get("states") is not None:
+        asked = options["states"]
+        asked = pairs_to_list(asked) if isinstance(asked, Pair) else [asked]
+        return {state_code(state, who) for state in asked} & set(states)
+    if area == "us":
+        return set(states)
+    if area == "lower-48":
+        return set(states) - NOT_LOWER_48
+    drawn = {code[:2] for code in codes} & set(states)
+    if not drawn:
+        raise LispError("%s: none of the county codes are in a state: they should be 5-digit FIPS codes" % who)
+    return drawn
+
+
 def build_county_map_spec(lists, options, who="plot-county-map"):
     """The spec for (plot-county-map lists [options])."""
     options = keyword_options(options, COUNTY_MAP_OPTIONS, who)
-    area = str(options.get("area", "us"))
+    area = "states" if options.get("states") is not None else str(options.get("area", "us"))
     if area not in AREAS:
         raise LispError("%s: :area is one of %s" % (who, ", ".join('"%s"' % a for a in AREAS)))
     # a table by itself is one list, without a name (and so no legend saying which list is which)
-    entries = [Pair(None, Pair(lists, NIL))] if is_table(lists) else pairs_to_list(lists)
+    # (an empty list -- no lists, for a map of a statistic -- would pass for a table without columns)
+    entries = [Pair(None, Pair(lists, NIL))] if lists is not NIL and is_table(lists) else pairs_to_list(lists)
     lists = [county_list(entry, number, who) for number, entry in enumerate(entries)]
     codes = {code for one in lists for code in one["amounts"]}
-    if not codes:
-        raise LispError("%s: there are no amounts above 0 to draw" % who)
+    color_by, size_by = options.get("color-by"), options.get("size-by")
+    if not codes and color_by is None and size_by is None:
+        raise LispError("%s: there are no amounts above 0 to draw (without lists, give :color-by or :size-by)" % who)
+    if lists and size_by is not None:
+        raise LispError("%s: the symbols show the lists' amounts, so show the statistic with :color-by" % who)
+    if area == "states" and options.get("states") is None and not codes:
+        raise LispError("%s: without lists, say which states with :states" % who)
     value_format = number_format(options.get("format"), who, ":format")
-    size = options.get("symbol-size", COUNTY_SYMBOL_SIZE)
-    if not (is_number(size) and size > 0):
-        raise LispError("%s: :symbol-size is the largest symbol's width, in points: a number above 0" % who)
+    size = symbol_size(options, COUNTY_SYMBOL_SIZE if lists else COUNTY_STATISTIC_SIZE, who)
 
     # The states drawn, and the projection
     resolution = "5m" if area == "states" else "20m"
     state_table = census_shapes("state", Keyword(":resolution"), resolution)
     states = dict(zip(*reversed(shapes_and_codes(state_table, who, "the states"))))
-    if area == "us":
-        drawn = set(states)
-    elif area == "lower-48":
-        drawn = set(states) - NOT_LOWER_48
-    else:
-        drawn = {code[:2] for code in codes} & set(states)
+    drawn = states_drawn(options, area, codes, states, who)
     if not drawn:
-        raise LispError("%s: none of the county codes are in a state: they should be 5-digit FIPS codes" % who)
+        raise LispError("%s: there are no states to draw" % who)
     regions = {place_region(states[s]) for s in drawn}
     inset = "contiguous" in regions and regions & set(INSETS)
     # (with insets, they go where they do on a map of the whole country)
     project = map_projection(list(states.values()) if inset else [states[s] for s in sorted(drawn)])
     state_rings = [rings for rings in projected_shapes([states[s] for s in sorted(drawn)], project) if rings]
 
+    county_table = census_shapes("county", Keyword(":resolution"), resolution)
+    current = set(shapes_and_codes(county_table, who, "the counties")[1])
     counties = county_shapes(codes, resolution, who)
-    shown_counties = [code for code, shape in counties.items() if code[:2] in drawn]
-    on_map = dict(zip(shown_counties, projected_shapes([counties[c] for c in shown_counties], project)))
-    centers = {code: center_of(on_map[code]) for code in codes if on_map.get(code)}
+    # (a map colored by a statistic leaves out retired counties, which would cover today's with gray)
+    shown_codes = [code for code, shape in counties.items()
+                   if code[:2] in drawn and (color_by is None or code in current)]
+    on_map = dict(zip(shown_codes, projected_shapes([counties[c] for c in shown_codes], project)))
+    on_map = {code: rings for code, rings in on_map.items() if rings}
+    centers = {}                                        # where the symbol of each county with an amount goes
+    for code in codes:
+        if code in counties and code[:2] in drawn:
+            rings = project(counties[code])
+            if rings:
+                centers[code] = center_of(rings)
 
-    layers, missing = [], []
-    for one in lists:
-        points = [(float(centers[code][0]), float(centers[code][1]), amount)
-                  for code, amount in one["amounts"].items() if code in centers]
-        off = [amount for code, amount in one["amounts"].items() if code not in centers]
-        if off:
-            write = (lambda v: formatted_number(v, value_format)) if value_format else short_dollars
-            missing.append("%s%s (%d %s)" % (write(sum(off)), " of " + one["name"] if one["name"] else "", len(off),
-                                                 "county" if len(off) == 1 else "counties"))
-        layers.append({"name": one["name"], "color": one["color"], "symbol": one["symbol"], "points": points})
-    largest = max((p[2] for layer in layers for p in layer["points"]), default=None)
+    fill = None
+    if color_by is not None:
+        values, label, measure_format = measure_of_places(
+            color_by, county_table, [counties[c] for c in on_map], list(on_map), options, who)
+        # (gray under the lists' symbols, so that they stand out)
+        fill = color_scale(options, label, str(color_by), values, "Greys" if lists else "viridis", measure_format, who)
+
+    symbols = None
+    missing = []
+    if lists:
+        layers = []
+        for one in lists:
+            points = [(float(centers[code][0]), float(centers[code][1]), amount)
+                      for code, amount in one["amounts"].items() if code in centers]
+            off = [amount for code, amount in one["amounts"].items() if code not in centers]
+            if off:
+                write = (lambda v: formatted_number(v, value_format)) if value_format else short_dollars
+                missing.append("%s%s (%d %s)" % (write(sum(off)), " of " + one["name"] if one["name"] else "",
+                                                     len(off), "county" if len(off) == 1 else "counties"))
+            layers.append({"name": one["name"], "color": one["color"], "symbol": one["symbol"], "points": points})
+        largest = max((p[2] for layer in layers for p in layer["points"]), default=None)
+        symbols = {"label": str(options.get("amount-label", "deposits")), "column": "amounts", "layers": layers,
+                   "largest": largest, "size": float(size), "legend_values": legend_values(largest),
+                   "format": value_format, "dollars": value_format is None}
+        if missing:
+            symbols["label"] += "\nNot on this map: " + "; ".join(missing)
+    elif size_by is not None:
+        values, label, measure_format = measure_of_places(
+            size_by, county_table, [counties[c] for c in on_map], list(on_map), options, who)
+        layer = symbol_layer(options, values, list(on_map.values()), "tab:red", who)
+        symbols = symbols_spec(options, label, str(size_by), layer, size, measure_format, who)
 
     every_point = np.vstack([ring for rings in state_rings for ring in rings])
     (left, bottom), (right, top) = every_point.min(axis=0), every_point.max(axis=0)
@@ -1240,21 +1362,17 @@ def build_county_map_spec(lists, options, who="plot-county-map"):
     if height is None:      # as tall as the map is, for its width, and room for the title and legends
         height = min(14.0, max(4.0, 0.85 * width * (top - bottom) / (right - left) + 2.0))
     county_lines = not is_off(options.get("county-lines", True))
-    symbols = {"label": str(options.get("amount-label", "deposits")), "column": "amounts", "layers": layers,
-               "largest": largest, "size": float(size), "legend_values": legend_values(largest)}
-    if missing:
-        symbols["label"] += "\nNot on this map: " + "; ".join(missing)
+    drawn_shapes = [counties[c] for c in on_map]
+    edge_color = "white" if county_lines else PLAIN_COLOR
     return {"kind": "map", "title": str(options.get("title", "")), "width": width, "height": float(height),
             "extent": (left - margin, right + margin, bottom - margin, top + margin),
-            "places": [{"rings": rings} for rings in on_map.values() if rings],
-            "cities": map_cities(options.get("cities"), [counties[c] for c, rings in on_map.items() if rings],
-                                 [rings for rings in on_map.values() if rings], project, who),
-            "lines": map_lines(options, [counties[c] for c, rings in on_map.items() if rings],
-                               [rings for rings in on_map.values() if rings], project, who),
-            "names": county_names(options.get("names"), lists, centers, resolution, who), "parent_names": [],
-            "fill": None, "symbols": symbols, "borders": state_rings, "border_width": BORDER_WIDTH,
-            "format": value_format, "dollars": value_format is None,
-            "edge_color": "white" if county_lines else PLAIN_COLOR, "edge_width": 0.4 if county_lines else 0.0,
+            "places": [{"rings": rings} for rings in on_map.values()],
+            "cities": map_cities(options.get("cities"), drawn_shapes, list(on_map.values()), project, who),
+            "lines": map_lines(options, drawn_shapes, list(on_map.values()), project, who),
+            "names": county_names(options.get("names"), lists, on_map, resolution, who), "parent_names": [],
+            "fill": fill, "symbols": symbols, "borders": state_rings, "border_width": BORDER_WIDTH,
+            "format": value_format, "edge_color": edge_color,
+            "edge_width": (0.2 if fill else 0.4) if county_lines else 0.0,
             "legend": not is_off(options.get("legend", True))}
 
 
@@ -1285,11 +1403,12 @@ def outline_path(rings):
     return matplotlib.path.Path.make_compound_path(*[matplotlib.path.Path(ring, closed=True) for ring in rings])
 
 
-def value_text(value, spec):
-    """A value in a legend: in the map's :format, or written plainly (or as dollars, on a county map)."""
-    if spec["format"]:
-        return formatted_number(value, spec["format"])
-    return short_dollars(value) if spec.get("dollars") else tick_text(value)
+def value_text(value, scale):
+    """A value in a legend, of the fill's or the symbols' (scale): in its format, or written plainly (or as
+    dollars, a county map's amounts)."""
+    if scale["format"]:
+        return formatted_number(value, scale["format"])
+    return short_dollars(value) if scale.get("dollars") else tick_text(value)
 
 
 def draw(fig, ax, spec):
@@ -1354,7 +1473,7 @@ def draw(fig, ax, spec):
         for value in symbols["legend_values"]:
             color, symbol = ("gray", "circle") if several else (first["color"], first["symbol"])
             key = ax.scatter([], [], s=area(value, symbol), **style(color, symbol))
-            legend_entries.append((key, value_text(value, spec)))
+            legend_entries.append((key, value_text(value, symbols)))
 
     left, right, bottom, top = spec["extent"]
     ax.set_xlim(left, right)
@@ -1366,7 +1485,7 @@ def draw(fig, ax, spec):
             if fill["log"]:                     # ticks at round numbers, with nothing written between them
                 bar.ax.yaxis.set_major_locator(matplotlib.ticker.FixedLocator(log_ticks(norm.vmin, norm.vmax, 6)))
                 bar.ax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
-            bar.ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: value_text(v, spec)))
+            bar.ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: value_text(v, fill)))
             bar.set_label(fill["label"])
         if legend_entries:
             # room for the largest symbol: matplotlib measures a legend's entries in letter heights
@@ -1408,7 +1527,7 @@ def summary_text(spec):
         for layer in symbols["layers"]:
             if layer["name"] is not None:
                 lines.append("    %s: %d counties, %s" % (layer["name"], len(layer["points"]),
-                                                          value_text(sum(p[2] for p in layer["points"]), spec)))
+                                                          value_text(sum(p[2] for p in layer["points"]), symbols)))
         if "\n" in symbols["label"]:
             lines.append("  " + symbols["label"].split("\n", 1)[1])
     if spec["lines"]:
