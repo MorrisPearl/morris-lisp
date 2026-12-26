@@ -1966,10 +1966,10 @@ Countries report at different speeds, and some not at all: `literacy-rate`, `gov
 regions in 2022. When `plot-county-map` has a statistic, or `:data`, for the old ones, it draws the old ones. (`plot-map`
 draws the shapes you give it: get the old ones with `(census-shapes "county" :year 2021)`.)
 
-#### `(census-history creds measure [:level "county"] [:from 2012] [:to year] [:states s])`
+#### `(census-history creds measure [:level "county"] [:from year] [:to year] [:states s])`
 The statistic (a name below, or an ACS variable) for every county, or with `:level "state"` every state, in each year, as
-a table of `year`, `GEOID`, and `value`. The default years are 2012, when all the named statistics are there, to the
-latest.
+a table of `year`, `GEOID`, and `value`. The default years are from the first that has the statistic (2009 for most;
+2011 for `unemployment-rate` and `labor-force-participation`, 2012 for `bachelors-degree-or-higher`) to the latest.
 
 **A map that follows a slider.** `column-slider` (see "Widgets in a notebook" in the language manual) draws the rows of
 one year at a time:
@@ -1977,13 +1977,14 @@ one year at a time:
 ```lisp
 (define history (census-history creds "median-household-income"))
 (define (income-map rows year)
-  (plot-county-map '() :data rows :fill "value" :fill-min 30000 :fill-max 120000 :format "${:,.0f}"
+  (plot-county-map '() :data rows :fill "value" :format "${:,.0f}"
                    :fill-label "median household income" :title (format "ACS {}" year)))
 (column-slider history "year" income-map :description "year")
 ```
 
 Every year is drawn when the slider is made, which takes about half a minute for county maps of the whole country.
-`:fill-min` and `:fill-max` keep one color scale for all the years. Each year is a five-year average, so neighboring years
+The color scale runs from the lowest to the highest value in all of `history`, so it is the same for every year. A few
+very high or low counties can leave the rest looking alike: `:fill-min` and `:fill-max` narrow it. Each year is a five-year average, so neighboring years
 share most of their data, and dollar amounts aren't adjusted for inflation.
 
 #### `(map-measures)`

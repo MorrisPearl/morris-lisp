@@ -27,7 +27,7 @@ from lisp_core import (
     _brief, _date_from_pydate, _lisp_scalar, apply_proc, format_error_report, is_true, keyword_options, list_to_pairs,
     pairs_to_list, parse_date_text,
 )
-from lisp_tables import column_values, make_table_value, table_columns
+from lisp_tables import column_values, drawing_part_of, make_table_value, table_columns
 
 SLIDER_PRELOAD_LIMIT = 50      # column-slider draws every value ahead of time when there are no more than this
 GRID_ROWS_SHOWN = 15           # a grid is this many rows tall at most (it scrolls), unless it is given a :layout
@@ -370,11 +370,11 @@ def rows_with_value(table, column, value, who):
     return make_table_value([(name, LispVector(vector.items[mask])) for name, vector in columns])
 
 
-def drawn_outputs(draw, rows, value):
+def drawn_outputs(draw, table, rows, value):
     """What (draw rows value) prints and displays, as the outputs of an Output widget. An error in it is one of them."""
     from IPython.utils.capture import capture_output
 
-    with capture_output() as captured:
+    with capture_output() as captured, drawing_part_of(table):
         try:
             apply_proc(draw, [rows, value])
         except LispAbort:
@@ -396,7 +396,8 @@ def column_slider(table, column, draw, *options):
     the table's column, in order, and below it what (draw rows value) shows for the rows that have the value the slider
     is at. draw is a function of those rows (a table) and the value; it can plot, display, and print. Every value is
     drawn when the slider is made, so that the picture follows the slider as it is dragged; with :preload #f (the
-    default for more than 50 values) each is drawn the first time the slider comes to it. :value is where it starts (the last value, without it). The result is a
+    default for more than 50 values) each is drawn the first time the slider comes to it. :value is where it starts (the first value,
+    without it). A map of a :data table drawn inside has its color scale from the whole table's column. The result is a
     widget: display-widget shows it, as does a cell whose value it is."""
     who = "column-slider"
     widgets = _ipywidgets(who)
@@ -409,7 +410,7 @@ def column_slider(table, column, draw, *options):
         raise LispError("%s: draw is a function, (lambda (rows value) ...), not %s" % (who, _brief(draw)))
     values = slider_values(columns[name], who)
     labels = [slider_label(value) for value in values]
-    start = len(values) - 1
+    start = 0
     if options.get("value") is not None:
         wanted = slider_label(options["value"])
         if wanted not in labels:
@@ -421,7 +422,7 @@ def column_slider(table, column, draw, *options):
 
     def outputs_at(place):
         if place not in drawn:
-            drawn[place] = drawn_outputs(draw, rows_with_value(table, name, values[place], who), values[place])
+            drawn[place] = drawn_outputs(draw, table, rows_with_value(table, name, values[place], who), values[place])
         return drawn[place]
 
     if is_true(options.get("preload", len(values) <= SLIDER_PRELOAD_LIMIT)):

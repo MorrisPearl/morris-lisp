@@ -3,6 +3,7 @@ World Bank's for countries. Both, and the boundary files, are played by fakes. s
 
 from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
 from test_charts import shapefile_zip, square
+from lisp_core import LispError
 
 STATE_FIELDS = [("GEOID", "C", 2)]
 COUNTY_FIELDS = [("GEOID", "C", 5), ("NAME", "C", 10), ("STATEFP", "C", 2), ("ALAND", "N", 12)]
@@ -18,6 +19,15 @@ CENSUS = {"36001": {"B01003_001E": "1000", "B15003_001E": "200", "B15003_022E": 
                     "B15003_024E": "0", "B15003_025E": "0"},
           "06001": {"B01003_001E": "-666666666", "B15003_001E": "0", "B15003_022E": "0", "B15003_023E": "0",
                     "B15003_024E": "0", "B15003_025E": "0"}}
+
+
+def lisp_widgets_missing():
+    """Whether the packages column-slider needs are missing."""
+    try:
+        import IPython, ipywidgets                      # noqa: F401
+    except ImportError:
+        return True
+    return False
 
 
 class TestMapMeasures(LispTestCase):
@@ -101,6 +111,31 @@ class TestMapMeasures(LispTestCase):
         self.assertEqual(spec["fill"]["label"], "value")
         self.assertLispError('(plot-county-map \'() :data h)', "go together")
         self.assertLispError('(census-history "c.json" "population" :from 2020 :to 2019)', "is after")
+
+    def test_history_starts_at_the_first_year_with_the_statistic(self):
+        import lisp_census
+        query = lisp_census.census_query
+
+        def from_2011(credentials_path, dataset, variables, geography, options, who):
+            if options["year"] < 2011:
+                raise LispError("census: HTTP 400 Bad Request -- error: unknown variable 'B01003_001E'")
+            return query(credentials_path, dataset, variables, geography, options, who)
+
+        with mock.patch.object(lisp_census, "census_query", from_2011):
+            self.run_lisp('(define h (census-history "c.json" "population" :to 2012 :states "NY"))')
+            self.assertShows('(table-column h "year")', "#(2011 2011 2012 2012)")
+            self.assertLispError('(census-history "c.json" "population" :from 2009 :to 2012)', "unknown variable")
+
+    def test_a_part_of_a_table_drawn_by_a_slider_has_the_whole_tables_color_scale(self):
+        self.run_lisp('(define t (make-table "year" #(1 2) "GEOID" #("36001" "36001") "v" #(5 50)))'
+                      '(define (draw rows year) (plot-county-map \'() :data rows :fill "v" :states "NY"))')
+        if lisp_widgets_missing():
+            return
+        self.run_lisp('(column-slider t "year" draw)')
+        self.assertEqual([(spec["fill"]["min"], spec["fill"]["max"]) for spec in self.specs], [(5.0, 50.0)] * 2)
+        self.run_lisp('(column-slider t "year" (lambda (rows year) (plot-county-map \'() :data rows :fill "v" '
+                      ':states "NY" :fill-max 10)))')
+        self.assertEqual((self.specs[-1]["fill"]["min"], self.specs[-1]["fill"]["max"]), (5.0, 10))
 
     def test_retired_counties_are_drawn_for_their_values(self):
         # today's Connecticut has planning regions (09110); values for the old county (09001) need the old boundaries

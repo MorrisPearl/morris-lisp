@@ -26,7 +26,7 @@ import lisp_worldbank
 
 ACS_DATASET = "acs/acs5"
 SQUARE_METERS_PER_SQUARE_MILE = 2589988.11
-HISTORY_FIRST_YEAR = 2012           # census-history's, when all the statistics named here are there
+ACS_FIRST_YEAR = 2009               # the first 5-year estimates (2005 to 2009)
 
 # How a statistic is written in a legend
 COUNT = "{:,.0f}"
@@ -141,10 +141,11 @@ def world_bank_values(name, year, who):
 
 
 def census_history(credentials_path, name, *options):
-    """(census-history creds measure [:level "county" :from 2012 :to y :states s]) -- an ACS statistic (a name from
+    """(census-history creds measure [:level "county" :from y :to y :states s]) -- an ACS statistic (a name from
     map-measures, or a variable) for every county or state in each year, as a table: year, GEOID, value. For a map that
     changes with the year (column-slider). :level is "county" or "state"; :from and :to are the years (the 5-year
-    estimates that end in them), from 2012, when all the named statistics are there, to the latest without them.
+    estimates that end in them). Without :from, they start at the first year that has the statistic; without :to,
+    they end at the latest.
     :states is a state or a list of them, to have only theirs."""
     who = "census-history"
     options = keyword_options(options, ["level", "from", "to", "states"], who)
@@ -152,7 +153,7 @@ def census_history(credentials_path, name, *options):
     level = str(options.get("level", "county"))
     if level not in ("county", "state"):
         raise LispError('%s: :level is "county" or "state"' % who)
-    first = int(options.get("from", HISTORY_FIRST_YEAR))
+    first = int(options.get("from", ACS_FIRST_YEAR))
     last = options.get("to")
     if last is None:
         last = lisp_census.dataset_path(credentials_path, ACS_DATASET, NIL, who).split("/")[0]
@@ -171,7 +172,13 @@ def census_history(credentials_path, name, *options):
                  else lisp_maps.state_land_areas("20m", who))
     rows = []
     for year in range(first, last + 1):
-        values, _, _ = census_values(name, level, areas, credentials_path, year, who)
+        try:
+            values, _, _ = census_values(name, level, areas, credentials_path, year, who)
+        except LispError as error:
+            # (without :from, the years before the Census first asked the question are left out)
+            if "from" not in options and not rows and year < last and "unknown variable" in str(error):
+                continue
+            raise
         rows.extend({"year": year, "GEOID": code, "value": values[code]}
                     for code in sorted(values) if wanted is None or code[:2] in wanted)
     return records_table(rows)

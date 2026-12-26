@@ -16,6 +16,7 @@ All the work is done with numpy on whole columns, so tables of millions
 of rows are practical.
 """
 
+import contextlib
 import numpy as np
 
 from lisp_core import (
@@ -1211,3 +1212,31 @@ BUILTINS.update(COLUMN_BUILTINS)
 BUILTINS.update(ROW_BUILTINS)
 BUILTINS.update(SUMMARY_BUILTINS)
 BUILTINS.update(DRAWDOWN_BUILTINS)
+
+
+# ---------------------------------------------------------------------------
+# A table shown a part at a time
+# ---------------------------------------------------------------------------
+# column-slider draws the rows of one value at a time. What draws them can ask for the whole table's column, so that
+# something like a map's color scale is the same for every part.
+
+_whole_tables = []
+
+
+@contextlib.contextmanager
+def drawing_part_of(table):
+    """While this lasts, what is drawn is a part of the table."""
+    _whole_tables.append(table)
+    try:
+        yield
+    finally:
+        _whole_tables.pop()
+
+
+def whole_column_values(name):
+    """The values of this column in the whole table that a part of is being drawn, or None if no part is being drawn
+    or the table has no such column."""
+    if not _whole_tables:
+        return None
+    columns = dict(table_columns(_whole_tables[-1], "column-slider"))
+    return column_values(columns[name]) if name in columns else None

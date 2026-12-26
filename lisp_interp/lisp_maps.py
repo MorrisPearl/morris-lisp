@@ -54,7 +54,8 @@ import zipfile
 import numpy as np
 
 from lisp_core import Keyword, LispError, LispString, LispVector, NIL, Pair, keyword_options, pairs_to_list
-from lisp_tables import column_values, column_vector, find_column, is_table, make_table_value, table_columns
+from lisp_tables import (column_values, column_vector, find_column, is_table, make_table_value, table_columns,
+                         whole_column_values)
 from lisp_plot_chart import SYMBOLS, formatted_number, is_number, is_off, log_ticks, number_format, tick_text
 import lisp_http
 
@@ -1063,6 +1064,21 @@ def county_values(color_by, county_table, current, resolution, options, who):
     return found, label, value_format
 
 
+def limits_from_whole_table(options, column):
+    """The options, with :fill-min and :fill-max, where they aren't given, the lowest and highest values of the data's
+    column in the whole table -- which matters when column-slider draws it a part at a time, so that all the parts have
+    one color scale. (Without a slider the data is the whole table, and these are the ends of the colors anyway.)"""
+    values = whole_column_values(column)
+    if values is None:
+        return options
+    values = [v for v in map(number_or_none, values) if v is not None]
+    if not is_off(options.get("log", False)):
+        values = [v for v in values if v > 0]
+    if not values:
+        return options
+    return dict({"fill-min": min(values), "fill-max": max(values)}, **options)
+
+
 def color_scale(options, label, column, values, default_colors, value_format, who):
     """A map's fill: what colors the places. values: one for each place drawn; value_format: how the color bar
     writes them, unless :format says."""
@@ -1131,7 +1147,8 @@ def build_map_spec(shapes_table, options, who="plot-map"):
     fill = None
     if options.get("fill") is not None:
         values = values_for_places(shapes_table, codes, data, key, options["fill"], who)
-        fill = color_scale(options, options["fill"], str(options["fill"]), [values[j] for j in drawn], "viridis",
+        limits = options if data is None else limits_from_whole_table(options, str(options["fill"]))
+        fill = color_scale(limits, options["fill"], str(options["fill"]), [values[j] for j in drawn], "viridis",
                            None, who)
     elif options.get("color-by") is not None:
         values, label, measure_format = measure_of_places(options["color-by"], shapes_table, shapes, codes, options,
@@ -1404,7 +1421,8 @@ def build_county_map_spec(lists, options, who="plot-county-map"):
     fill = None
     if color_by is not None or data is not None:
         # (gray under the lists' symbols, so that they stand out)
-        fill = color_scale(options, label, str(color_by or column), [values_by_code.get(c) for c in on_map],
+        limits = options if data is None else limits_from_whole_table(options, str(column))
+        fill = color_scale(limits, label, str(color_by or column), [values_by_code.get(c) for c in on_map],
                            "Greys" if lists else "viridis", measure_format, who)
 
     symbols = None

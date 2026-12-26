@@ -47,15 +47,15 @@ class TestColumnSlider(LispTestCase):
         box = self.run_lisp('(column-slider t "year" draw)')
         slider = box.children[0]
         self.assertEqual([label for label, _ in slider.options], ["2019", "2020", "2021"])
-        self.assertEqual((slider.value, slider.description), (2, "year"))        # starts at the last
-        self.assertEqual(self.shown(box), "(2021 #(1 3))")
-        slider.value = 0
+        self.assertEqual((slider.value, slider.description), (0, "year"))        # starts at the first
         self.assertEqual(self.shown(box), "(2019 #(2))")
+        slider.value = 2
+        self.assertEqual(self.shown(box), "(2021 #(1 3))")
 
     def test_each_value_is_drawn_once_ahead_of_time_or_when_first_wanted(self):
         self.run_lisp(self.TABLE + '(define drawn 0) (define (draw rows year) (set! drawn (+ drawn 1)))')
         box = self.run_lisp('(column-slider t "year" draw)')
-        box.children[0].value = 0
+        box.children[0].value = 2
         self.assertShows("drawn", "3")
         self.run_lisp('(set! drawn 0)')
         box = self.run_lisp('(column-slider t "year" draw :preload #f :value 2020)')
@@ -728,7 +728,7 @@ class TestWidgetsInAKernel(unittest.TestCase):
     def test_a_column_slider_keeps_what_a_kernel_would_display(self):
         self.frontend.run('(define t (make-table "n" #(1 2) "v" #(1 2)))'
                           '(define s (column-slider t "n" (lambda (rows n) (display-html (format "<b>{}</b>" n)))))')
-        for place, expected in ((1, "<b>2</b>"), (0, "<b>1</b>")):
+        for place, expected in ((1, "<b>2</b>"), (0, "<b>1</b>")):      # (it starts at place 0)
             self.frontend.run('(widget-set! (car (widget-get s "children")) "value" %d)' % place)
             found = self.frontend.run('(widget-get (cadr (widget-get s "children")) "outputs")')
             self.assertIn(expected, "".join(found.results))

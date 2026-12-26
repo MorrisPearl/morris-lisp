@@ -92,7 +92,7 @@
 ; census-history gets a statistic for each year, and column-slider draws the rows of the year the slider is at.
 (define history (census-history creds "median-household-income"))
 (define (income-map rows year)
-  (plot-county-map '() :data rows :fill "value" :fill-min 30000 :fill-max 120000 :format "${:,.0f}"
+  (plot-county-map '() :data rows :fill "value" :format "${:,.0f}"
                    :fill-label "median household income" :title (format "Median household income, ACS {}" year)))
 (income-map (table-where history "year" 2012) 2012)     ; one year, on any screen
 ; In a notebook, run this by itself in a cell (every year is drawn first, which takes about half a minute):

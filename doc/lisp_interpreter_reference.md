@@ -5887,7 +5887,7 @@ notebook doesn't see it; it is for a function that is given the widget to find w
 `(column-slider table column draw [:value v] [:description s] [:preload #f])` makes a slider over the distinct values of
 the table's `column`, in order (numbers, dates, or text; missing values are left out). Below it is what `(draw rows value)`
 shows for the rows that have the value the slider is at: `draw` gets those rows, as a table, and the value, and can plot,
-display, and print. The slider starts at the last value, or at `:value`.
+display, and print. The slider starts at the first value, or at `:value`.
 
 What `draw` shows is kept, so going back to a value doesn't draw it again. With no more than 50 values, all are drawn when
 the slider is made, so the picture follows the slider as it is dragged (that takes a while for big charts, such as maps);
@@ -5898,8 +5898,9 @@ with more, or with `:preload #f`, each is drawn the first time the slider comes 
 (column-slider sales "year" (lambda (rows year) (display-table rows)))
 ```
 
-Draw every value on the same scale (`:y-min` and `:y-max` on a chart, `:fill-min` and `:fill-max` on a map), or a change
-of scale will look like a change in the numbers. For a map that changes with the year, see "Population and economic
+Draw every value on the same scale, or a change of scale will look like a change in the numbers. A map colored by the
+rows' column (`:data` and `:fill`) does this by itself: its color scale runs from the lowest to the highest value of that
+column in the whole table, unless `:fill-min` and `:fill-max` say otherwise. On a chart, give `:y-min` and `:y-max`. For a map that changes with the year, see "Population and economic
 statistics on maps" in the library manual.
 
 #### Editing a table: `table-grid`
