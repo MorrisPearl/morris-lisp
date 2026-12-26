@@ -249,7 +249,10 @@ def read_shapefile(data, who, path="the file"):
     shp, dbf, cpg = member(".shp"), member(".dbf"), member(".cpg")
     if shp is None or dbf is None:
         raise LispError("%s: the zip file has no shapefile (.shp and .dbf) in it" % who)
-    names, rows = read_dbf(dbf, cpg.decode().strip() if cpg else "latin-1")
+    encoding = cpg.decode().strip() if cpg else "latin-1"
+    if encoding.upper() == "ISO 88591":             # (what the Census's older files call it)
+        encoding = "latin-1"
+    names, rows = read_dbf(dbf, encoding)
     outlines = read_shp(shp, who)
     if len(outlines) != len(rows):
         raise LispError("%s: the shapefile has %d outlines but %d records" % (who, len(outlines), len(rows)))
@@ -1000,9 +1003,19 @@ def legend_values(largest):
 
 
 def measure_of_places(name, table, shapes, codes, options, who):
-    """(values, label, format) of the statistic :color-by or :size-by names, for places: the World Bank's for
-    world-shapes' countries, or the Census's for its counties or states. values: one for each place, None where
-    there is none."""
+    """(values, label, format) of the statistic for places: values has one for each place, None where there is none.
+    See statistic_by_code."""
+    areas = {}
+    columns = table_columns(table, who)
+    if "ALAND" in [column for column, _ in columns]:
+        areas = dict(zip(codes, column_values(find_column(columns, "ALAND", who))))
+    found, label, value_format = statistic_by_code(name, shapes, codes, areas, options, who)
+    return [found.get(code) for code in codes], label, value_format
+
+
+def statistic_by_code(name, shapes, codes, land_areas, options, who):
+    """({code: value}, label, format) of the statistic :color-by or :size-by names, for places: the World Bank's for
+    world-shapes' countries, or the Census's for its counties or states."""
     import lisp_map_measures                                # (imported here: only a map with statistics needs it)
     name, year = str(name), options.get("year")
     if is_world(shapes):
@@ -1015,13 +1028,39 @@ def measure_of_places(name, table, shapes, codes, options, who):
         if lengths not in ({5}, {2}):
             raise LispError("%s: the Census's statistics are for counties or states: use census-shapes' \"county\" "
                             "or \"state\"" % who)
-        land_areas = {}
-        if "ALAND" in [column for column, _ in table_columns(table, who)]:
-            land_areas = dict(zip(codes, column_values(find_column(table_columns(table, who), "ALAND", who))))
         found, label, value_format = lisp_map_measures.census_values(
             name, "county" if lengths == {5} else "state", land_areas, options.get("creds") and str(options["creds"]),
             year, who)
-    return [found.get(code) for code in codes], label, value_format
+    return found, label, value_format
+
+
+def state_land_areas(resolution, who):
+    """{code: square meters of land} of the states."""
+    columns = table_columns(census_shapes("state", Keyword(":resolution"), resolution), who)
+    return dict(zip((str(code) for code in column_values(find_column(columns, "GEOID", who))),
+                    column_values(find_column(columns, "ALAND", who))))
+
+
+def county_values(color_by, county_table, current, resolution, options, who):
+    """({code: value}, label, format) of what colors or sizes a county map: the :data table's :fill column, or the
+    statistic color_by. current: {code: Shape} of today's counties."""
+    if color_by is None:
+        column = str(options["fill"])
+        columns = table_columns(options["data"], who)
+        names = [name for name, _ in columns]
+        key = options.get("key") or next((name for name in DATA_KEYS if name in names), None)
+        if key is None:
+            raise LispError("%s: give :key, the data's column of county codes" % who)
+        codes = [normalized_code(code, 5) for code in column_values(find_column(columns, str(key), who))]
+        values = values_for_places(county_table, codes, options["data"], key, column, who)
+        return {code: value for code, value in zip(codes, values) if value is not None}, column, None
+    codes = list(current)
+    areas = {}
+    if str(color_by) == "population-density":   # (a retired county's land area is in the old boundaries)
+        areas = county_land_areas(resolution, [None] + RETIRED_COUNTIES_YEARS, who)
+    shapes = [current[code] for code in codes]
+    found, label, value_format = statistic_by_code(color_by, shapes, codes, areas, options, who)
+    return found, label, value_format
 
 
 def color_scale(options, label, column, values, default_colors, value_format, who):
@@ -1167,7 +1206,7 @@ def build_map_spec(shapes_table, options, who="plot-map"):
 COUNTY_MAP_OPTIONS = ["area", "title", "amount-label", "symbol-size", "format", "county-lines", "legend", "width",
                       "height", "cities", "lines", "line-color", "line-width", "names", "states", "color-by", "size-by",
                       "creds", "year", "colors", "log", "fill-min", "fill-max", "fill-label", "symbol-label",
-                      "symbol-color", "symbol"]
+                      "symbol-color", "symbol", "data", "fill", "key"]
 LIST_OPTIONS = ["color", "symbol", "key", "value"]
 AREAS = ["us", "lower-48", "states"]
 # The lists' colors and shapes, in turn, unless they say otherwise
@@ -1175,8 +1214,9 @@ LIST_COLORS = ["tab:blue", "tab:orange", "tab:green", "tab:red", "tab:purple", "
 LIST_SYMBOLS = ["circle", "square", "triangle", "diamond", "down-triangle", "star", "plus", "x"]
 NOT_LOWER_48 = {"02", "15", "60", "66", "69", "72", "78"}   # Alaska, Hawaii, Puerto Rico, and the island areas
 # Counties that have since been replaced (Connecticut's, in 2022) aren't in the newest boundaries: they're looked for
-# in this year's
-RETIRED_COUNTIES_YEAR = 2021
+# in these years', the first that has them. (2021's has Connecticut's counties; 2014's also has a few in Alaska and
+# South Dakota that were replaced before that.)
+RETIRED_COUNTIES_YEARS = [2021, 2014]
 COUNTY_MAP_WIDTH = 11.0                                     # inches
 COUNTY_SYMBOL_SIZE = 40                                     # the largest symbol's width, in points
 COUNTY_STATISTIC_SIZE = 16                                  # smaller for :size-by, which has a symbol on every county
@@ -1238,15 +1278,45 @@ def county_names(option, lists, on_map, resolution, who):
 
 
 def county_shapes(codes, resolution, who):
-    """{code: Shape} of every county, with those of codes that have since been retired."""
+    """{code: Shape} of every county of today, with those of codes that have since been retired."""
     shapes = dict(zip(*reversed(shapes_and_codes(census_shapes("county", Keyword(":resolution"), resolution),
                                                  who, "the counties"))))
-    if any(code not in shapes for code in codes):
-        old = census_shapes("county", Keyword(":resolution"), resolution, Keyword(":year"), RETIRED_COUNTIES_YEAR)
+    missing = set(codes) - set(shapes)
+    for year in RETIRED_COUNTIES_YEARS:
+        if not missing:
+            break
+        old = census_shapes("county", Keyword(":resolution"), resolution, Keyword(":year"), year)
         for shape, code in zip(*shapes_and_codes(old, who, "the counties")):
-            if code in codes:
-                shapes.setdefault(code, shape)
+            if code in missing:
+                shapes[code] = shape
+                missing.discard(code)
     return shapes
+
+
+def counties_of_values(values, current, resolution, who):
+    """{code: Shape} of the counties to draw for values by county code, which may be of an earlier year than today's
+    boundaries. Where the values are for counties that have since been replaced, those are drawn, and today's counties
+    of the same state that have no value are left out, since they cover the same ground. current: {code: Shape} of
+    today's counties."""
+    retired = {code for code in values if code not in current}
+    if not retired:
+        return current
+    shapes = county_shapes(retired, resolution, who)
+    states = {code[:2] for code in retired if code in shapes}
+    return {code: shape for code, shape in shapes.items()
+            if code in values or (code in current and code[:2] not in states)}
+
+
+def county_land_areas(resolution, years, who):
+    """{code: square meters of land} of the counties of today (year None) and of the years given."""
+    areas = {}
+    for year in years:
+        options = [Keyword(":resolution"), resolution] + ([] if year is None else [Keyword(":year"), year])
+        columns = table_columns(census_shapes("county", *options), who)
+        for code, area in zip(column_values(find_column(columns, "GEOID", who)),
+                              column_values(find_column(columns, "ALAND", who))):
+            areas.setdefault(str(code), area)
+    return areas
 
 
 def short_dollars(value):
@@ -1285,8 +1355,14 @@ def build_county_map_spec(lists, options, who="plot-county-map"):
     lists = [county_list(entry, number, who) for number, entry in enumerate(entries)]
     codes = {code for one in lists for code in one["amounts"]}
     color_by, size_by = options.get("color-by"), options.get("size-by")
-    if not codes and color_by is None and size_by is None:
-        raise LispError("%s: there are no amounts above 0 to draw (without lists, give :color-by or :size-by)" % who)
+    data, column = options.get("data"), options.get("fill")
+    if (data is None) != (column is None):
+        raise LispError("%s: :data (a table of values by county) and :fill (its column to color by) go together" % who)
+    if data is not None and (color_by is not None or size_by is not None):
+        raise LispError("%s: give :data and :fill, or a statistic (:color-by or :size-by), not both" % who)
+    if not codes and color_by is None and size_by is None and data is None:
+        raise LispError("%s: there are no amounts above 0 to draw (without lists, give :color-by, :size-by, or :data "
+                        "and :fill)" % who)
     if lists and size_by is not None:
         raise LispError("%s: the symbols show the lists' amounts, so show the statistic with :color-by" % who)
     if area == "states" and options.get("states") is None and not codes:
@@ -1308,12 +1384,15 @@ def build_county_map_spec(lists, options, who="plot-county-map"):
     state_rings = [rings for rings in projected_shapes([states[s] for s in sorted(drawn)], project) if rings]
 
     county_table = census_shapes("county", Keyword(":resolution"), resolution)
-    current = set(shapes_and_codes(county_table, who, "the counties")[1])
-    counties = county_shapes(codes, resolution, who)
-    # (a map colored by a statistic leaves out retired counties, which would cover today's with gray)
-    shown_codes = [code for code, shape in counties.items()
-                   if code[:2] in drawn and (color_by is None or code in current)]
-    on_map = dict(zip(shown_codes, projected_shapes([counties[c] for c in shown_codes], project)))
+    current = dict(zip(*reversed(shapes_and_codes(county_table, who, "the counties"))))
+    counties = county_shapes(codes, resolution, who)    # (for the lists' symbols, whatever counties are drawn)
+    values_by_code, shown = None, counties
+    statistic = color_by if color_by is not None else size_by
+    if statistic is not None or data is not None:
+        values_by_code, label, measure_format = county_values(statistic, county_table, current, resolution, options, who)
+        shown = counties_of_values(values_by_code, current, resolution, who)
+    shown_codes = [code for code in shown if code[:2] in drawn]
+    on_map = dict(zip(shown_codes, projected_shapes([shown[c] for c in shown_codes], project)))
     on_map = {code: rings for code, rings in on_map.items() if rings}
     centers = {}                                        # where the symbol of each county with an amount goes
     for code in codes:
@@ -1323,11 +1402,10 @@ def build_county_map_spec(lists, options, who="plot-county-map"):
                 centers[code] = center_of(rings)
 
     fill = None
-    if color_by is not None:
-        values, label, measure_format = measure_of_places(
-            color_by, county_table, [counties[c] for c in on_map], list(on_map), options, who)
+    if color_by is not None or data is not None:
         # (gray under the lists' symbols, so that they stand out)
-        fill = color_scale(options, label, str(color_by), values, "Greys" if lists else "viridis", measure_format, who)
+        fill = color_scale(options, label, str(color_by or column), [values_by_code.get(c) for c in on_map],
+                           "Greys" if lists else "viridis", measure_format, who)
 
     symbols = None
     missing = []
@@ -1349,8 +1427,10 @@ def build_county_map_spec(lists, options, who="plot-county-map"):
         if missing:
             symbols["label"] += "\nNot on this map: " + "; ".join(missing)
     elif size_by is not None:
-        values, label, measure_format = measure_of_places(
-            size_by, county_table, [counties[c] for c in on_map], list(on_map), options, who)
+        if color_by is not None:        # (the values above are color_by's)
+            values_by_code, label, measure_format = county_values(size_by, county_table, current, resolution, options,
+                                                                  who)
+        values = [values_by_code.get(c) for c in on_map]
         layer = symbol_layer(options, values, list(on_map.values()), "tab:red", who)
         symbols = symbols_spec(options, label, str(size_by), layer, size, measure_format, who)
 
@@ -1362,7 +1442,7 @@ def build_county_map_spec(lists, options, who="plot-county-map"):
     if height is None:      # as tall as the map is, for its width, and room for the title and legends
         height = min(14.0, max(4.0, 0.85 * width * (top - bottom) / (right - left) + 2.0))
     county_lines = not is_off(options.get("county-lines", True))
-    drawn_shapes = [counties[c] for c in on_map]
+    drawn_shapes = [shown[c] for c in on_map]
     edge_color = "white" if county_lines else PLAIN_COLOR
     return {"kind": "map", "title": str(options.get("title", "")), "width": width, "height": float(height),
             "extent": (left - margin, right + margin, bottom - margin, top + margin),

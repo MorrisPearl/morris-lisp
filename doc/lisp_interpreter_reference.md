@@ -5883,6 +5883,25 @@ form itself, the widget, for a function that has no name.
 `(widget-set-tag! w value)` attaches any Lisp value to a widget, and `(widget-tag w)` gives it back (`'()` if there is none). The
 notebook doesn't see it; it is for a function that is given the widget to find what it needs.
 
+#### A slider over a column: `column-slider`
+`(column-slider table column draw [:value v] [:description s] [:preload #f])` makes a slider over the distinct values of
+the table's `column`, in order (numbers, dates, or text; missing values are left out). Below it is what `(draw rows value)`
+shows for the rows that have the value the slider is at: `draw` gets those rows, as a table, and the value, and can plot,
+display, and print. The slider starts at the last value, or at `:value`.
+
+What `draw` shows is kept, so going back to a value doesn't draw it again. With no more than 50 values, all are drawn when
+the slider is made, so the picture follows the slider as it is dragged (that takes a while for big charts, such as maps);
+with more, or with `:preload #f`, each is drawn the first time the slider comes to it.
+
+```lisp
+(define sales (make-table "year" #(2022 2022 2023 2023) "region" #("east" "west" "east" "west") "amount" #(5 7 6 9)))
+(column-slider sales "year" (lambda (rows year) (display-table rows)))
+```
+
+Draw every value on the same scale (`:y-min` and `:y-max` on a chart, `:fill-min` and `:fill-max` on a map), or a change
+of scale will look like a change in the numbers. For a map that changes with the year, see "Population and economic
+statistics on maps" in the library manual.
+
 #### Editing a table: `table-grid`
 `(table-grid table [:editable #t] [:renderers ((column renderer) ...)] [:name value ...])` gives a grid of the table that the user can edit by double-clicking a cell,
 and sort and filter by the column headings. The other attributes of ipydatagrid's `DataGrid` are keywords, such as `:base-row-size 30`,

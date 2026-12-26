@@ -15,6 +15,7 @@ it is given, if it is given one) and doesn't stop anything. Lisp values become P
 list a list, '() None, a symbol or a keyword its name, a hash table a dict), and the other way on the way out.
 """
 
+import base64
 import contextlib
 import datetime
 import difflib
@@ -23,10 +24,12 @@ import numpy as np
 
 from lisp_core import (
     Keyword, LispAbort, LispDate, LispError, LispHashTable, LispString, LispVector, NIL, Pair, Procedure, Symbol,
-    _brief, _date_from_pydate, _lisp_scalar, apply_proc, format_error_report, is_true, list_to_pairs, pairs_to_list, parse_date_text,
+    _brief, _date_from_pydate, _lisp_scalar, apply_proc, format_error_report, is_true, keyword_options, list_to_pairs,
+    pairs_to_list, parse_date_text,
 )
 from lisp_tables import column_values, make_table_value, table_columns
 
+SLIDER_PRELOAD_LIMIT = 50      # column-slider draws every value ahead of time when there are no more than this
 GRID_ROWS_SHOWN = 15           # a grid is this many rows tall at most (it scrolls), unless it is given a :layout
 GRID_CHARACTER_WIDTH = 8       # pixels that a character of the text of a grid takes (a little more than it does)
 GRID_COLUMN_PADDING = 24       # pixels of room around the widest text of a column
@@ -326,6 +329,114 @@ def widget_clear(output):
         raise LispError("widget-clear: expected an Output widget, (make-widget \"Output\")")
     out.clear_output()
     return NIL
+
+
+# ---------------------------------------------------------------------------
+# A slider over the values of a table's column
+# ---------------------------------------------------------------------------
+#
+# What is drawn for each value is kept (the outputs themselves, caught in the kernel), so moving the slider to a value
+# drawn before only swaps what one Output widget shows, which is fast enough to follow the slider as it is dragged.
+
+def slider_values(vector, who):
+    """The column's distinct values in order (numbers, dates, or text), leaving out missing ones."""
+    found = {}
+    for x in column_values(vector):
+        if x is None or x is NIL or (isinstance(x, float) and x != x):
+            continue
+        key = x.date if isinstance(x, LispDate) else x
+        found[key] = x
+    if not found:
+        raise LispError("%s: the column has no values" % who)
+    try:
+        return [found[key] for key in sorted(found)]
+    except TypeError:
+        raise LispError("%s: the column's values can't be put in order (they are of different kinds)" % who)
+
+
+def slider_label(value):
+    """A value as the slider writes it: a year stored as 2012.0 is "2012"."""
+    if isinstance(value, LispDate):
+        return value.date.isoformat()
+    if isinstance(value, (float, np.floating)) and float(value).is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def rows_with_value(table, column, value, who):
+    """The rows of the table whose column is value, as a table."""
+    columns = table_columns(table, who)
+    mask = np.array([x == value for x in column_values(dict(columns)[column])], dtype=bool)
+    return make_table_value([(name, LispVector(vector.items[mask])) for name, vector in columns])
+
+
+def drawn_outputs(draw, rows, value):
+    """What (draw rows value) prints and displays, as the outputs of an Output widget. An error in it is one of them."""
+    from IPython.utils.capture import capture_output
+
+    with capture_output() as captured:
+        try:
+            apply_proc(draw, [rows, value])
+        except LispAbort:
+            print("Aborted")
+        except Exception as e:
+            print(format_error_report(e), end="")
+    outputs = []
+    if captured.stdout:
+        outputs.append({"output_type": "stream", "name": "stdout", "text": captured.stdout})
+    for shown in captured.outputs:
+        data = {kind: base64.b64encode(content).decode("ascii") if isinstance(content, bytes) else content
+                for kind, content in shown.data.items()}
+        outputs.append({"output_type": "display_data", "data": data, "metadata": shown.metadata or {}})
+    return tuple(outputs)
+
+
+def column_slider(table, column, draw, *options):
+    """(column-slider table column draw [:value v :description s :preload #f]) -- a slider over the distinct values of
+    the table's column, in order, and below it what (draw rows value) shows for the rows that have the value the slider
+    is at. draw is a function of those rows (a table) and the value; it can plot, display, and print. Every value is
+    drawn when the slider is made, so that the picture follows the slider as it is dragged; with :preload #f (the
+    default for more than 50 values) each is drawn the first time the slider comes to it. :value is where it starts (the last value, without it). The result is a
+    widget: display-widget shows it, as does a cell whose value it is."""
+    who = "column-slider"
+    widgets = _ipywidgets(who)
+    options = keyword_options(options, ["value", "description", "preload"], who)
+    name = str(column)
+    columns = dict(table_columns(table, who))
+    if name not in columns:
+        raise LispError("%s: the table has no column %s (it has %s)" % (who, name, ", ".join(columns)))
+    if not (callable(draw) or isinstance(draw, Procedure)):
+        raise LispError("%s: draw is a function, (lambda (rows value) ...), not %s" % (who, _brief(draw)))
+    values = slider_values(columns[name], who)
+    labels = [slider_label(value) for value in values]
+    start = len(values) - 1
+    if options.get("value") is not None:
+        wanted = slider_label(options["value"])
+        if wanted not in labels:
+            raise LispError("%s: :value %s isn't one of the column's values" % (who, wanted))
+        start = labels.index(wanted)
+
+    drawn = {}                      # place in values -> the outputs for that value
+    out = widgets.Output()
+
+    def outputs_at(place):
+        if place not in drawn:
+            drawn[place] = drawn_outputs(draw, rows_with_value(table, name, values[place], who), values[place])
+        return drawn[place]
+
+    if is_true(options.get("preload", len(values) <= SLIDER_PRELOAD_LIMIT)):
+        for place in range(len(values)):
+            outputs_at(place)
+    out.outputs = outputs_at(start)
+
+    slider = widgets.SelectionSlider(options=[(label, place) for place, label in enumerate(labels)], value=start,
+                                     description=str(options.get("description", name)), continuous_update=True)
+
+    def show(change):
+        out.outputs = outputs_at(change["new"])
+
+    slider.observe(show, names="value")
+    return widgets.VBox([slider, out])
 
 
 # ---------------------------------------------------------------------------
@@ -722,6 +833,7 @@ BUILTINS = {
     "widget-on-click": widget_on_click,
     "widget-capture": widget_capture,
     "widget-clear": widget_clear,
+    "column-slider": column_slider,
     "table-grid": table_grid,
     "grid-table": grid_table,
     "grid-set-table!": grid_set_table,

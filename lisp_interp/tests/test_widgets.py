@@ -29,6 +29,50 @@ except ImportError:
     ipydatagrid = None
 
 
+@unittest.skipIf(ipywidgets is None or IPython is None, "ipywidgets and IPython are needed")
+class TestColumnSlider(LispTestCase):
+
+    TABLE = '(define t (make-table "year" #(2021 2019 2021 2020) "v" #(1 2 3 4)))'
+
+    def setUp(self):
+        super().setUp()
+        # (display prints, as it does in a notebook, so that the slider catches it)
+        self.env = lisp_builtins.make_global_env(output=lambda text: print(text, end=""))
+
+    def shown(self, box):
+        return "".join(output.get("text", "") for output in box.children[1].outputs)
+
+    def test_the_slider_has_the_values_in_order_and_shows_the_rows_of_the_one_it_is_at(self):
+        self.run_lisp(self.TABLE + '(define (draw rows year) (display (list year (table-column rows "v"))))')
+        box = self.run_lisp('(column-slider t "year" draw)')
+        slider = box.children[0]
+        self.assertEqual([label for label, _ in slider.options], ["2019", "2020", "2021"])
+        self.assertEqual((slider.value, slider.description), (2, "year"))        # starts at the last
+        self.assertEqual(self.shown(box), "(2021 #(1 3))")
+        slider.value = 0
+        self.assertEqual(self.shown(box), "(2019 #(2))")
+
+    def test_each_value_is_drawn_once_ahead_of_time_or_when_first_wanted(self):
+        self.run_lisp(self.TABLE + '(define drawn 0) (define (draw rows year) (set! drawn (+ drawn 1)))')
+        box = self.run_lisp('(column-slider t "year" draw)')
+        box.children[0].value = 0
+        self.assertShows("drawn", "3")
+        self.run_lisp('(set! drawn 0)')
+        box = self.run_lisp('(column-slider t "year" draw :preload #f :value 2020)')
+        self.assertShows("drawn", "1")
+        box.children[0].value = 0
+        box.children[0].value = 1
+        self.assertShows("drawn", "2")
+
+    def test_an_error_in_draw_is_shown_and_mistakes_are_reported(self):
+        self.run_lisp(self.TABLE)
+        box = self.run_lisp('(column-slider t "year" (lambda (rows year) (error "no good")))')
+        self.assertIn("no good", self.shown(box))
+        self.assertLispError('(column-slider t "month" car)', "no column month")
+        self.assertLispError('(column-slider t "year" 5)', "draw is a function")
+        self.assertLispError('(column-slider t "year" list :value 1999)', "isn't one of")
+
+
 @unittest.skipIf(ipywidgets is None, "ipywidgets is needed")
 class TestWidgets(LispTestCase):
 
@@ -680,6 +724,14 @@ class TestWidgetsInAKernel(unittest.TestCase):
 
     def click(self, comm_id):
         return self.send(comm_id, {"method": "custom", "content": {"event": "click"}})
+
+    def test_a_column_slider_keeps_what_a_kernel_would_display(self):
+        self.frontend.run('(define t (make-table "n" #(1 2) "v" #(1 2)))'
+                          '(define s (column-slider t "n" (lambda (rows n) (display-html (format "<b>{}</b>" n)))))')
+        for place, expected in ((1, "<b>2</b>"), (0, "<b>1</b>")):
+            self.frontend.run('(widget-set! (car (widget-get s "children")) "value" %d)' % place)
+            found = self.frontend.run('(widget-get (cadr (widget-get s "children")) "outputs")')
+            self.assertIn(expected, "".join(found.results))
 
     def test_a_cell_whose_value_is_a_widget_shows_it(self):
         cell = self.fe.run('(make-widget "IntSlider" :description "years")')

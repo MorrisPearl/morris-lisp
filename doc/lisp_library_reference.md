@@ -1806,6 +1806,7 @@ up, and an amount of 0 or less has no symbol.
 | `:names` | `#t` or how many: name the counties that have amounts, the largest first (without lists, the biggest counties) |
 | `:states` | Which states to draw, such as `'("NY" "NJ")`, in place of `:area` |
 | `:color-by`, `:size-by`, `:creds`, `:year` | Color counties, or size symbols, by a Census statistic (see "Population and economic statistics on maps" below) |
+| `:data`, `:fill`, `:key` | Color counties by your own table: `:fill` is its column of values, and `:key` its column of county codes (`GEOID` or `fips` without it). `:colors`, `:log`, `:fill-min`, `:fill-max`, `:fill-label` are as for `plot-map`. |
 | `:lines`, `:line-color`, `:line-width` | Roads, railroads, or rivers, as for `plot-map` |
 | `:width`, `:height`, `:legend` | As for `plot-map` (the default width is 11 inches) |
 
@@ -1960,6 +1961,30 @@ the symbols stand out, unless `:colors` says otherwise). Without lists (`'()`), 
 
 Countries report at different speeds, and some not at all: `literacy-rate`, `government-debt`, `gini`, and
 `poverty-rate` leave many countries gray. `worldbank-search` finds other indicators.
+
+**Counties of earlier years.** Some counties have been replaced, most of all Connecticut's 8, which became 9 planning
+regions in 2022. When `plot-county-map` has a statistic, or `:data`, for the old ones, it draws the old ones. (`plot-map`
+draws the shapes you give it: get the old ones with `(census-shapes "county" :year 2021)`.)
+
+#### `(census-history creds measure [:level "county"] [:from 2012] [:to year] [:states s])`
+The statistic (a name below, or an ACS variable) for every county, or with `:level "state"` every state, in each year, as
+a table of `year`, `GEOID`, and `value`. The default years are 2012, when all the named statistics are there, to the
+latest.
+
+**A map that follows a slider.** `column-slider` (see "Widgets in a notebook" in the language manual) draws the rows of
+one year at a time:
+
+```lisp
+(define history (census-history creds "median-household-income"))
+(define (income-map rows year)
+  (plot-county-map '() :data rows :fill "value" :fill-min 30000 :fill-max 120000 :format "${:,.0f}"
+                   :fill-label "median household income" :title (format "ACS {}" year)))
+(column-slider history "year" income-map :description "year")
+```
+
+Every year is drawn when the slider is made, which takes about half a minute for county maps of the whole country.
+`:fill-min` and `:fill-max` keep one color scale for all the years. Each year is a five-year average, so neighboring years
+share most of their data, and dollar amounts aren't adjusted for inflation.
 
 #### `(map-measures)`
 The names, as a table of `measure`, `places`, `source`, and `code` (the Census's variables or the World Bank's

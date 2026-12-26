@@ -7,6 +7,9 @@
   World Bank's World Development Indicators.
 
   (map-measures)    every name, and where its numbers come from
+  (census-history creds name [options])
+                    a Census statistic in each year, for a map that changes
+                    with the year (column-slider)
 
 A statistic without a name here can be asked for by its own code: an ACS
 variable ("B19013_001E") or a World Bank indicator ("SP.DYN.LE00.IN").
@@ -15,13 +18,15 @@ variable ("B19013_001E") or a World Bank indicator ("SP.DYN.LE00.IN").
 import math
 import re
 
-from lisp_core import LispError, NIL
+from lisp_core import LispError, NIL, Pair, keyword_options, pairs_to_list
 from lisp_data_common import records_table
 import lisp_census
+import lisp_maps
 import lisp_worldbank
 
 ACS_DATASET = "acs/acs5"
 SQUARE_METERS_PER_SQUARE_MILE = 2589988.11
+HISTORY_FIRST_YEAR = 2012           # census-history's, when all the statistics named here are there
 
 # How a statistic is written in a legend
 COUNT = "{:,.0f}"
@@ -135,6 +140,43 @@ def world_bank_values(name, year, who):
     return values, "%s (World Bank, %s)" % (label, when), value_format
 
 
+def census_history(credentials_path, name, *options):
+    """(census-history creds measure [:level "county" :from 2012 :to y :states s]) -- an ACS statistic (a name from
+    map-measures, or a variable) for every county or state in each year, as a table: year, GEOID, value. For a map that
+    changes with the year (column-slider). :level is "county" or "state"; :from and :to are the years (the 5-year
+    estimates that end in them), from 2012, when all the named statistics are there, to the latest without them.
+    :states is a state or a list of them, to have only theirs."""
+    who = "census-history"
+    options = keyword_options(options, ["level", "from", "to", "states"], who)
+    name, credentials_path = str(name), str(credentials_path)
+    level = str(options.get("level", "county"))
+    if level not in ("county", "state"):
+        raise LispError('%s: :level is "county" or "state"' % who)
+    first = int(options.get("from", HISTORY_FIRST_YEAR))
+    last = options.get("to")
+    if last is None:
+        last = lisp_census.dataset_path(credentials_path, ACS_DATASET, NIL, who).split("/")[0]
+    last = int(last)
+    if first > last:
+        raise LispError("%s: :from %d is after :to %d" % (who, first, last))
+    wanted = None
+    if options.get("states") is not None:
+        states = options["states"]
+        states = pairs_to_list(states) if isinstance(states, Pair) else [states]
+        wanted = {lisp_maps.state_code(state, who) for state in states}
+    areas = {}
+    if name == "population-density":
+        years = [None] + lisp_maps.RETIRED_COUNTIES_YEARS
+        areas = (lisp_maps.county_land_areas("20m", years, who) if level == "county"
+                 else lisp_maps.state_land_areas("20m", who))
+    rows = []
+    for year in range(first, last + 1):
+        values, _, _ = census_values(name, level, areas, credentials_path, year, who)
+        rows.extend({"year": year, "GEOID": code, "value": values[code]}
+                    for code in sorted(values) if wanted is None or code[:2] in wanted)
+    return records_table(rows)
+
+
 def map_measures():
     """(map-measures) -- the statistics plot-map and plot-county-map can color or size by (:color-by, :size-by), as
     a table: measure (its name), places ("US counties and states", or "countries"), source, and code (the Census's
@@ -150,5 +192,6 @@ def map_measures():
 
 
 BUILTINS = {
+    "census-history": census_history,
     "map-measures": map_measures,
 }

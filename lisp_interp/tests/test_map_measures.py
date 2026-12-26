@@ -91,6 +91,34 @@ class TestMapMeasures(LispTestCase):
         spec = self.specs[-1]
         self.assertEqual((spec["fill"]["format"], spec["symbols"]["format"]), ("{:,.1f}", "{:,.1f}"))
 
+    def test_history_and_a_map_of_a_table_of_values(self):
+        self.run_lisp('(define h (census-history "c.json" "population" :from 2019 :to 2020 :states "NY"))')
+        self.assertShows('(table-row-count h)', "4")
+        self.assertShows('(table-column h "year")', "#(2019 2019 2020 2020)")
+        self.run_lisp('(plot-county-map \'() :data (table-where h "year" 2020) :fill "value" :states "NY")')
+        spec = self.specs[-1]
+        self.assertEqual(sorted(spec["fill"]["values"]), [1000.0, 3000.0])
+        self.assertEqual(spec["fill"]["label"], "value")
+        self.assertLispError('(plot-county-map \'() :data h)', "go together")
+        self.assertLispError('(census-history "c.json" "population" :from 2020 :to 2019)', "is after")
+
+    def test_retired_counties_are_drawn_for_their_values(self):
+        # today's Connecticut has planning regions (09110); values for the old county (09001) need the old boundaries
+        def county(code):
+            return ([square(-72, 41)], [code, "c", code[:2], 2589988])
+
+        def fake_download(url, cache_hours, headers, who, shown_url=None):
+            if "_state_" in url:
+                return shapefile_zip([([square(-73, 41, 3)], ["09"])], STATE_FIELDS)
+            return shapefile_zip([county("09001" if "2021" in url else "09110")], COUNTY_FIELDS)
+
+        with mock.patch.object(self.lisp_maps.lisp_http, "download", fake_download):
+            self.run_lisp('(plot-county-map \'() :states "CT" :fill "v" :data (make-table "GEOID" #("09001") "v" #(5)))')
+            spec = self.specs[-1]
+            self.assertEqual(spec["fill"]["values"], [5.0])                 # the old county, and not the new region
+            self.run_lisp('(plot-county-map \'() :states "CT" :fill "v" :data (make-table "GEOID" #("09110") "v" #(7)))')
+            self.assertEqual(self.specs[-1]["fill"]["values"], [7.0])
+
     def test_countries(self):
         import lisp_world_maps
         rings = [np.array(square(0, 45, 3), dtype=float)]
@@ -106,7 +134,7 @@ class TestMapMeasures(LispTestCase):
         self.assertEqual(self.asked, ("SP.DYN.LE00.IN", {"start-year": 2023, "end-year": 2023}))
 
     def test_mistakes_and_the_list_of_statistics(self):
-        self.assertLispError('(plot-county-map \'())', "give :color-by or :size-by")
+        self.assertLispError('(plot-county-map \'())', "give :color-by, :size-by")
         self.assertLispError('(plot-county-map \'() :color-by "population")', "give :creds")
         self.assertLispError('(plot-county-map \'() :creds "c.json" :color-by "happiness")', "no statistic")
         self.assertLispError('(plot-county-map \'() :creds "c.json" :color-by "population" :area "states")',
