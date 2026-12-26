@@ -49,6 +49,7 @@ that use all this are described in
   - [Baby bonds](#baby-bonds)
   - [Census data](#census-data)
   - [Maps](#maps)
+  - [The rest of the world](#the-rest-of-the-world)
   - [BLS data](#bls-data)
   - [BEA data](#bea-data)
   - [SQLite](#sqlite)
@@ -1601,6 +1602,8 @@ Every dataset, as a table of `title`, `dataset` (the name to give
 - or both.
 
 `plot-county-map` draws one or more lists of amounts by county, such as several banks' deposits.
+For places outside the United States, `world-shapes` gets countries, provinces, and districts, and `world-lines` roads,
+railroads, and rivers (in `lisp_world_maps.py`; see "The rest of the world" below).
 
 A map goes where every chart goes: inline in a notebook, or a one-line
 summary at the console. `save-chart` saves it.
@@ -1656,6 +1659,68 @@ a projection fitted to it.
   with the boundary files. Its populations are mostly of metropolitan areas,
   and a few are odd (Irvine, California, has 3 million), which changes the
   order in which cities are tried.
+
+### The rest of the world
+
+`world-shapes` gives a table that `plot-map` draws, like one from `census-shapes`:
+
+```lisp
+(plot-map (world-shapes "admin0") :fill "population" :log #t)              ; every country
+(plot-map (world-shapes "admin0" :in "Africa") :fill "gdp" :log #t :cities #t)
+(plot-map (world-shapes "admin1" :in "France") :cities #t :lines (list "roads" "rivers"))
+(plot-map (world-shapes "admin2" :in "Kenya")
+          :borders (world-shapes "admin1" :in "Kenya" :source "geoboundaries")
+          :lines "roads" :cities #t)
+```
+
+**Where it comes from.** Each file is downloaded when it is first asked for, and kept for good with the Census's
+boundary files. No key is needed.
+
+| What | From | Size of the download |
+|---|---|---|
+| Countries (`"admin0"`) | [Natural Earth](https://www.naturalearthdata.com), public domain | 1 MB (50m) or 5 MB (10m) |
+| States and provinces (`"admin1"`) | Natural Earth | 15 MB, every country |
+| Districts and counties (`"admin2"`) | [geoBoundaries](https://www.geoboundaries.org), an open license for each country | a few MB a country; some are 40 MB |
+| Roads, railroads, rivers | Natural Earth | 9, 15, and 2 MB |
+
+geoBoundaries' licenses ask that it, and the source of each country's file, be credited; the `license` and `provider`
+columns say what they are. Natural Earth draws borders as they are controlled on the ground, and governments don't all
+agree with them.
+
+**What a map shows.** A country's map is of its main body: France's doesn't reach to French Guiana, and it takes a map
+of French Guiana's own places to see it. A map of several countries of one continent stays within the continent, so
+Europe's map shows the western part of Russia. Continents and countries are drawn with the Lambert azimuthal
+equal-area projection, and the world with the Equal Earth projection, so areas compare truly. For the United States,
+`census-shapes` is better: it has Alaska and Hawaii in insets.
+
+**Data about countries.** `GEOID` is a country's three-letter ISO code (`"KEN"`), so `plot-map`'s `:data` and `:key`
+match the data of the World Bank and others that use those codes. Provinces have ISO 3166-2 codes (`"FR-01"`) where
+there are ones; districts have geoBoundaries' own codes, so match them by `NAME` with `:symbol-data` and `table-join`.
+
+#### `(world-shapes level [:in where :resolution r :source s])`
+A table with a row for each place: `GEOID`, `NAME`, `country`, `continent`, and the outline (`shape`). Countries also
+have `population` and `gdp` (millions of dollars); provinces their `type`; districts their `license` and `provider`.
+
+| Option | What it does |
+|---|---|
+| `level` | `"admin0"` (countries), `"admin1"` (states, provinces), or `"admin2"` (districts, counties) |
+| `:in` | A continent (`"Africa"`, `"Asia"`, `"Europe"`, `"North America"`, `"Oceania"`, `"South America"`, `"Antarctica"`), a country's name or three-letter code, or a list of them. The default is the whole world. `"admin2"` needs countries. |
+| `:resolution` | For countries: `"10m"`, `"50m"`, or `"110m"` (the simplest). The default is 10m for countries asked for by name, 50m otherwise. |
+| `:source` | `"geoboundaries"` takes `"admin1"` from geoBoundaries, whose provinces fit its districts exactly |
+
+#### `(world-lines kind)`
+The major `"roads"`, `"railroads"`, or `"rivers"` of the world, as a table: `name`, `type`, `rank` (the smaller, the
+more important), and `shape`. Any map, of the United States too, draws lines with `:lines` — a kind, a list of kinds,
+or a table from `world-lines`, so that you can keep only some:
+
+```lisp
+(define roads (world-lines "roads"))
+(define main-roads (table-filter roads (<= (table-column roads "rank") 4)))
+(plot-map (world-shapes "admin0" :in "Europe") :lines main-roads)
+```
+
+Lines are drawn only on the places of the map. Roads are major highways only, and Natural Earth's are a few years old:
+good for showing where places are, not for finding the way.
 
 #### `(census-shapes level [:state s :year y :resolution r])`
 The places of one kind, as a table: a row for each place, with its codes
@@ -1727,6 +1792,7 @@ up, and an amount of 0 or less has no symbol.
 | `:format` | How the legend writes amounts, as for `plot-map`. By default they are dollars: `$2.5 billion`. |
 | `:county-lines` | `#f` to leave out the counties' outlines, and show only the states' |
 | `:cities` | `#t` or how many: name the major cities (see above) |
+| `:lines`, `:line-color`, `:line-width` | Roads, railroads, or rivers, as for `plot-map` |
 | `:width`, `:height`, `:legend` | As for `plot-map` (the default width is 11 inches) |
 
 Amounts in counties that aren't on the map (Alaska's on a map of the lower 48, or Guam's on any) are totaled in a note
@@ -1786,6 +1852,8 @@ such as a column `table-join` added, or `ALAND`.
 | `:edge-color`, `:edge-width` | The places' outlines (default white and thin when colored, gray otherwise) |
 | `:title`, `:legend` | The title, and `#f` for no legends |
 | `:cities` | `#t` or how many: name the major cities (see above) |
+| `:lines` | Draw `"roads"`, `"railroads"`, `"rivers"`, a list of those, or a table from `world-lines` |
+| `:line-color`, `:line-width` | The lines' color and width, in points. By default each kind has its own. |
 | `:width`, `:height` | The map's size in inches. The default is 8 wide, and as tall as the map needs. |
 
 The color bar is beside the map. The symbols' sizes (three round values),

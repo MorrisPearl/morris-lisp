@@ -3,7 +3,8 @@
 ; Maps: the Census Bureau's outlines of states, counties, census tracts,
 ; and ZIP code areas (census-shapes), drawn with an equal-area projection
 ; (plot-map) -- each place colored by a value, a symbol on each sized by a
-; value, or both -- and banks' deposits by county (plot-county-map). See "Maps" in the library manual.
+; value, or both -- and banks' deposits by county (plot-county-map), and places elsewhere in the world
+; (world-shapes). See "Maps" in the library manual.
 ;
 ; The outlines need no key; the data here comes from the Census and the
 ; BEA, so it needs your credentials file ("us_census_api_key" and
@@ -69,3 +70,12 @@
 (plot-map manhattan :data incomes :key '("state" "county" "tract") :fill "B19013_001E"
           :fill-label "median household income" :format "${:,.0f}"
           :title "Median household income, Manhattan's census tracts")
+
+; --- 7. The rest of the world ---------------------------------------------------------------
+; Countries, colored by population; then one country's districts, with its roads and major cities.
+; Each file is downloaded the first time it is asked for.
+(plot-map (world-shapes "admin0" :in "Africa") :fill "population" :log #t :cities #t
+          :title "Africa, by population")
+(plot-map (world-shapes "admin2" :in "Kenya")
+          :borders (world-shapes "admin1" :in "Kenya" :source "geoboundaries")
+          :lines "roads" :cities #t :title "Kenya's sub-counties and main roads")

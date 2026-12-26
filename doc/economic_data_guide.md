@@ -589,6 +589,7 @@ borders drawn over it (add `:cities #t` to name the major cities):
 | `census-profile` | A standard profile of any place | Census | [Census data](lisp_library_reference.md#census-data) |
 | `census-get`, `census-variables`, `census-geographies`, `census-datasets` | Any Census dataset | Census | [Census data](lisp_library_reference.md#census-data) |
 | `census-shapes`, `plot-map`, `plot-county-map` | Outlines of places, and maps of them; amounts by county | Census | [Maps](lisp_library_reference.md#maps) |
+| `world-shapes`, `world-lines` | Countries, provinces, and districts anywhere; roads, railroads, rivers | Natural Earth, geoBoundaries | [Maps](lisp_library_reference.md#maps) |
 | `fred-table` | Any FRED series, by date | FRED | [FRED](lisp_library_reference.md#fred-federal-reserve-bank-of-st-louis-data) |
 | `http-get-json`, `http-get-csv`, `http-get-text` | Anything at a web address | any website | [Downloading data from the web](lisp_library_reference.md#downloading-data-from-the-web) |
 | `sec-income-statement`, `sec-balance-sheet`, `sec-cash-flow-statement`, `sec-financials`, `sec-values`, `sec-facts`, `sec-concepts`, `sec-company` | Companies' financial statements | SEC | [SEC financial statements](lisp_library_reference.md#sec-financial-statements) |

@@ -1567,7 +1567,8 @@ histogram (`plot-histogram`); and panels that share an X axis (`plot-panels`).
 `map_example.lsp` draws the Census Bureau's outlines (`census-shapes`) with `plot-map`:
 each place colored by a value (per capita income for every county, on a log scale) or a
 symbol sized by one, with the states' borders drawn on top. It also draws two banks' deposits in each county where they
-have branches (`fdic-county-deposits`, `plot-county-map`), a color and shape for each bank, with the major cities named (`:cities`).
+have branches (`fdic-county-deposits`, `plot-county-map`), a color and shape for each bank, with the major cities named (`:cities`). Last, it maps places elsewhere (`world-shapes`): Africa's countries, and
+Kenya's sub-counties with its main roads (`:lines`).
 
 ---
 
