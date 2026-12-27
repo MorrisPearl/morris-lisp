@@ -24,8 +24,8 @@ export function setValue(byYear, year, geoid, value) {
   byYear.get(year).set(geoid, value);
 }
 
-export async function fetchOk(fetcher, url) {
-  const response = await fetcher(url);
+export async function fetchOk(fetcher, url, options) {
+  const response = await fetcher(url, options);
   if (!response.ok) {
     // The address is left out of the message, since it may have a key in it.
     throw new Error(`${new URL(url).host} answered ${response.status}`);

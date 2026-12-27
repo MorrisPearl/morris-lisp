@@ -1,7 +1,7 @@
 // The county map page's server. The page (public/) asks it for:
 //
 //   /api/catalog                      every variable of the Census's American Community Survey, and the years each was asked
-//   /api/data?source=S&name=N         a statistic for every county in each year (src/dataset.js); source is acs, zillow, bls, fdic or noaa
+//   /api/data?source=S&name=N         a statistic for every county in each year (src/dataset.js); source is acs, zillow, bls, fdic, noaa or spending
 //
 // Each answer is made from its source the first time it is asked for, and kept in R2 until it is too old.
 
@@ -10,11 +10,12 @@ import { houseValues, economyValues } from "./cloud-databases.js";
 import { NATIONAL } from "./dataset.js";
 import { depositsDataset } from "./fdic.js";
 import { climateDataset, CLIMATE } from "./noaa.js";
+import { spendingDataset, SPENDING } from "./spending.js";
 
 const CACHE_VERSION = "v2";             // change it when the form of an answer changes, so that old ones are not used
 const PUERTO_RICO = "72";             // its counties' codes begin with this
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
-const DAYS_TO_KEEP = { catalog: 7, acs: 30, zillow: 1, bls: 1, fdic: 30, noaa: 7 };
+const DAYS_TO_KEEP = { catalog: 7, acs: 30, zillow: 1, bls: 1, fdic: 30, noaa: 7, spending: 30 };
 
 // The answer kept under the key, or else the one make() gives, which is then kept. If it cannot be made, an old one is better than none.
 async function kept(env, key, days, make) {
@@ -70,6 +71,7 @@ async function request(env, fetcher, url) {
     "fdic/branches": () => depositsDataset(fetcher, new Date().getFullYear(), true),
   };
   for (const climate of Object.keys(CLIMATE)) makers[`noaa/${climate}`] = () => climateDataset(fetcher, climate);
+  for (const kind of Object.keys(SPENDING)) makers[`spending/${kind}`] = () => spendingDataset(fetcher, new Date(), kind);
   const key = `${source}/${name}`;
   return Object.hasOwn(makers, key) ? { key, make: makers[key] } : null;
 }
@@ -95,5 +97,5 @@ export async function handle(incoming, env, fetcher) {
 }
 
 export default {
-  fetch: (incoming, env) => handle(incoming, env, (url) => fetch(url)),
+  fetch: (incoming, env) => handle(incoming, env, (url, options) => fetch(url, options)),
 };

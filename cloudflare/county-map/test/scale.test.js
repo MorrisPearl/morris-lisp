@@ -33,3 +33,9 @@ test("a log scale, one value, nearly all the same, and no values", () => {
   assert.deepEqual([mostlyZero.low, mostlyZero.high], [0, 9]);
   assert.equal(makeScale([[null]], false).high, 1);
 });
+
+test("the actual extremes; a statistic that keeps one color scheme", () => {
+  const scale = makeScale([[-5, ...upTo(100)]], false, true);
+  assert.deepEqual([scale.signed, scale.lowest, scale.highest], [false, -5, 100]);
+  assert.equal(barPosition(makeScale([[-5, 1, 10, 100]], true, true), -5), 0);
+});

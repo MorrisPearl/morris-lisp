@@ -13,10 +13,22 @@ Anyone who has the address can use it. There is no password, and nothing on it i
 | House value and its change | Zillow, from the `house-prices` database | 2000 on |
 | Unemployment rate, jobs, weekly pay | BLS, from the `local-economy` database | 2000 or 2001 on |
 | Deposits and branches of banks | FDIC Summary of Deposits | 1994 on |
-| Temperature and precipitation | NOAA nClimDiv (not Hawaii or Puerto Rico) | 1895 on, complete years |
+| Federal contracts, grants, and all awards, per resident | USAspending.gov (federal money only) | fiscal 2008 on |
+| Temperature (average, daily high, daily low) and precipitation | NOAA nClimDiv (not Hawaii or Puerto Rico) | 1895 on, complete years |
+
+Checkboxes add cities and major airports (Natural Earth), major military bases (the Census Bureau's file of military installations: those of
+100 square kilometers or more, and a few small ones with very many people) and American Indian reservations (the Census Bureau's boundaries,
+without its statistical areas).
+
+Federal spending is by place of performance, divided by one recent population for every year. Grants to states are booked in the capital's county
+and Medicare payments in the insurer's, so grants and all awards show those more than where the money is finally spent. There is no comparable free
+county series of state and local spending: the Census's Census of Governments has each government's finances only every five years.
 
 Under the slider is the country's figure for the year: the source's own national number (so a median is the national median, not an average of the
 counties'). The Census's leaves out Puerto Rico, NOAA's is for the 48 contiguous states, and the FDIC's adds up every branch.
+
+Under the names of the color bar's ends are the highest and lowest values of any county in any year. The federal spending maps start on a log
+scale.
 
 The colors are on one scale for all the years of a statistic, which ends at the 1st and 99th percentiles of the county-year values
 (`public/scale.js`); a statistic with values on both sides of zero, such as the change in house values, is red below zero and blue above, the same distance each way. In a county's tooltip is its name and value. Dollar amounts are not adjusted for
@@ -30,7 +42,7 @@ answer is made from its source the first time it is asked for, then kept in the 
 BLS, which `schwab-updater` loads; 7 to 30 days for the others). So no job has to run to keep it current, and anything in the bucket can be deleted.
 
 The page is `public/index.html` and `public/map.js`, plain JavaScript. `public/shapes.json` has the outlines, made by `build_shapes.py` from the same
-boundary files and projection as `plot-county-map`; run it again only if county boundaries change.
+boundary files and projection as `plot-county-map`, and the cities, airports, bases and reservations; run it again only if those change.
 
 ## Changing and deploying it
 

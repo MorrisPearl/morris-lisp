@@ -17,6 +17,8 @@ const WASHINGTON_DC = { noaa: "18511", census: "11001" };       // NOAA puts it 
 
 export const CLIMATE = {
   "temperature": { file: "tmpccy", nationFile: "tmpcst", label: "average temperature (°F)", format: "number", total: false },
+  "high-temperature": { file: "tmaxcy", nationFile: "tmaxst", label: "average daily high temperature (°F)", format: "number", total: false },
+  "low-temperature": { file: "tmincy", nationFile: "tminst", label: "average daily low temperature (°F)", format: "number", total: false },
   "precipitation": { file: "pcpncy", nationFile: "pcpnst", label: "precipitation in the year (inches)", format: "number", total: true },
 };
 

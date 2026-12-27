@@ -1989,7 +1989,8 @@ share most of their data, and dollar amounts aren't adjusted for inflation.
 
 The same map is a web page too, for someone without the interpreter: <https://county-map.morris-pearl.workers.dev>. Its menu
 has these statistics, any variable of the Census's detailed tables, Zillow's house values, the BLS's jobs, the FDIC's
-deposits, and NOAA's weather (`cloudflare/county-map/README.md`).
+deposits, federal spending in each county, and NOAA's weather, and checkboxes add cities, airports, military bases and
+reservations (`cloudflare/county-map/README.md`).
 
 #### `(map-measures)`
 The names, as a table of `measure`, `places`, `source`, and `code` (the Census's variables or the World Bank's

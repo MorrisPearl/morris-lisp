@@ -17,12 +17,23 @@
   #year { width: min(420px, 70vw); }
   #status { text-align: center; min-height: 1.4em; color: #555; }
   #map { width: 100%; height: auto; }
-  #map .county { stroke: #fff; stroke-width: 0.25; }
+  /* White state lines stand out from the colors; the county lines are fainter so as not to compete with them */
+  #map .county { stroke: #fff; stroke-width: 0.25; stroke-opacity: 0.4; }
   /* With reds and blues, zero is nearly white: darker edges, and a darker "no data", to tell them apart */
   #map.signed .county { stroke: #999; }
+  #map.signed .state { stroke: #333; stroke-width: 0.8; }
   #map.signed .none { fill: #b4b4b4; }
-  #map .county:hover { stroke: #000; stroke-width: 1; }
-  #map .state { fill: none; stroke: #333; stroke-width: 0.8; pointer-events: none; }
+  #map .county:hover { stroke: #000; stroke-width: 1; stroke-opacity: 1; }
+  #map .state { fill: none; stroke: #fff; stroke-width: 1.4; stroke-linejoin: round; pointer-events: none; }
+  /* The names let the pointer through to the county under them; a symbol with a tooltip does not */
+  #map .place { pointer-events: none; }
+  #map .place .symbol { pointer-events: auto; }
+  /* a white edge around the black letters, so that they can be read on any color */
+  #map .place text { font-size: 10px; stroke: #fff; stroke-width: 2.5; paint-order: stroke; }
+  #map .place circle, #map .place rect { fill: #000; stroke: #fff; stroke-width: 1; }
+  #map .place .base { fill: #d7191c; stroke: #fff; stroke-width: 1; }
+  #map .reservation { fill: none; stroke: #000; stroke-width: 1; stroke-dasharray: 3 1.5; }
+  #map text.extreme { font-size: 10px; fill: #555; }
   #map text { font-size: 12px; fill: #111; }
   #map .title { font-size: 16px; }
   #about { font-size: 12px; color: #555; }
@@ -33,6 +44,10 @@
   <label for="measure">Color the map by</label>
   <select id="measure"></select>
   <label><input type="checkbox" id="log"> log scale</label>
+  <label><input type="checkbox" id="cities" checked> cities</label>
+  <label><input type="checkbox" id="airports"> airports ◆</label>
+  <label><input type="checkbox" id="bases"> military bases <span style="color: #d7191c">★</span></label>
+  <label><input type="checkbox" id="reservations"> reservations (dashed)</label>
   <div id="census" hidden>
     <input type="search" id="search" placeholder="Search the Census's tables: commute, veterans, heating fuel…" size="48">
     <select id="table" aria-label="Census table"></select>
@@ -54,7 +69,11 @@
 <p id="about">
   Census: the American Community Survey's 5-year estimates (each year's figure covers the five years that end in it, in that year's dollars).
   House values: Zillow Home Value Index, average of the year's months. Unemployment, jobs and pay: Bureau of Labor Statistics.
-  Deposits: FDIC Summary of Deposits, June 30. Weather: NOAA nClimDiv. Outlines: Census Bureau.
+  Deposits: FDIC Summary of Deposits, June 30. Weather: NOAA nClimDiv (a year's high is the average of its days' highs, not its hottest day).
+  Federal spending: USAspending.gov, by federal fiscal year and place of performance, divided by each county's recent population in every year.
+  It is federal money only, not state or local. Much of it is booked where the recipient is rather than where it ends up: grants for state programs
+  in the capital's county, and Medicare payments in the insurer's. Outlines: Census Bureau. Cities and airports: Natural Earth.
+  Military bases (the largest by area, and a few others) and reservations (without the statistical areas): Census Bureau.
   The colors are on one scale for all the years, so that they can be compared. They end at the 1st and 99th percentiles of all the counties'
   values: a county beyond an end has that end's color (its value is in its tooltip).
 </p>

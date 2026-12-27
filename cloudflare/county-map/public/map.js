@@ -39,8 +39,15 @@ const MENU = {
     ["fdic/deposits", "Deposits at bank branches"],
     ["fdic/branches", "Number of bank branches"],
   ],
+  "Federal spending (USAspending)": [
+    ["spending/contracts", "Federal contracts per resident"],
+    ["spending/grants", "Federal grants per resident"],
+    ["spending/all", "All federal awards per resident"],
+  ],
   "Weather (NOAA)": [
     ["noaa/temperature", "Average temperature"],
+    ["noaa/high-temperature", "Average daily high temperature"],
+    ["noaa/low-temperature", "Average daily low temperature"],
     ["noaa/precipitation", "Precipitation"],
   ],
 };
@@ -48,12 +55,17 @@ const MENU = {
 const NO_DATA_COLOR = "#c8c8c8";
 const SVG = "http://www.w3.org/2000/svg";
 const TITLE_HEIGHT = 30;            // above the map
-const BAR_AREA = 130;               // to the right of it, for the color bar and its label
+const BAR_AREA = 160;               // to the right of it, for the color bar and its label
 const LEGEND_HEIGHT = 30;           // below it, for "no data"
 const BAR_WIDTH = 18;
 const BAR_SHARE = 0.6;              // the color bar is this much of the map's height
 const MILLION = 1000000;
+const SHOW_CENTS_BELOW = 10;        // dollar amounts smaller than this are written with their cents
 const TICK_GAP = 14;                // the closest a tick's name may be to the name of an end of the bar
+const EXTREME_LINE = 12;            // the highest and lowest values are written this far under the names of the bar's ends
+const DOT_RADIUS = 2.5;             // a city's dot, and half the side of an airport's square
+const STAR_RADIUS = 5;              // a military base's star, to its points
+const STAR_INNER = 2;               // and to the corners between them
 const GRADIENT_STEPS = 40;          // the color bar is drawn as this many shades
 const TICKS = 6;                    // about how many values the color bar names
 const SEARCH_RESULTS = 200;         // the most tables a search lists
@@ -67,6 +79,7 @@ let paths = new Map();              // county code -> its <path>
 let drawnSet = "";                  // which counties are drawn, to know when to draw them again
 let asked = 0;                      // counts the requests, so that a late answer is not drawn over a newer one
 const parts = {};                   // the pieces of the drawing that change
+const LAYERS = ["cities", "airports", "bases", "reservations"];      // each has a checkbox of the same name
 
 function make(name, attributes, parent) {
   const node = document.createElementNS(SVG, name);
@@ -78,7 +91,10 @@ function make(name, attributes, parent) {
 function formatted(value) {
   const whole = { maximumFractionDigits: 0 };
   const one = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
-  if (data.format === "dollars") return (value < 0 ? "-$" : "$") + Math.abs(value).toLocaleString("en-US", whole);
+  if (data.format === "dollars") {
+    const cents = Math.abs(value) < SHOW_CENTS_BELOW && !Number.isInteger(value);      // or $0.40 would be "$0"
+    return (value < 0 ? "-$" : "$") + Math.abs(value).toLocaleString("en-US", cents ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : whole);
+  }
   if (data.format === "percent") return value.toLocaleString("en-US", one) + "%";
   return value.toLocaleString("en-US", data.format === "count" ? whole : one);
 }
@@ -118,11 +134,50 @@ function drawFrame() {
   const map = make("g", { transform: `translate(0 ${TITLE_HEIGHT})` }, svg);
   parts.counties = make("g", {}, map);
   for (const d of shapes.states) make("path", { class: "state", d }, map);
+  parts.reservations = make("g", {}, map);
+  for (const { d, name } of shapes.reservations) {
+    make("title", {}, make("path", { class: "reservation", d }, parts.reservations)).textContent = name;
+  }
+  parts.bases = make("g", { class: "place" }, map);
+  for (const [x, y, short, name, side] of shapes.bases) {
+    make("title", {}, make("path", { class: "base symbol", d: star(x, y) }, parts.bases)).textContent = name;
+    if (side) placeName(parts.bases, x, y, short, side);
+  }
+  parts.cities = make("g", { class: "place" }, map);
+  for (const [x, y, name, side] of shapes.cities) {
+    make("circle", { cx: x, cy: y, r: DOT_RADIUS }, parts.cities);
+    placeName(parts.cities, x, y, name, side);
+  }
+  parts.airports = make("g", { class: "place" }, map);
+  for (const [x, y, code, name, side] of shapes.airports) {
+    const square = { class: "symbol", x: x - DOT_RADIUS, y: y - DOT_RADIUS, width: 2 * DOT_RADIUS, height: 2 * DOT_RADIUS, transform: `rotate(45 ${x} ${y})` };
+    make("title", {}, make("rect", square, parts.airports)).textContent = name;
+    if (side) placeName(parts.airports, x, y, code, side);
+  }
   parts.bar = make("g", {}, svg);
   const legend = make("g", { transform: `translate(${shapes.width / 2 - 35} ${shapes.height + TITLE_HEIGHT + 8})` }, svg);
   make("rect", { class: "none", width: 24, height: 12, fill: NO_DATA_COLOR }, legend);
   make("text", { x: 32, y: 10 }, legend).textContent = "no data";
   parts.legend = legend;
+}
+
+function placeName(parent, x, y, name, side) {
+  const [dx, dy, anchor] = { right: [4, 3.5, "start"], left: [-4, 3.5, "end"], above: [0, -5, "middle"], below: [0, 12, "middle"] }[side];
+  make("text", { x: x + dx, y: y + dy, "text-anchor": anchor }, parent).textContent = name;
+}
+
+// A five-pointed star's path
+function star(x, y) {
+  const points = Array.from({ length: 10 }, (_, i) => {
+    const radius = i % 2 ? STAR_INNER : STAR_RADIUS;
+    const angle = (i * Math.PI) / 5;
+    return `${(x + radius * Math.sin(angle)).toFixed(1)},${(y - radius * Math.cos(angle)).toFixed(1)}`;
+  });
+  return `M${points.join("L")}Z`;
+}
+
+function showLayers() {
+  for (const layer of LAYERS) parts[layer].style.display = element(layer).checked ? "" : "none";
 }
 
 function drawBar() {
@@ -150,8 +205,15 @@ function drawBar() {
   if (scale.below) ends.push([scale.low, "≤ "]);
   if (scale.above) ends.push([scale.high, "≥ "]);
   for (const [value, sign] of ends) tick(value, sign + short(value));
+  // Under the name of each end, the actual highest or lowest value of any county in any year
+  const extremes = [[scale.high, `highest: ${short(scale.highest)}`], [scale.low, `lowest: ${short(scale.lowest)}`]];
+  for (const [end, text] of extremes) {
+    make("text", { class: "extreme", x: left + BAR_WIDTH + 7, y: yOf(end) + 4 + EXTREME_LINE }, parts.bar).textContent = text;
+  }
   for (const value of ticks()) {
-    if (ends.every(([end]) => Math.abs(yOf(end) - yOf(value)) >= TICK_GAP)) tick(value, short(value));
+    // clear of the names of the ends, and of the lines under them
+    const clear = (end) => yOf(value) - yOf(end) >= TICK_GAP + EXTREME_LINE || yOf(end) - yOf(value) >= TICK_GAP;
+    if (ends.every(([end]) => clear(end)) && extremes.every(([end]) => clear(end))) tick(value, short(value));
   }
   // A long name of a Census field is cut short here; the whole of it is in the tooltip and the menus.
   const name = data.label.length > 70 ? data.label.slice(0, 69) + "…" : data.label;
@@ -199,7 +261,7 @@ function drawYear() {
   let missing = false;
   for (const [code, path] of paths) {
     const value = values.get(code);
-    const none = value === undefined || (scale.log && value <= 0);
+    const none = value === undefined;
     missing ||= none;
     path.classList.toggle("none", none);
     path.setAttribute("fill", none ? NO_DATA_COLOR : colorOf(scale, value));
@@ -211,7 +273,7 @@ function drawYear() {
 
 function redrawScale() {
   if (!data) return;
-  scale = makeScale(data.values, element("log").checked);
+  scale = makeScale(data.values, element("log").checked, data.oneColorScheme);
   element("log").disabled = scale.signed;       // a log scale has no values below zero
   element("map").classList.toggle("signed", scale.signed);
   drawBar();
@@ -243,6 +305,8 @@ async function load(source, name, percent) {
     if (number !== asked) return;
     if (!answer.years.length) throw new Error("There is no county data for this field.");
     const before = data ? data.years[Number(element("year").value)] : null;
+    // A statistic that starts out on a log scale checks the box; going on to another one unchecks it again
+    if (answer.log || data?.log) element("log").checked = Boolean(answer.log);
     data = answer;
     const slider = element("year");
     slider.max = data.years.length - 1;
@@ -322,6 +386,8 @@ async function start() {
   menu.addEventListener("change", chooseMeasure);
   element("year").addEventListener("input", drawYear);
   element("log").addEventListener("change", redrawScale);
+  for (const layer of LAYERS) element(layer).addEventListener("change", showLayers);
+  showLayers();
   element("search").addEventListener("input", showTables);
   element("search").addEventListener("change", chooseField);      // Enter, after a search that leaves the table wanted
   element("table").addEventListener("change", () => { showFields(); chooseField(); });

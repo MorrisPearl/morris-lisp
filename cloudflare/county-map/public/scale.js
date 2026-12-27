@@ -16,16 +16,18 @@ function percentile(sorted, percent) {
 
 // The scale of values (a list for each year, with null where there is none):
 //   low, high    the values at the two ends of the color bar
+//   lowest, highest  the actual extremes of the values
 //   below, above whether some values are beyond those ends (they have the end's color)
 //   log          a log scale, of the values above 0 only
 //   signed       some values are below zero and some above: reds and blues, with the ends the same distance from zero, so that the same size of
-//                rise and of fall have the same depth of color
-function makeScale(years, wantLog) {
+//                rise and of fall have the same depth of color (never, if oneColorScheme: a few values below zero among many above it)
+function makeScale(years, wantLog, oneColorScheme = false) {
   const all = Float64Array.from(years.flat().filter((value) => value !== null)).sort();
-  const signed = all.length > 0 && all[0] < 0 && all.at(-1) > 0;
+  const signed = !oneColorScheme && all.length > 0 && all[0] < 0 && all.at(-1) > 0;
+  const extremes = { lowest: all[0] ?? 1, highest: all.at(-1) ?? 1 };
   const log = wantLog && !signed;
   const values = log ? all.filter((value) => value > 0) : all;
-  if (!values.length) return { low: 1, high: 1, below: false, above: false, log, signed: false };
+  if (!values.length) return { low: 1, high: 1, ...extremes, below: false, above: false, log, signed: false };
   let low = percentile(values, LOW_PERCENTILE);
   let high = percentile(values, HIGH_PERCENTILE);
   if (low === high) {       // nearly every county has the same value: then the whole range
@@ -36,11 +38,12 @@ function makeScale(years, wantLog) {
     high = Math.max(Math.abs(low), Math.abs(high));
     low = -high;
   }
-  return { low, high, below: values[0] < low, above: values.at(-1) > high, log, signed };
+  return { low, high, ...extremes, below: all[0] < low, above: all.at(-1) > high, log, signed };
 }
 
 // 0 to 1: how far along the color bar a value is
 function barPosition(scale, value) {
+  if (scale.log && value <= 0) return 0;       // no logarithm: the low end
   const transform = scale.log ? Math.log : (x) => x;
   const span = transform(scale.high) - transform(scale.low);
   return span ? Math.min(1, Math.max(0, (transform(value) - transform(scale.low)) / span)) : 0.5;

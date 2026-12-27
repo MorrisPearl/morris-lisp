@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { addYear, countyValue, measureOf, yearsOf } from "../src/census.js";
 import { makeDataset } from "../src/dataset.js";
 import { censusCounty, addLine, addNationLine } from "../src/noaa.js";
+import { spendingDataset, lastFiscalYear } from "../src/spending.js";
 import { handle } from "../src/index.js";
 
 const variable = (label, concept) => ({ label, concept });
@@ -101,4 +102,21 @@ test("a source that fails is reported without its address", async () => {
     async () => new Response("", { status: 500 }));
   assert.equal(answer.status, 502);
   assert.deepEqual(await answer.json(), { error: "api.fdic.gov answered 500" });
+});
+
+test("federal spending: a fiscal year's counties per resident, and the country's", async () => {
+  assert.equal(lastFiscalYear(new Date("2026-09-30T00:00:00Z")), 2025);
+  assert.equal(lastFiscalYear(new Date("2026-10-01T00:00:00Z")), 2026);
+  const results = [{ shape_code: "01001", aggregated_amount: 300, population: 100 }, { shape_code: "01003", aggregated_amount: 100, population: 100 },
+    { shape_code: "", aggregated_amount: 999, population: null }];
+  const asked = [];
+  const fetcher = async (url, options) => {
+    asked.push(JSON.parse(options.body));
+    return Response.json({ results });
+  };
+  const dataset = await spendingDataset(fetcher, new Date("2009-12-01T00:00:00Z"), "contracts");
+  assert.deepEqual([dataset.years, dataset.values[0], dataset.national[0]], [[2008, 2009], [3, 1], 2]);
+  assert.deepEqual(asked[0].filters.time_period, [{ start_date: "2007-10-01", end_date: "2008-09-30" }]);
+  assert.deepEqual(Object.keys(dataset.notes), ["2009"]);
+  assert.equal(dataset.oneColorScheme, true);
 });
