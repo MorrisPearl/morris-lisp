@@ -205,6 +205,8 @@ function drawYear() {
   const year = data.years[index];
   element("current").textContent = year + (data.notes[year] ? ` (${data.notes[year]})` : "");
   parts.title.textContent = `${data.source} ${year}`;
+  const national = data.national[index];
+  element("national").textContent = `${data.nationalName}: ${national === null ? "no figure" : formatted(national)}`;
   const values = new Map();
   data.values[index].forEach((value, i) => {
     if (value !== null) values.set(data.geoids[i], value);

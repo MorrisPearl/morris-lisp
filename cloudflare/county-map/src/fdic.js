@@ -1,6 +1,6 @@
 // The FDIC's Summary of Deposits: every bank branch's deposits on June 30 of each year from 1994, added up by county. No key is needed.
 
-import { fetchOk, makeDataset, setValue } from "./dataset.js";
+import { fetchOk, makeDataset, setValue, NATIONAL } from "./dataset.js";
 
 const API = "https://api.fdic.gov/banks/sod";
 const FIRST_YEAR = 1994;
@@ -16,6 +16,9 @@ export async function depositsDataset(fetcher, thisYear, branches) {
     for (const { data } of answer.data) {
       const geoid = String(data.STCNTYBR).padStart(5, "0");
       setValue(byYear, year, geoid, branches ? data.count : data.sum_DEPSUMBR * DOLLARS_PER_UNIT);
+    }
+    if (answer.data.length) {       // all branches, the territories' too
+      setValue(byYear, year, NATIONAL, branches ? answer.totals.count : answer.totals.sum_DEPSUMBR * DOLLARS_PER_UNIT);
     }
   };
   for (let first = FIRST_YEAR; first <= thisYear; first += YEARS_AT_ONCE) {

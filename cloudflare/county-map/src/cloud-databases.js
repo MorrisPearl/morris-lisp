@@ -1,6 +1,6 @@
 // Zillow's house prices and the BLS's jobs and unemployment, from the databases that the schwab-updater Worker loads every month.
 
-import { makeDataset, setValue } from "./dataset.js";
+import { makeDataset, setValue, NATIONAL } from "./dataset.js";
 
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -16,8 +16,8 @@ function partYearNotes(rows, lastMonthOf) {
 // Each county's typical house value (ZHVI), the average of the year's months; or, with change, its percent change from the year before.
 export async function houseValues(database, change) {
   const rows = await database.prepare(
-    `SELECT places.fips, CAST(substr(month, 1, 4) AS INTEGER), AVG(value), MAX(CAST(substr(month, 6, 2) AS INTEGER))
-     FROM house_prices JOIN places USING (place_id) WHERE places.level = 'county' GROUP BY 1, 2`).raw();
+    `SELECT CASE places.level WHEN 'us' THEN '${NATIONAL}' ELSE places.fips END, CAST(substr(month, 1, 4) AS INTEGER), AVG(value), MAX(CAST(substr(month, 6, 2) AS INTEGER))
+     FROM house_prices JOIN places USING (place_id) WHERE places.level IN ('county', 'us') GROUP BY 1, 2`).raw();
   const averages = new Map();
   for (const [geoid, year, value] of rows) setValue(averages, year, geoid, value);
   const byYear = new Map();
@@ -42,6 +42,7 @@ export async function houseValues(database, change) {
 
 // The BLS's statistics of counties: its area code of a county is the county's 5 digit code; a state's ends in 000.
 const COUNTY_AREAS = "area GLOB '[0-9][0-9][0-9][0-9][0-9]' AND substr(area, 3) <> '000'";
+const US_AREA = "US000";
 const ECONOMY = {
   "unemployment-rate": {
     table: "labor", value: "100.0 * SUM(unemployed) / SUM(employed + unemployed)", label: "unemployment rate", format: "percent",
@@ -53,8 +54,8 @@ const ECONOMY = {
 export async function economyValues(database, name) {
   const { table, value, label, format } = ECONOMY[name];
   const rows = await database.prepare(
-    `SELECT area, CAST(substr(month, 1, 4) AS INTEGER), ${value}, MAX(CAST(substr(month, 6, 2) AS INTEGER))
-     FROM ${table} WHERE ${COUNTY_AREAS} GROUP BY 1, 2`).raw();
+    `SELECT CASE area WHEN '${US_AREA}' THEN '${NATIONAL}' ELSE area END, CAST(substr(month, 1, 4) AS INTEGER), ${value}, MAX(CAST(substr(month, 6, 2) AS INTEGER))
+     FROM ${table} WHERE (${COUNTY_AREAS}) OR area = '${US_AREA}' GROUP BY 1, 2`).raw();
   const byYear = new Map();
   const lastMonth = new Map();
   for (const [geoid, year, amount, month] of rows) {

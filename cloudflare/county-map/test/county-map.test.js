@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 
 import { addYear, countyValue, measureOf, yearsOf } from "../src/census.js";
 import { makeDataset } from "../src/dataset.js";
-import { censusCounty, addLine } from "../src/noaa.js";
+import { censusCounty, addLine, addNationLine } from "../src/noaa.js";
 import { handle } from "../src/index.js";
 
 const variable = (label, concept) => ({ label, concept });
@@ -50,6 +50,7 @@ test("a dataset has only the years with values", () => {
   const dataset = makeDataset(byYear, { label: "x", format: "count", source: "ACS" });
   assert.deepEqual(dataset.years, [2009, 2011]);
   assert.deepEqual(dataset.values, [[4, null], [null, 5]]);
+  assert.deepEqual(dataset.national, [null, null]);
 });
 
 test("NOAA's counties and years", () => {
@@ -63,6 +64,9 @@ test("NOAA's counties and years", () => {
   addLine(byYear, "01001021896  1 2 3 4 5 6 7 8 9 10 11 -99.90", false);      // a year not yet complete
   assert.deepEqual([...byYear.keys()], [1895]);
   assert.equal(byYear.get(1895).get("01001"), 6.5);
+  addNationLine(byYear, "1100021895  2 2 2 2 2 2 2 2 2 2 2 2", false);
+  addNationLine(byYear, "0010021895  9 9 9 9 9 9 9 9 9 9 9 9", false);      // a state, not the country
+  assert.equal(byYear.get(1895).get("US"), 2);
 });
 
 // An R2 bucket in memory
@@ -77,12 +81,13 @@ function bucket() {
 test("an answer is made once and then kept; an unknown statistic is refused", async () => {
   let queries = 0;
   const HOUSING_DB = {
-    prepare: () => ({ raw: async () => { queries++; return [["01001", 2025, 100, 12], ["01001", 2026, 110, 11]]; } }),
+    prepare: () => ({ raw: async () => { queries++; return [["01001", 2025, 100, 12], ["01001", 2026, 110, 11], ["US", 2025, 200, 12], ["US", 2026, 210, 11]]; } }),
   };
   const env = { CACHE: bucket(), HOUSING_DB };
   const ask = (query) => handle(new Request(`https://example.test/api/data?${query}`), env, () => { throw new Error("no requests"); });
   const first = await (await ask("source=zillow&name=change")).json();
   assert.deepEqual([first.years, first.values, first.notes], [[2026], [[10]], { 2026: "through November" }]);
+  assert.deepEqual([first.geoids, first.national], [["01001"], [5]]);
   await ask("source=zillow&name=change");
   assert.equal(queries, 1);
   assert.equal((await ask("source=zillow&name=nothing")).status, 404);

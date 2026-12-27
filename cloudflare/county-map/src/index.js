@@ -7,10 +7,12 @@
 
 import { makeCatalog, measureOf, censusDataset } from "./census.js";
 import { houseValues, economyValues } from "./cloud-databases.js";
+import { NATIONAL } from "./dataset.js";
 import { depositsDataset } from "./fdic.js";
 import { climateDataset, CLIMATE } from "./noaa.js";
 
-const CACHE_VERSION = "v1";             // change it when the form of an answer changes, so that old ones are not used
+const CACHE_VERSION = "v2";             // change it when the form of an answer changes, so that old ones are not used
+const PUERTO_RICO = "72";             // its counties' codes begin with this
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
 const DAYS_TO_KEEP = { catalog: 7, acs: 30, zillow: 1, bls: 1, fdic: 30, noaa: 7 };
 
@@ -33,10 +35,12 @@ function catalogText(env, fetcher) {
   return kept(env, "catalog", DAYS_TO_KEEP.catalog, () => makeCatalog(fetcher, new Date().getFullYear()));
 }
 
-// County code -> square meters of land, from the outlines the page draws
+// County code (or NATIONAL) -> square meters of land, from the outlines the page draws
 async function landAreas(env, origin) {
   const shapes = await (await env.ASSETS.fetch(new URL("/shapes.json", origin))).json();
-  return (geoid) => (shapes.counties[geoid] ?? shapes.retired[geoid])?.area;
+  const states = Object.entries(shapes.counties).filter(([geoid]) => !geoid.startsWith(PUERTO_RICO));
+  const country = states.reduce((sum, [, county]) => sum + county.area, 0);
+  return (geoid) => geoid === NATIONAL ? country : (shapes.counties[geoid] ?? shapes.retired[geoid])?.area;
 }
 
 // How to make the answer to a request: { key, make }, or null if there is no such statistic.

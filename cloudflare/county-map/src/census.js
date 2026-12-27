@@ -1,6 +1,6 @@
 // The Census Bureau's American Community Survey (ACS), its 5-year estimates: any variable of its detailed tables, for every county, each year from 2009.
 
-import { fetchOk, makeDataset, setValue } from "./dataset.js";
+import { fetchOk, makeDataset, setValue, NATIONAL } from "./dataset.js";
 
 export const FIRST_YEAR = 2009;                 // the first 5-year estimates (2005 to 2009)
 const API = "https://api.census.gov/data";
@@ -131,21 +131,24 @@ export function countyValue(measure, cell, area) {
   return Number.isFinite(value) ? Math.round(value * 100) / 100 : null;
 }
 
-// areas: county code -> square meters of land, for people per square mile.
+// areas: county code (or NATIONAL) -> square meters of land, for people per square mile.
 export async function censusDataset(fetcher, key, catalog, measure, areas) {
   const variables = [...measure.add, ...(measure.of ? [measure.of] : [])];
   const byYear = new Map();
   await Promise.all(yearsOf(catalog, measure).map(async (year) => {
-    const url = `${API}/${year}/acs/acs5?get=${variables.join(",")}&for=county:*&key=${key}`;
-    const response = await fetchOk(fetcher, url);
-    // (a key the Census does not accept gets a web page, not an error)
-    const rows = await response.json().catch(() => { throw new Error("the Census did not accept the request"); });
-    const [header, ...records] = rows;
     byYear.set(year, new Map());
-    for (const record of records) {
-      const geoid = record[header.indexOf("state")] + record[header.indexOf("county")];
-      const value = countyValue(measure, (code) => record[header.indexOf(code)], areas(geoid));
-      if (value !== null) setValue(byYear, year, geoid, value);
+    // The counties, and then the whole country (which, to the Census, leaves out Puerto Rico)
+    for (const place of ["county:*", "us:1"]) {
+      const url = `${API}/${year}/acs/acs5?get=${variables.join(",")}&for=${place}&key=${key}`;
+      const response = await fetchOk(fetcher, url);
+      // (a key the Census does not accept gets a web page, not an error)
+      const rows = await response.json().catch(() => { throw new Error("the Census did not accept the request"); });
+      const [header, ...records] = rows;
+      for (const record of records) {
+        const geoid = place === "us:1" ? NATIONAL : record[header.indexOf("state")] + record[header.indexOf("county")];
+        const value = countyValue(measure, (code) => record[header.indexOf(code)], areas(geoid));
+        if (value !== null) setValue(byYear, year, geoid, value);
+      }
     }
   }));
   return makeDataset(byYear, { label: measure.label, format: measure.format ?? "percent", source: "ACS" });
