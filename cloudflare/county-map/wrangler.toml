@@ -1,0 +1,27 @@
+# The county map page (README.md). Deploy with: npx wrangler deploy
+name = "county-map"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# The page itself (public/): the HTML, its program, and the county outlines
+[assets]
+directory = "public"
+binding = "ASSETS"
+
+# Zillow's house prices and the BLS's jobs and unemployment, which the schwab-updater Worker loads every month. This Worker only reads them.
+[[d1_databases]]
+binding = "HOUSING_DB"
+database_name = "house-prices"
+database_id = "3f3fabd3-353c-40b5-ba56-3fb7ba4385cd"
+
+[[d1_databases]]
+binding = "ECONOMY_DB"
+database_name = "local-economy"
+database_id = "9f71e465-cd04-47c7-9568-c9d0151afef5"
+
+# Answers kept, so that the Census, NOAA and the FDIC are not asked again for each visitor. Anything in it can be deleted: it is made again when asked for.
+[[r2_buckets]]
+binding = "CACHE"
+bucket_name = "county-map-cache"
+
+# The one secret: CENSUS_API_KEY (set-secrets.sh)

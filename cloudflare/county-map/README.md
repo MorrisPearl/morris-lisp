@@ -1,0 +1,47 @@
+# County map
+
+A web page: a map of the United States' counties, colored by the statistic chosen in a menu, with a slider over the years that statistic has.
+It looks like the map `plot-county-map` draws in the Lisp interpreter, and needs nothing but a browser.
+
+<https://county-map.morris-pearl.workers.dev>
+
+Anyone who has the address can use it. There is no password, and nothing on it is private.
+
+| Menu | From | Years |
+|---|---|---|
+| Census: the common statistics, and any variable of the American Community Survey's detailed tables | the Census Bureau's API (the Worker has the key) | 2009 on, as each was asked |
+| House value and its change | Zillow, from the `house-prices` database | 2000 on |
+| Unemployment rate, jobs, weekly pay | BLS, from the `local-economy` database | 2000 or 2001 on |
+| Deposits and branches of banks | FDIC Summary of Deposits | 1994 on |
+| Temperature and precipitation | NOAA nClimDiv (not Hawaii or Puerto Rico) | 1895 on, complete years |
+
+The colors are on one scale for all the years of a statistic. In a county's tooltip is its name and value. Dollar amounts are not adjusted for
+inflation. The profile (`DP`) and subject (`S`) tables of the survey are not in the menu; "as a percent of the table's total" gives percents of a
+detailed table's counts.
+
+## How it works
+
+`src/index.js` answers `/api/data?source=…&name=…` with the statistic for every county and year, and `/api/catalog` with the Census's variables. Each
+answer is made from its source the first time it is asked for, then kept in the R2 bucket `county-map-cache` until it is too old (a day for Zillow and
+BLS, which `schwab-updater` loads; 7 to 30 days for the others). So no job has to run to keep it current, and anything in the bucket can be deleted.
+
+The page is `public/index.html` and `public/map.js`, plain JavaScript. `public/shapes.json` has the outlines, made by `build_shapes.py` from the same
+boundary files and projection as `plot-county-map`; run it again only if county boundaries change.
+
+## Changing and deploying it
+
+```bash
+npm test
+```
+
+```bash
+npx wrangler deploy
+```
+
+The Census key is the Worker's one secret. To set it from the credentials file:
+
+```bash
+./set-secrets.sh /path/to/credentials.json
+```
+
+If you change the form of the answers, change `CACHE_VERSION` in `src/index.js`, so that old ones are not used.

@@ -1987,6 +1987,10 @@ The color scale runs from the lowest to the highest value in all of `history`, s
 very high or low counties can leave the rest looking alike: `:fill-min` and `:fill-max` narrow it. Each year is a five-year average, so neighboring years
 share most of their data, and dollar amounts aren't adjusted for inflation.
 
+The same map is a web page too, for someone without the interpreter: <https://county-map.morris-pearl.workers.dev>. Its menu
+has these statistics, any variable of the Census's detailed tables, Zillow's house values, the BLS's jobs, the FDIC's
+deposits, and NOAA's weather (`cloudflare/county-map/README.md`).
+
 #### `(map-measures)`
 The names, as a table of `measure`, `places`, `source`, and `code` (the Census's variables or the World Bank's
 indicator).

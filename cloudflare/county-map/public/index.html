@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>US county map</title>
+<style>
+  body { font-family: "DejaVu Sans", Verdana, sans-serif; margin: 0 auto; padding: 12px; max-width: 1200px; color: #111; background: #fff; }
+  #menus { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
+  select, input { font: inherit; padding: 4px; max-width: 100%; }
+  #census { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; width: 100%; }
+  #census select { width: min(560px, 100%); }
+  [hidden] { display: none !important; }
+  #slider-area { text-align: center; margin: 10px 0 4px; }
+  #slider-row { display: flex; gap: 8px; align-items: center; justify-content: center; }
+  #year { width: min(420px, 70vw); }
+  #status { text-align: center; min-height: 1.4em; color: #555; }
+  #map { width: 100%; height: auto; }
+  #map .county { stroke: #fff; stroke-width: 0.25; }
+  #map .county:hover { stroke: #000; stroke-width: 1; }
+  #map .state { fill: none; stroke: #333; stroke-width: 0.8; pointer-events: none; }
+  #map text { font-size: 12px; fill: #111; }
+  #map .title { font-size: 16px; }
+  #about { font-size: 12px; color: #555; }
+</style>
+</head>
+<body>
+<div id="menus">
+  <label for="measure">Color the map by</label>
+  <select id="measure"></select>
+  <label><input type="checkbox" id="log"> log scale</label>
+  <div id="census" hidden>
+    <input type="search" id="search" placeholder="Search the Census's tables: commute, veterans, heating fuel…" size="48">
+    <select id="table" aria-label="Census table"></select>
+    <select id="field" aria-label="Field of the table"></select>
+    <label><input type="checkbox" id="percent"> as a percent of the table's total</label>
+  </div>
+</div>
+<div id="slider-area">
+  <div>year: <b id="current">…</b></div>
+  <div id="slider-row">
+    <span id="lowest"></span>
+    <input type="range" id="year" min="0" max="0" step="1" aria-label="year">
+    <span id="highest"></span>
+  </div>
+</div>
+<div id="status" role="status"></div>
+<svg id="map" xmlns="http://www.w3.org/2000/svg"></svg>
+<p id="about">
+  Census: the American Community Survey's 5-year estimates (each year's figure covers the five years that end in it, in that year's dollars).
+  House values: Zillow Home Value Index, average of the year's months. Unemployment, jobs and pay: Bureau of Labor Statistics.
+  Deposits: FDIC Summary of Deposits, June 30. Weather: NOAA nClimDiv. Outlines: Census Bureau.
+  The colors are on one scale for all the years, so that they can be compared.
+</p>
+<script src="map.js"></script>
+</body>
+</html>
