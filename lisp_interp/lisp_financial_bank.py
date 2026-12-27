@@ -40,6 +40,11 @@ interest income and expense (and their parts on loans and deposits), noninterest
 deposits, total assets and equity, for every period; without them the company is modeled as an ordinary one.
 Securities are available for sale and held to maturity (a bank's trading assets are in 'other assets');
 borrowings are repurchase agreements, short-term borrowings and long-term debt.
+
+UNREALIZED GAINS AND LOSSES ON THE SECURITIES -- what the bonds are worth less what they cost, before taxes -- are two memo
+lines under the securities, in no total. Those available for sale are on the balance sheet at what they are worth, so their
+gain or loss is in the securities and in equity already. Those held to maturity are there at cost, so theirs is in neither.
+The forecast leaves the two lines empty: they follow interest rates, not the bank's plans.
 """
 
 import lisp_sec
@@ -119,8 +124,25 @@ BANK_ITEMS = shared(
      ["DebtSecuritiesAvailableForSaleExcludingAccruedInterest", "AvailableForSaleSecuritiesDebtSecurities",
       "AvailableForSaleSecurities"], None),
     ("securities-held-to-maturity", "Securities held to maturity", "balance",
-     ["DebtSecuritiesHeldToMaturityExcludingAccruedInterestAfterAllowanceForCreditLoss", "HeldToMaturitySecurities"],
-     None),
+     ["DebtSecuritiesHeldToMaturityExcludingAccruedInterestAfterAllowanceForCreditLoss", "HeldToMaturitySecurities",
+      "DebtSecuritiesHeldToMaturityExcludingAccruedInterestBeforeAllowanceForCreditLoss"], None),
+    # (what the unrealized gains and losses are worked out from: see unrealized_gain)
+    ("available-for-sale-gains", "Unrealized gains on securities available for sale", "balance",
+     ["AvailableForSaleDebtSecuritiesAccumulatedGrossUnrealizedGainBeforeTax",
+      "AvailableForSaleSecuritiesAccumulatedGrossUnrealizedGainBeforeTax"], None),
+    ("available-for-sale-losses", "Unrealized losses on securities available for sale", "balance",
+     ["AvailableForSaleDebtSecuritiesAccumulatedGrossUnrealizedLossBeforeTax",
+      "AvailableForSaleSecuritiesAccumulatedGrossUnrealizedLossBeforeTax"], None),
+    ("available-for-sale-cost", "Securities available for sale, at cost", "balance",
+     ["DebtSecuritiesAvailableForSaleAmortizedCostExcludingAccruedInterestAfterAllowanceForCreditLoss",
+      "DebtSecuritiesAvailableForSaleAmortizedCostExcludingAccruedInterestBeforeAllowanceForCreditLoss",
+      "AvailableForSaleDebtSecuritiesAmortizedCostBasis"], None),
+    ("held-to-maturity-gains", "Unrealized gains on securities held to maturity", "balance",
+     ["HeldToMaturitySecuritiesAccumulatedUnrecognizedHoldingGain"], None),
+    ("held-to-maturity-losses", "Unrealized losses on securities held to maturity", "balance",
+     ["HeldToMaturitySecuritiesAccumulatedUnrecognizedHoldingLoss"], None),
+    ("held-to-maturity-value", "Securities held to maturity, at what they are worth", "balance",
+     ["HeldToMaturitySecuritiesFairValue"], None),
     ("loans", "Loans, before the allowance", "balance",
      ["FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss",
       "LoansAndLeasesReceivableGrossCarryingAmount", "LoansAndLeasesReceivableNetOfDeferredIncome",
@@ -159,9 +181,34 @@ BANK_REQUIRED = [
 ]
 
 
+# The labels of the memo lines under the securities, here and in compare-companies
+AVAILABLE_FOR_SALE_GAIN_LABEL = "Memo: unrealized gain (loss) on securities available for sale (already in the line above, and in equity)"
+HELD_TO_MATURITY_GAIN_LABEL = "Memo: unrealized gain (loss) on securities held to maturity (not in the line above, nor in equity)"
+UNREALIZED_GAINS_NOTE = (
+    "The two memo lines under the securities are what the bonds are worth less what they cost, before taxes. They are in no total. "
+    "Bonds available for sale are on the balance sheet at what they are worth, so their gain or loss is already in the securities "
+    "and (after taxes) in equity. Bonds held to maturity are there at cost, so a loss on them is in neither: it is what the bank would lose "
+    "if it had to sell them. When a bank moves bonds from the first kind to the second, the loss up to that day stays in equity, and "
+    "only what comes after is in the second line. An empty cell means the bank's data doesn't say. They follow interest rates, so they are not forecast.")
+
+
 # ---------------------------------------------------------------------------
 # The reported numbers, arranged
 # ---------------------------------------------------------------------------
+
+def unrealized_gain(gains, losses, worth, cost):
+    """The unrealized gain on securities (a loss is below 0), or None if the company doesn't say: its gains less its losses, as
+    it adds them up itself, or else what the securities are worth less what they cost. Any of the four may be None. A company
+    that reports losses but no gains has none to speak of. One whose worth and cost are the same number has filed one of them
+    in the other's place (Flagstar's 2023 report), so that says nothing."""
+    if losses is not None:
+        return (gains or 0.0) - losses
+    if worth is None or cost is None:
+        return None
+    if worth == 0 and cost == 0:
+        return 0.0                          # (it has no such securities)
+    return None if worth == cost else worth - cost
+
 
 class BankHistory:
     """The reported numbers as the bank model's lines, each a list with a number for every period reported;
@@ -197,6 +244,12 @@ class BankHistory:
         # --- balance sheet
         self.cash = z("cash")
         self.securities = [a + b for a, b in zip(z("securities-available-for-sale"), z("securities-held-to-maturity"))]
+        self.available_for_sale_gain = [unrealized_gain(*amounts) for amounts in zip(
+            r.values["available-for-sale-gains"], r.values["available-for-sale-losses"],
+            r.values["securities-available-for-sale"], r.values["available-for-sale-cost"])]
+        self.held_to_maturity_gain = [unrealized_gain(*amounts) for amounts in zip(
+            r.values["held-to-maturity-gains"], r.values["held-to-maturity-losses"],
+            r.values["held-to-maturity-value"], r.values["securities-held-to-maturity"])]
         self.allowance = z("allowance")
         self.loans = [r.values["loans"][i] if r.values["loans"][i] is not None else z("loans-net")[i] + self.allowance[i]
                       for i in range(count)]
@@ -596,11 +649,16 @@ class BankModel(model.Model):
         def same_as_before(key):
             return lambda i: "=%s" % bal(key, i - 1)
 
+        def not_forecast(i):
+            return None
+
         lines = [
             line("cash", "Cash and equivalents (including deposits at other banks)", h.cash,
                  lambda i: "=%s*%s" % (a("cash-to-" + self.scale_key, i), bal(self.scale_key, i))),
             line("securities", "Securities (available for sale and held to maturity)", h.securities,
                  lambda i: "=%s*%s" % (a("securities-to-" + self.scale_key, i), bal(self.scale_key, i))),
+            line("available-for-sale-gain", AVAILABLE_FOR_SALE_GAIN_LABEL, h.available_for_sale_gain, not_forecast, ("italic",)),
+            line("held-to-maturity-gain", HELD_TO_MATURITY_GAIN_LABEL, h.held_to_maturity_gain, not_forecast, ("italic",)),
             line("loans", "Loans, before the allowance", h.loans, grown("loans", "loan-growth")),
             line("allowance", "Less: allowance for credit losses", h.allowance,
                  lambda i: "=%s*%s" % (a("allowance-ratio", i), bal("loans", i))),
@@ -710,6 +768,7 @@ class BankModel(model.Model):
         return [
             "A bank's drivers are its balance sheet and the interest rates on it. Loans and deposits grow from the period before at the rates on the Assumptions tab. Those are a year's rates, for quarters and half years too: a quarter's growth is (1 + the rate)^(its days / 365), and the first forecast rate is the growth over the last year reported. Cash and securities are percentages of deposits.",
             "Borrowings are what funds the rest of the balance sheet: total assets less deposits, other liabilities, and equity. If loans grow faster than deposits they grow; if deposits grow faster they shrink, and nothing keeps them from going negative: change the growth rates.",
+            UNREALIZED_GAINS_NOTE,
             "Interest is a rate times the balance at the end of the period before, so no formula refers to itself: on loans, on securities and cash, on deposits, on borrowings. Net interest income is the difference.",
             "The allowance for credit losses is a percentage of loans. Net charge-offs are a percentage of last period's loans. The provision is the charge-offs plus the growth of the allowance.",
             "Noninterest income grows at the rate assumed (from the same period a year before, for quarters and half years). Noninterest expense is the efficiency ratio times net revenue (net interest income plus noninterest income).",

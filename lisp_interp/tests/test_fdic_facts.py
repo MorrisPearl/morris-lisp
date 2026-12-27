@@ -44,7 +44,8 @@ def call_report(cert, date, scale):
               "NONIX": year_to_date(12000), "DRLNLS": year_to_date(900), "CRLNLS": year_to_date(100),
               "NTLNLS": year_to_date(800), "PTAXNETINC": year_to_date(7000), "ITAX": year_to_date(1500),
               "NETINC": year_to_date(5500), "EQCDIV": year_to_date(2000), "EQCDIVP": 0,
-              "CHBAL": 0.05 * assets, "SCAF": 0.15 * assets, "SCHA": 0.05 * assets, "LNLSGR": 0.70 * assets,
+              "CHBAL": 0.05 * assets, "SCAF": 0.15 * assets, "SCHA": 0.05 * assets, "SCAA": 0.16 * assets, "SCHF": 0.045 * assets,
+              "LNLSGR": 0.70 * assets,
               "LNLSNET": 0.69 * assets, "LNATRES": 0.01 * assets, "DEP": 0.85 * assets, "FREPP": 0.0,
               "OTHBOR": 0.03 * assets, "SUBND": 0.0, "ASSET": assets, "LIAB": 0.90 * assets, "EQ": 0.10 * assets,
               "EQTOT": 0.10 * assets, "LIABEQ": assets, "INTANGW": 0.01 * assets, "INTAN": 0.012 * assets, "EQPP": 0.0}
@@ -102,6 +103,12 @@ class TestFacts(unittest.TestCase):
         size_q2 = GROWTH ** (2026 - 2019 + 6 / 12) * 1.5
         # the third quarter alone: the year to date at September less the year to date at June
         self.assertAlmostEqual(reported.values["net-income"][-1], 5.5 * (size_q3 * 3 / 4 - size_q2 * 2 / 4), places=6)
+
+    def test_unrealized_gains_are_what_the_securities_are_worth_less_their_cost(self):
+        history = fm.build_model(made_facts(), "ALPHA", "annual", 3, 2, "check", None, "bank").h
+        for i, assets in enumerate(history.total_assets):
+            self.assertAlmostEqual(history.available_for_sale_gain[i], -0.01 * assets)
+            self.assertAlmostEqual(history.held_to_maturity_gain[i], -0.005 * assets)
 
     def test_the_bank_model_reads_half_years(self):
         facts = made_facts()

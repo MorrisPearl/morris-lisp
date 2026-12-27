@@ -50,6 +50,7 @@ import lisp_local_economy
 import lisp_mortgage_delinquency
 import lisp_fed_holding
 import lisp_fmp
+import lisp_financial_bank as bank
 import lisp_financial_model as model
 import lisp_financial_peers as peers_module
 import lisp_google
@@ -218,6 +219,8 @@ BANK_ROWS = [
     ("section", "Balance sheet"),
     ("money", "cash", "Cash and equivalents", attr("cash"), ()),
     ("money", "securities", "Securities (available for sale and held to maturity)", attr("securities"), ()),
+    ("money", "available-for-sale-gain", bank.AVAILABLE_FOR_SALE_GAIN_LABEL, attr("available_for_sale_gain"), ("italic",)),
+    ("money", "held-to-maturity-gain", bank.HELD_TO_MATURITY_GAIN_LABEL, attr("held_to_maturity_gain"), ("italic",)),
     ("money", "loans", "Loans, before the allowance", attr("loans"), ()),
     ("money", "allowance", "Less: allowance for credit losses", attr("allowance"), ()),
     ("money", "net-loans", "Loans, net of the allowance", attr("net_loans"), ("total",)),
@@ -900,7 +903,10 @@ class Comparison:
                     letter = self.column_letter(j)
                     source = "%s!%s%d" % (reported, letter, self.row_of[line[1]])
                     if kind == "money":
-                        row[FIRST_COMPANY_COLUMN + j] = ('=IFERROR(%s/%s!%s$%d,"")' % (source, reported, letter, basis_row),
+                        share = 'IFERROR(%s/%s!%s$%d,"")' % (source, reported, letter, basis_row)
+                        if self.columns[j].value(line) is None:         # (an amount not known is not 0%, unless you type one there)
+                            share = 'IF(%s="","",%s)' % (source, share)
+                        row[FIRST_COMPANY_COLUMN + j] = ("=" + share,
                                                          ("percent",) + tuple(s for s in line[4] if s in ("total", "bold", "italic")))
                     elif kind in ("absolute", "four-quarters", "formula"):
                         row[FIRST_COMPANY_COLUMN + j] = ("=%s" % source, ("link", line[4]))
@@ -981,6 +987,8 @@ class Comparison:
                       (self.median_note("The Median column is the middle company's value in each row."), "wrap")]
         else:
             lines.append((self.median_note("The Median column, for the ratios, is the middle company's value."), "wrap"))
+        if self.kind == "bank":
+            lines.append((bank.UNREALIZED_GAINS_NOTE, "wrap"))
         lines.append(("Ratios use the period's end balances, and a year's flows (a quarter's or half year's times 365 over its days, at the bottom).", "wrap"))
         if self.valued:
             lines += self.valuation_notes()

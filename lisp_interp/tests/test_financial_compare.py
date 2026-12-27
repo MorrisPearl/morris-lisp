@@ -11,6 +11,7 @@ import tempfile
 from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
 
 import lisp_cloud_database
+import lisp_financial_bank
 import lisp_financial_compare as fc
 import lisp_financial_model as fm
 import lisp_fdic_facts
@@ -287,6 +288,25 @@ class TestBanksAndInsurers(CompareTestCase):
         deposits = sheets.value("Comparison", self.row(cells, "Deposits"), 1)
         self.assertAlmostEqual(deposits, 1740 / sheets.value("As reported", self.row(tabs["As reported"], "Total assets"), 1))
         self.assertAlmostEqual(sheets.value("Comparison", self.row(cells, "Loans / deposits"), 2), 1200 / 1740)
+
+    def test_banks_have_the_unrealized_gains_on_their_securities(self):
+        self.add("B1", scaled(bank_facts(), 1.0, "First Bank"), (6021, "National Commercial Banks"))
+        self.add("B2", scaled(bank_facts(), 4.0, "Second Bank"), (6022, "State Commercial Banks"))
+        unknown = scaled(bank_facts(), 2.0, "Third Bank")
+        del unknown["facts"]["us-gaap"]["HeldToMaturitySecuritiesFairValue"]
+        self.add("B3", unknown, (6022, "State Commercial Banks"))
+        self.compare(["B1", "B2", "B3"], ':basis "assets"')
+        _, tabs, sheets = self.worked()
+        cells, reported = tabs["Comparison"], tabs["As reported"]
+        securities = self.row(cells, "Securities (available for sale and held to maturity)")
+        available, held = (self.row(cells, label) for label in (lisp_financial_bank.AVAILABLE_FOR_SALE_GAIN_LABEL, lisp_financial_bank.HELD_TO_MATURITY_GAIN_LABEL))
+        self.assertEqual((available, held), (securities + 1, securities + 2))
+        self.assertAlmostEqual(sheets.value("As reported", available, 1), 2 - 20)
+        self.assertAlmostEqual(sheets.value("As reported", held, 2), 4 * -12)
+        assets = sheets.value("As reported", self.row(reported, "Total assets"), 1)
+        self.assertAlmostEqual(sheets.value("Comparison", held, 1), -12 / assets)
+        self.assertEqual(sheets.value("Comparison", held, 3), "")                    # (not known is empty, not 0%)
+        self.assertAlmostEqual(sheets.value("Comparison", held, 4), -12 / assets)     # (the median, of those known)
 
     def test_banks_have_the_house_prices_where_they_lend_and_their_median(self):
         self.add("B1", scaled(bank_facts(), 1.0, "First Bank"), (6021, "National Commercial Banks"))

@@ -67,7 +67,9 @@ CALL_REPORT_CONCEPTS = [
     # The balance sheet
     ("CashAndDueFromBanks", "CHBAL", "balance"),
     ("AvailableForSaleSecuritiesDebtSecurities", "SCAF", "balance"),
+    ("AvailableForSaleDebtSecuritiesAmortizedCostBasis", "SCAA", "balance"),
     ("HeldToMaturitySecurities", "SCHA", "balance"),
+    ("HeldToMaturitySecuritiesFairValue", "SCHF", "balance"),
     ("LoansAndLeasesReceivableGrossCarryingAmount", "LNLSGR", "balance"),
     ("LoansAndLeasesReceivableNetReportedAmount", "LNLSNET", "balance"),
     ("LoansAndLeasesReceivableAllowance", "LNATRES", "balance"),

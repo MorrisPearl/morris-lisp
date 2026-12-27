@@ -109,6 +109,9 @@ BANK_BALANCES = {
     "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents": lambda y: bank_amounts(y)["cash"],
     "DebtSecuritiesAvailableForSaleExcludingAccruedInterest": lambda y: bank_amounts(y)["afs"],
     "DebtSecuritiesHeldToMaturityExcludingAccruedInterestAfterAllowanceForCreditLoss": lambda y: bank_amounts(y)["htm"],
+    "AvailableForSaleDebtSecuritiesAccumulatedGrossUnrealizedGainBeforeTax": lambda y: 2,
+    "AvailableForSaleDebtSecuritiesAccumulatedGrossUnrealizedLossBeforeTax": lambda y: 30 - 5 * (y - 2021),
+    "HeldToMaturitySecuritiesFairValue": lambda y: bank_amounts(y)["htm"] - 12,          # (no gains and losses: what they are worth)
     "FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss": lambda y: bank_amounts(y)["loans"],
     "FinancingReceivableAllowanceForCreditLossExcludingAccruedInterest": lambda y: bank_amounts(y)["allowance"],
     "Deposits": lambda y: bank_amounts(y)["deposits"],
@@ -213,6 +216,22 @@ class ModelTestCase(LispTestCase):
 # The bank
 # ---------------------------------------------------------------------------
 
+class TestUnrealizedGain(unittest.TestCase):
+
+    def test_the_companys_own_gains_less_losses_come_first(self):
+        self.assertEqual(lisp_financial_bank.unrealized_gain(4, 1636, 10985, 14020), -1632)     # (Prosperity's 2022: the worth is filed wrong)
+        self.assertEqual(lisp_financial_bank.unrealized_gain(None, 433, None, None), -433)
+
+    def test_without_them_it_is_the_worth_less_the_cost(self):
+        self.assertEqual(lisp_financial_bank.unrealized_gain(None, None, 88, 100), -12)
+        self.assertEqual(lisp_financial_bank.unrealized_gain(None, None, 0, 0), 0)              # (none held)
+
+    def test_not_known(self):
+        self.assertIsNone(lisp_financial_bank.unrealized_gain(None, None, 88, None))
+        self.assertIsNone(lisp_financial_bank.unrealized_gain(None, None, None, 100))
+        self.assertIsNone(lisp_financial_bank.unrealized_gain(None, None, 9145, 9145))          # (one filed in the other's place)
+
+
 class TestBankModel(ModelTestCase):
 
     def setUp(self):
@@ -258,6 +277,18 @@ class TestBankModel(ModelTestCase):
         self.assertAlmostEqual(self.v("Balance Sheet", "cash", 3), 0.10 * self.v("Balance Sheet", "deposits", 3))
         self.assertAlmostEqual(self.v("Balance Sheet", "securities", 3),
                                (340 + 100) / 1740 * self.v("Balance Sheet", "deposits", 3))
+
+    def test_unrealized_gains_are_memo_lines_under_the_securities_and_in_no_total(self):
+        lines = [line.key for line in self.model.balance_layout().lines if line is not None]
+        at = lines.index("securities")
+        self.assertEqual(lines[at + 1:at + 3], ["available-for-sale-gain", "held-to-maturity-gain"])
+        for i, available in enumerate((2 - 30, 2 - 25, 2 - 20)):
+            self.assertAlmostEqual(self.v("Balance Sheet", "available-for-sale-gain", i), available)
+            self.assertAlmostEqual(self.v("Balance Sheet", "held-to-maturity-gain", i), -12)
+            self.assertAlmostEqual(self.v("Balance Sheet", "total-assets", i), bank_amounts(2021 + i)["assets"])
+        for key in ("available-for-sale-gain", "held-to-maturity-gain"):            # (not forecast)
+            line = next(line for line in self.model.balance_layout().lines if line is not None and line.key == key)
+            self.assertIsNone(line.cell(3))
 
     def test_interest_is_a_rate_on_the_balance_at_the_end_of_the_period_before(self):
         rate = self.v("Assumptions", "loan-yield", 3)
