@@ -45,8 +45,6 @@ const MENU = {
   ],
 };
 
-// The colors of matplotlib's "viridis", at every tenth of the way
-const VIRIDIS = ["#440154", "#482475", "#414487", "#355f8d", "#2a788e", "#21918c", "#22a884", "#44bf70", "#7ad151", "#bddf26", "#fde725"];
 const NO_DATA_COLOR = "#c8c8c8";
 const SVG = "http://www.w3.org/2000/svg";
 const TITLE_HEIGHT = 30;            // above the map
@@ -55,6 +53,8 @@ const LEGEND_HEIGHT = 30;           // below it, for "no data"
 const BAR_WIDTH = 18;
 const BAR_SHARE = 0.6;              // the color bar is this much of the map's height
 const MILLION = 1000000;
+const TICK_GAP = 14;                // the closest a tick's name may be to the name of an end of the bar
+const GRADIENT_STEPS = 40;          // the color bar is drawn as this many shades
 const TICKS = 6;                    // about how many values the color bar names
 const SEARCH_RESULTS = 200;         // the most tables a search lists
 
@@ -90,21 +90,6 @@ function short(value) {
   return data.format === "dollars" ? `$${text}` : text;
 }
 
-// 0 to 1, where a value is on the color scale
-function position(value) {
-  const transform = scale.log ? Math.log : (x) => x;
-  const span = transform(scale.high) - transform(scale.low);
-  return span ? Math.min(1, Math.max(0, (transform(value) - transform(scale.low)) / span)) : 0.5;
-}
-
-function color(value) {
-  const at = position(value) * (VIRIDIS.length - 1);
-  const below = Math.min(Math.floor(at), VIRIDIS.length - 2);
-  const channel = (hex, i) => parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16);
-  const mixed = [0, 1, 2].map((i) => Math.round(channel(VIRIDIS[below], i) + (at - below) * (channel(VIRIDIS[below + 1], i) - channel(VIRIDIS[below], i))));
-  return `rgb(${mixed.join(",")})`;
-}
-
 // The values the color bar names: round numbers for a plain scale; for a log one, 1, 2 and 5 times the powers of 10.
 function ticks() {
   const { low, high, log } = scale;
@@ -126,22 +111,6 @@ function ticks() {
   return found;
 }
 
-// The lowest and highest value of all the years (only those above 0 on a log scale)
-function makeScale() {
-  const log = element("log").checked;
-  let low = Infinity;
-  let high = -Infinity;
-  for (const year of data.values) {
-    for (const value of year) {
-      if (value === null || (log && value <= 0)) continue;
-      low = Math.min(low, value);
-      high = Math.max(high, value);
-    }
-  }
-  if (low > high) return { low: 1, high: 1, log };
-  return { low, high, log };
-}
-
 function drawFrame() {
   const svg = element("map");
   svg.setAttribute("viewBox", `0 0 ${shapes.width + BAR_AREA} ${shapes.height + TITLE_HEIGHT + LEGEND_HEIGHT}`);
@@ -151,7 +120,7 @@ function drawFrame() {
   for (const d of shapes.states) make("path", { class: "state", d }, map);
   parts.bar = make("g", {}, svg);
   const legend = make("g", { transform: `translate(${shapes.width / 2 - 35} ${shapes.height + TITLE_HEIGHT + 8})` }, svg);
-  make("rect", { width: 24, height: 12, fill: NO_DATA_COLOR }, legend);
+  make("rect", { class: "none", width: 24, height: 12, fill: NO_DATA_COLOR }, legend);
   make("text", { x: 32, y: 10 }, legend).textContent = "no data";
   parts.legend = legend;
 }
@@ -161,13 +130,28 @@ function drawBar() {
   const height = shapes.height * BAR_SHARE;
   const top = TITLE_HEIGHT + (shapes.height - height) / 2;
   const left = shapes.width + 5;
-  const gradient = make("linearGradient", { id: "viridis", x1: 0, y1: 1, x2: 0, y2: 0 }, make("defs", {}, parts.bar));
-  VIRIDIS.forEach((hex, i) => make("stop", { offset: i / (VIRIDIS.length - 1), "stop-color": hex }, gradient));
-  make("rect", { x: left, y: top, width: BAR_WIDTH, height, fill: "url(#viridis)", stroke: "#000", "stroke-width": 0.8 }, parts.bar);
-  for (const value of ticks()) {
-    const y = top + height * (1 - position(value));
+  const gradient = make("linearGradient", { id: "colors", x1: 0, y1: 1, x2: 0, y2: 0 }, make("defs", {}, parts.bar));
+  const transform = scale.log ? Math.log : (x) => x;
+  const inverse = scale.log ? Math.exp : (x) => x;
+  for (let i = 0; i <= GRADIENT_STEPS; i++) {
+    const share = i / GRADIENT_STEPS;
+    const value = inverse(transform(scale.low) + share * (transform(scale.high) - transform(scale.low)));
+    make("stop", { offset: share, "stop-color": colorOf(scale, value) }, gradient);
+  }
+  make("rect", { x: left, y: top, width: BAR_WIDTH, height, fill: "url(#colors)", stroke: "#000", "stroke-width": 0.8 }, parts.bar);
+  const yOf = (value) => top + height * (1 - barPosition(scale, value));
+  const tick = (value, text) => {
+    const y = yOf(value);
     make("line", { x1: left + BAR_WIDTH, x2: left + BAR_WIDTH + 4, y1: y, y2: y, stroke: "#000", "stroke-width": 0.8 }, parts.bar);
-    make("text", { x: left + BAR_WIDTH + 7, y: y + 4 }, parts.bar).textContent = short(value);
+    make("text", { x: left + BAR_WIDTH + 7, y: y + 4 }, parts.bar).textContent = text;
+  };
+  // An end that some values are beyond says so: "≥ $150,000"
+  const ends = [];
+  if (scale.below) ends.push([scale.low, "≤ "]);
+  if (scale.above) ends.push([scale.high, "≥ "]);
+  for (const [value, sign] of ends) tick(value, sign + short(value));
+  for (const value of ticks()) {
+    if (ends.every(([end]) => Math.abs(yOf(end) - yOf(value)) >= TICK_GAP)) tick(value, short(value));
   }
   // A long name of a Census field is cut short here; the whole of it is in the tooltip and the menus.
   const name = data.label.length > 70 ? data.label.slice(0, 69) + "…" : data.label;
@@ -217,7 +201,8 @@ function drawYear() {
     const value = values.get(code);
     const none = value === undefined || (scale.log && value <= 0);
     missing ||= none;
-    path.setAttribute("fill", none ? NO_DATA_COLOR : color(value));
+    path.classList.toggle("none", none);
+    path.setAttribute("fill", none ? NO_DATA_COLOR : colorOf(scale, value));
     const name = (shapes.counties[code] ?? shapes.retired[code]).name;
     path.firstChild.textContent = `${name}: ${value === undefined ? "no data" : formatted(value)}`;
   }
@@ -226,7 +211,9 @@ function drawYear() {
 
 function redrawScale() {
   if (!data) return;
-  scale = makeScale();
+  scale = makeScale(data.values, element("log").checked);
+  element("log").disabled = scale.signed;       // a log scale has no values below zero
+  element("map").classList.toggle("signed", scale.signed);
   drawBar();
   drawYear();
 }

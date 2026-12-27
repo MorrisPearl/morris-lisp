@@ -18,7 +18,8 @@ Anyone who has the address can use it. There is no password, and nothing on it i
 Under the slider is the country's figure for the year: the source's own national number (so a median is the national median, not an average of the
 counties'). The Census's leaves out Puerto Rico, NOAA's is for the 48 contiguous states, and the FDIC's adds up every branch.
 
-The colors are on one scale for all the years of a statistic. In a county's tooltip is its name and value. Dollar amounts are not adjusted for
+The colors are on one scale for all the years of a statistic, which ends at the 1st and 99th percentiles of the county-year values
+(`public/scale.js`); a statistic with values on both sides of zero, such as the change in house values, is red below zero and blue above, the same distance each way. In a county's tooltip is its name and value. Dollar amounts are not adjusted for
 inflation. The profile (`DP`) and subject (`S`) tables of the survey are not in the menu; "as a percent of the table's total" gives percents of a
 detailed table's counts.
 

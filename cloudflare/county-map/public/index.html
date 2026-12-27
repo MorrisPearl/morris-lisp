@@ -18,6 +18,9 @@
   #status { text-align: center; min-height: 1.4em; color: #555; }
   #map { width: 100%; height: auto; }
   #map .county { stroke: #fff; stroke-width: 0.25; }
+  /* With reds and blues, zero is nearly white: darker edges, and a darker "no data", to tell them apart */
+  #map.signed .county { stroke: #999; }
+  #map.signed .none { fill: #b4b4b4; }
   #map .county:hover { stroke: #000; stroke-width: 1; }
   #map .state { fill: none; stroke: #333; stroke-width: 0.8; pointer-events: none; }
   #map text { font-size: 12px; fill: #111; }
@@ -52,8 +55,10 @@
   Census: the American Community Survey's 5-year estimates (each year's figure covers the five years that end in it, in that year's dollars).
   House values: Zillow Home Value Index, average of the year's months. Unemployment, jobs and pay: Bureau of Labor Statistics.
   Deposits: FDIC Summary of Deposits, June 30. Weather: NOAA nClimDiv. Outlines: Census Bureau.
-  The colors are on one scale for all the years, so that they can be compared.
+  The colors are on one scale for all the years, so that they can be compared. They end at the 1st and 99th percentiles of all the counties'
+  values: a county beyond an end has that end's color (its value is in its tooltip).
 </p>
+<script src="scale.js"></script>
 <script src="map.js"></script>
 </body>
 </html>
