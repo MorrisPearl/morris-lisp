@@ -71,6 +71,7 @@ from lisp_core import (
     Keyword, LispDate, LispError, LispHashTable, LispString, LispVector, NIL, Pair, date_argument, keyword_options,
     NETWORK, is_true, lisp_error_of_kind, pairs_to_list,
 )
+import lisp_calendar
 import lisp_data_common
 import lisp_schwab_worker
 from lisp_data_common import credential, text_list
@@ -543,7 +544,8 @@ def schwab_quotes(credentials_path, symbols):
     #     postMarketPercentChange, quoteTime, securityStatus, totalVolume,
     #     tradeTime (the times in milliseconds since 1970)
     #   reference: cusip, description, exchange, exchangeName, isHardToBorrow,
-    #     isShortable, htbRate, optionable, ethOptionEligible, hasBinaryOptions
+    #     isShortable, htbRate, optionable, ethOptionEligible, hasBinaryOptions,
+    #     and for a stock traded over the counter, otcMarketTier (see otc_tier)
     #   fundamental (with "fundamental" in fields): avg10DaysVolume,
     #     avg1YearVolume, declarationDate, divAmount, divExDate, divFreq,
     #     divPayAmount, divPayDate, divYield, eps, fundLeverageFactor,
@@ -582,6 +584,21 @@ MILLISECONDS_PER_SECOND = 1000
 QUOTES_AT_ONCE = 100                    # how many symbols are asked for in one request
 
 
+OVER_THE_COUNTER = ("OTC", "OTC Markets")   # Schwab's exchangeName for a stock that isn't listed on an exchange
+EXPERT_MARKET = "Expert Market"
+UNKNOWN_TIER = "unknown"
+
+
+def otc_tier(reference):
+    """The tier of OTC Markets a stock is in, from the reference part of Schwab's quote: "OTCQX U.S.", "OTCQX International", "OTCQB",
+    "OTCID", "Pink Limited", "Grey Market", or "Expert Market" (whose quotes the public isn't shown, mostly because the company doesn't
+    publish what SEC Rule 15c2-11 asks for). "" for a stock listed on an exchange, and "unknown" for one that isn't and that Schwab gives
+    no tier for. (Schwab goes on giving the tier a stock was in before it was listed: Solstice's, on Nasdaq, is "Expert Market".)"""
+    if reference.get("exchangeName") not in OVER_THE_COUNTER:
+        return ""
+    return str(reference.get("otcMarketTier") or UNKNOWN_TIER)
+
+
 def quoted_in_market_hours(quote):
     """Whether a Schwab quote's bid and ask are real ones: quoted while the market was open (9:30 to 4, New York time,
     on a weekday), with shares bid and offered. Outside those hours they are placeholders -- 0.0001 and 2,000 over the
@@ -595,6 +612,29 @@ def quoted_in_market_hours(quote):
 
 def new_york_now():
     return datetime.datetime.now(MARKET_TIME_ZONE)
+
+
+def last_trade_day(quote):
+    """The day (in New York) of the trade that a Schwab quote's lastPrice is of, or None if Schwab gives no such trade."""
+    price, milliseconds = quote.get("lastPrice"), quote.get("tradeTime")
+    if not isinstance(price, (int, float)) or price <= 0 or not isinstance(milliseconds, (int, float)) or milliseconds <= 0:
+        return None
+    return datetime.datetime.fromtimestamp(milliseconds / MILLISECONDS_PER_SECOND, MARKET_TIME_ZONE).date()
+
+
+RECENT_GRACE_DAYS = 1                   # a price is recent if it is of a trade today or on this many trading days before
+
+
+def traded_within(trade_day, grace_days):
+    """Whether a stock last traded today or on one of the grace_days trading days before. On a weekend or a holiday of the market, the last
+    trading day counts as today."""
+    return lisp_calendar.count_trading_days(trade_day, new_york_now().date()) <= grace_days
+
+
+def recent_price(trade_day):
+    """Whether a price is of a trade today or on the trading day before (see traded_within): 1 or 0, or NaN if the day of the trade
+    isn't known (None)."""
+    return float("nan") if trade_day is None else int(traded_within(trade_day, RECENT_GRACE_DAYS))
 
 
 def market_is_open():
@@ -652,14 +692,16 @@ def schwab_day(text):
     return text[:10] if isinstance(text, str) and len(text) >= 10 else None
 
 
-QUOTE_DETAIL_COLUMNS = ["symbol", "description", "asset-type", "last", "bid", "ask", "average-volume", "shares",
-                        "payments-a-year", "paid-a-year", "ex-date", "pay-date", "next-ex-date", "next-pay-date"]
+QUOTE_DETAIL_COLUMNS = ["symbol", "description", "asset-type", "otc-tier", "last", "last-trade", "recent-price", "bid", "ask",
+                        "average-volume", "shares", "payments-a-year", "paid-a-year", "ex-date", "pay-date", "next-ex-date", "next-pay-date"]
 
 
 def schwab_quote_details(credentials_path, symbols):
     """(schwab-quote-details creds symbols) -- quotes with what Schwab knows of each security besides its price: a
     table of symbol, description, asset-type (Schwab's: "COE" a common stock, "PRF" a preferred stock or a note listed
-    as one, "ETF", ...), last, bid and ask (NaN outside market hours, when Schwab's are placeholders), average-volume
+    as one, "ETF", ...), otc-tier (for a stock traded over the counter, its tier: "OTCQX U.S.", "OTCQB", "Pink Limited",
+    "Expert Market", ..., or "unknown"; "" for one listed on an exchange), last (the price), last-trade (the day of the trade it is of),
+    recent-price (1 if that is today or the trading day before, 0 if it is older, NaN if not known), bid and ask (NaN outside market hours, when Schwab's are placeholders), average-volume
     (shares a day, over 10 days), shares (outstanding), payments-a-year and paid-a-year (the dividend or interest a
     year, in dollars a share), ex-date and pay-date (of the latest payment declared, which may be still to come) and
     next-ex-date and next-pay-date (of the one after it): one who buys on or after an ex-date doesn't get that
@@ -677,12 +719,14 @@ def schwab_quote_details(credentials_path, symbols):
             found = answer.get(market_data_symbol(symbol)) or answer.get(market_data_symbol(symbol).upper())
             if not found:
                 continue
-            quote, fundamental = found.get("quote") or {}, found.get("fundamental") or {}
+            quote, fundamental, reference = (found.get(part) or {} for part in ("quote", "fundamental", "reference"))
             live = quoted_in_market_hours(quote)
             last = first_number(quote, "lastPrice", "mark", "closePrice")
-            rows.append((symbol, str((found.get("reference") or {}).get("description") or ""),
-                         str(found.get("assetSubType") or found.get("assetMainType") or ""),
+            trade_day = last_trade_day(quote)
+            rows.append((symbol, str(reference.get("description") or ""),
+                         str(found.get("assetSubType") or found.get("assetMainType") or ""), otc_tier(reference),
                          last if last and last > 0 else float("nan"),
+                         None if trade_day is None else trade_day.isoformat(), recent_price(trade_day),
                          number(quote.get("bidPrice")) if live else float("nan"),
                          number(quote.get("askPrice")) if live else float("nan"),
                          number(fundamental.get("avg10DaysVolume")), number(fundamental.get("sharesOutstanding")),

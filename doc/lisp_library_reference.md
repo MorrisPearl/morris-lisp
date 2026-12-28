@@ -894,7 +894,7 @@ Income and net charge-offs are of **the last four quarters reported**: a Call Re
 year's, plus this year's to date, less last year's to the same date. (A bank that has opened since then has its income put at a
 year's rate.)
 
-#### `(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states s :all #f :to-buy 1e5 :quotes #t :database d :house-database h])`
+#### `(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states s :all #f :to-buy 1e5 :grace-days 1 :expert-market #t :quotes #t :database d :house-database h])`
 The holding companies with banks of from `:least-assets` to `:most-assets` dollars in all whose stock trades, cheapest first by
 price to tangible book: a table of `ticker`, `name`, `state`, `assets ($M)`, `market cap ($M)`, `price`,
 `price/tangible book`, `price/book after bond losses`, `bond losses/tangible book %`, `price/earnings` (on the holding company's net income
@@ -909,12 +909,26 @@ company files with the SEC, so that `compare-companies` and `three-statement-mod
 doesn't, found by the name FMP or Schwab gives it -- look at those with `fdic-financials` and the certificate numbers),
 `dollar volume a
 day`, `days to buy` and `spread %` (the bid and ask, as a percent of their middle; all three from Schwab, the spread only while the market is open -- outside its hours Schwab's bid and ask are placeholders), `price from` (`"Schwab"`,
-`"database"`, or `"FMP"`), `last trade`, `market cap check`, `exchange`, `report date`, and `certs` (the banks' FDIC certificate numbers, for `fdic-financials` and
+`"database"`, or `"FMP"`), `last trade`, `recent price` (1 if that was today or the trading day before, 0 if it is older, and empty if the price isn't
+Schwab's), `market cap check`, `exchange`, `OTC tier` (`"OTCQX U.S."`, `"OTCQB"`, `"Pink Limited"`, `"Expert Market"` and so on; empty for a stock
+listed on an exchange, and `"unknown"` if Schwab doesn't say), `report date`, and `certs` (the banks' FDIC certificate numbers, for `fdic-financials` and
 `fdic-loan-losses`). `:states` is a state or a list of them; `:all #t` keeps the holding companies with no ticker too;
 `:quotes #f` uses only the database's prices. `:house-database` is a house price database of your own.
 
+**A stock that hasn't traded lately is left out**, since its price is no measure of what it is worth now. One is kept if it traded today or on the
+trading day before, by the day of its last trade at Schwab. `:grace-days` is how many trading days before today are allowed: 1 unless you say,
+`0` for today only, `5` for a trading week, and `#f` to keep every stock, however long ago it traded. A line says how many were left out. On a weekend or
+a holiday of the market, the last trading day counts as today. Where the price isn't Schwab's (with `:quotes #f`, all of them) the day
+of the last trade isn't known, so the stock is kept, and a line says how many of those there are.
+
+`:expert-market #f` leaves out the stocks in the Expert Market. The public isn't shown quotes for them, and many brokers won't take an order to
+buy one, so a bank there may look cheap only because its price is of a trade long ago (see `schwab-quote-details`). The tier is
+from Schwab: the stocks whose tier is `"unknown"` are kept, and a line says how many there are. With `:quotes #f` that is every stock not known to be
+listed on an exchange.
+
 ```lisp
-(define banks (small-bank-screen creds :most-assets 1e9))
+(define banks (small-bank-screen creds :most-assets 1e9 :expert-market #f))
+(define more-banks (small-bank-screen creds :most-assets 1e9 :grace-days 5))     ; those that hardly trade too, if they did in the last week
 (display-table (table-select (table-filter banks (vector< (table-column banks "warnings") 2))
                              '("ticker" "name" "state" "price/tangible book" "return on tangible equity %"
                                "nonperforming %" "warning signs" "dollar volume a day" "last trade" "market cap check")))
@@ -3074,7 +3088,9 @@ table says `BRK.B`.
 Quotes with what Schwab knows of each security besides its price: a table
 of `symbol`, `description`, `asset-type` (Schwab's: `"COE"` a common
 stock, `"PRF"` a preferred stock or a note listed as one, `"ETF"`, ...),
-`last`, `bid` and `ask`, `average-volume` (shares a day, over 10 days;
+`otc-tier` (see below),
+`last`, `last-trade` and `recent-price` (the price, and how old it is: see
+below), `bid` and `ask`, `average-volume` (shares a day, over 10 days;
 Schwab has 0 for many notes, whose daily volumes are in
 `schwab-price-history`), `shares` (outstanding), `payments-a-year` and
 `paid-a-year` (the dividend or interest a year, dollars a share), and
@@ -3085,7 +3101,23 @@ outside market hours (9:30 to 4, New York time), when Schwab's are
 placeholders: 0.0001 and 2,000 over the counter, a dollar or more either
 side of the price on Nasdaq. A symbol Schwab doesn't know is left out.
 
+`last-trade` is the day of the trade that the price is of. `recent-price` is
+1 if that is today or the trading day before (on a weekend or a holiday of
+the market, the last trading day counts as today), 0 if it is older, and
+NaN if Schwab doesn't say. A stock that hardly trades can have a price that is months old.
+
+`otc-tier` is the tier of OTC Markets that a stock traded over the counter
+is in: `"OTCQX U.S."`, `"OTCQX International"`, `"OTCQB"`, `"OTCID"`,
+`"Pink Limited"`, `"Grey Market"`, or `"Expert Market"`. It is `""` for a stock listed on an
+exchange, and `"unknown"` for one that isn't and that Schwab gives no tier
+for. Quotes in the **Expert Market** aren't shown to the public, mostly
+because the company doesn't publish what SEC Rule 15c2-11 asks for before a
+broker may quote its stock. (Schwab gives the tier, not the reason.) Its
+`last` can be the price of a trade long ago, and many brokers won't take an
+order to buy it.
+
 ```lisp
+(schwab-quote-details creds "UFCP")              ; its otc-tier was "Expert Market" in December 2026
 (schwab-quote-details creds '("F/PRB" "AFGB"))   ; two baby bonds: Ford's 6.20% notes and AFG's 5.875% debentures
 ```
 
@@ -5111,7 +5143,7 @@ error lists them if one isn't there); `:least-market-cap` and `:most-market-cap`
 
 | Columns | What they are |
 |---|---|
-| `ticker`, `name`, `industry`, `statement template`, `FMP sector`, `FMP industry`, `exchange`, `market cap ($M)`, `price`, `dollar volume a day` | `industry` is the database's (`ticker_industry`), which the ranks are within; `statement template` is the kind of model `three-statement-model` uses: `"bank"` (banks and thrifts), `"insurer"` (property and casualty insurers and reinsurers), `"reit"` (a REIT that owns buildings), `"consumer-lender"` (a lender the SEC puts in an industry of lenders: FMP's "Financial - Credit Services" also has payment networks, so the SEC's industry code is looked up for them) or `"general"` (all others: life insurers, mortgage REITs, asset managers), by the database's industry, so a company the SEC classes differently may be modeled otherwise, and the model itself falls back to `"general"` for a company whose filings lack the lines its template needs; `FMP sector` and `FMP industry` are as Financial Modeling Prep names them. The rest are from Schwab: the market value is the whole company's, all its classes of shares; the volume is an average of 10 days |
+| `ticker`, `name`, `industry`, `statement template`, `FMP sector`, `FMP industry`, `exchange`, `OTC tier`, `market cap ($M)`, `price`, `last trade`, `recent price`, `dollar volume a day` | `industry` is the database's (`ticker_industry`), which the ranks are within; `statement template` is the kind of model `three-statement-model` uses: `"bank"` (banks and thrifts), `"insurer"` (property and casualty insurers and reinsurers), `"reit"` (a REIT that owns buildings), `"consumer-lender"` (a lender the SEC puts in an industry of lenders: FMP's "Financial - Credit Services" also has payment networks, so the SEC's industry code is looked up for them) or `"general"` (all others: life insurers, mortgage REITs, asset managers), by the database's industry, so a company the SEC classes differently may be modeled otherwise, and the model itself falls back to `"general"` for a company whose filings lack the lines its template needs; `FMP sector` and `FMP industry` are as Financial Modeling Prep names them. The rest are from Schwab: `OTC tier` is the tier of a stock traded over the counter (`"OTCQB"`, `"Pink Limited"`, `"Expert Market"` and so on; empty for a stock listed on an exchange, `"unknown"` if Schwab doesn't say; see `schwab-quote-details`), which screens saved before December 28, 2026 don't have; `last trade` is the day of the trade the price is of, and `recent price` is 1 if that was today or the trading day before, 0 if it is older, and empty if it isn't known (also not in the older screens); the market value is the whole company's, all its classes of shares; the volume is an average of 10 days |
 | `value rank`, `quality rank` | Its place in its industry, 0 to 100, the best 100: see below |
 | `momentum rank`, `momentum %`, `volatility %` | How much the price rose over a year, leaving out the latest month, and its place among **all** stocks, 0 to 100; and how much the price moves from week to week (the last 26 weeks, as a year's). See "How the price has moved" below |
 | `price/earnings`, `price/book`, `price/tangible book`, `price/sales`, `EV ($M)`, `EV/EBITDA`, `EV/operating income` | Multiples (EV is enterprise value: the market value plus debt, less cash and short-term investments). Empty where what they are of isn't above 0. `price/tangible book` is only for banks and thrifts: see "The ranks" |
@@ -5332,7 +5364,8 @@ what was known then:
 | Splits Schwab missed | When a week's move is about what a split FMP lists would make it, the prices before it are put on the footing of the shares after it, as the updater on Cloudflare does for the splits since September 2026 |
 | Momentum and volatility | As `company-screen` has them, to the day |
 | The dividend yield | The dividends of the year before it (Financial Modeling Prep's), over the price |
-| Analysts, the next earnings, the volume, gross margin, current ratio, beta, the income check | Empty: there is no record of them then |
+| `OTC tier` | Not known: `"unknown"` for a stock that trades over the counter now, and empty for the others |
+| `last trade`, `recent price`, analysts, the next earnings, the volume, gross margin, current ratio, beta, the income check | Empty: there is no record of them then |
 
 **The stocks that no longer trade.** A test of the stocks that trade now leaves out every company that failed since, and every one that was
 bought, so its returns are of survivors, better than anyone could have had. The database on Cloudflare has the others too (about 1,750), in its table

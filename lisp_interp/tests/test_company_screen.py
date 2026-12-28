@@ -159,6 +159,49 @@ class TestTheCompaniesNotInTheList(ScreenTestCase):
         self.assertEqual(screen.tickers_not_in_the_list(listed, {"CC.B": "Steel"}), ["AA", "BB"])
 
 
+class TestTheOtcTier(ScreenTestCase):
+
+    def test_the_tier_is_schwabs_and_empty_for_a_listed_stock(self):
+        real_answer = self.schwab_answer
+
+        def with_a_tier(credentials_path, path, who, parameters):
+            answer = real_answer(credentials_path, path, who, parameters)
+            if "W1" in answer:
+                answer["W1"]["reference"].update(exchangeName="OTC Markets", otcMarketTier="Expert Market")
+            return answer
+
+        with mock.patch.object(lisp_schwab, "api_get", with_a_tier):
+            rows = self.rows()
+            stocks = '(company-screen "creds.json")'
+            left = self.run_lisp('(table-row-count (table-filter %s (vector-not (vector= (table-column %s "OTC tier") "Expert Market"))))'
+                                 % (stocks, stocks))
+        self.assertEqual(rows["W1"]["OTC tier"], "Expert Market")
+        self.assertEqual(rows["W2"]["OTC tier"], "")
+        self.assertEqual(left, len(rows) - 1)
+
+
+class TestTheLastTrade(ScreenTestCase):
+
+    def test_whether_the_price_is_of_today_or_the_trading_day_before(self):
+        real_answer = self.schwab_answer
+        eleven_o_clock = {"W1": datetime.datetime(2026, 12, 11, 16, 0, tzinfo=datetime.timezone.utc),          # (the Friday before)
+                          "W2": datetime.datetime(2026, 12, 10, 16, 0, tzinfo=datetime.timezone.utc)}
+
+        def with_trades(credentials_path, path, who, parameters):
+            answer = real_answer(credentials_path, path, who, parameters)
+            for ticker, when in eleven_o_clock.items():
+                if ticker in answer:
+                    answer[ticker]["quote"]["tradeTime"] = 1000 * when.timestamp()
+            return answer
+
+        with mock.patch.object(lisp_schwab, "api_get", with_trades), \
+                mock.patch.object(lisp_schwab, "new_york_now", lambda: datetime.datetime(2026, 12, 14, 11, 0)):
+            rows = self.rows()
+        self.assertEqual((str(rows["W1"]["last trade"]), rows["W1"]["recent price"]), ("2026-12-11", 1))
+        self.assertEqual((str(rows["W2"]["last trade"]), rows["W2"]["recent price"]), ("2026-12-10", 0))
+        self.assertTrue(missing(rows["W3"]["recent price"]))                    # (Schwab doesn't say when it traded)
+
+
 class TestTheNumbers(ScreenTestCase):
 
     def test_income_is_of_the_last_four_quarters_and_cash_flow_of_the_year(self):

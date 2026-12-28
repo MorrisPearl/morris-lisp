@@ -1,7 +1,8 @@
 """Small banks whose stock trades, for the Lisp interpreter: the FDIC's Call Reports put beside the stocks' prices, to
 find banks that are cheap for how sound they are.
 
-  (small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states '("PA" "OH") :all #f :quotes #t :to-buy 1e5 :database path])
+  (small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states '("PA" "OH") :all #f :quotes #t :to-buy 1e5 :grace-days 1
+                                 :expert-market #f :database path])
   (mutual-banks creds [:least-assets 0 :states '("MA")])
 
 There are about 4,400 banks in the United States, and most are small: about 3,800 of them have less than $3 billion of
@@ -36,7 +37,8 @@ small-bank-screen works it out in four steps:
      have two classes of shares (Bank of Utica has 50,000 that vote, BKUT, and 200,000 that don't, BKUTK). FMP counts only the
      one; Schwab's number of shares does too, but its market value is of both, and is used where it comes to many more
      shares (see all_shares). The check says so too where the price/earnings is under 2, which is more likely shares
-     that nobody counted than a bargain. And its price may be an old one: "last trade" is the day of it.
+     that nobody counted than a bargain. And its price may be an old one: "last trade" is the day of it, and "recent price"
+     is 1 if Schwab has a trade today or on the trading day before, 0 if its last trade is older, and empty if the price isn't Schwab's.
 
 A bank's bonds that it means to hold to maturity are in its books at what they cost, not at what they would sell for. When
 interest rates have risen since it bought them, the difference is a loss that its book value doesn't show. The column "bond
@@ -54,6 +56,15 @@ Three columns say more of what the bank is worth, and whether its stock can be b
       which is more than a share's if the company sold shares in the year, and less if it bought some back.
   "days to buy": how many days it would take to buy :to-buy dollars of the stock (100,000 unless you say) by buying a fifth of what
       trades (SHARE_OF_VOLUME). It goes by a year's average volume: in ten days a stock like these may trade once, or not at all.
+
+"OTC tier" is the tier of OTC Markets that the stock is in, from Schwab (lisp_schwab.otc_tier). The brokers' quotes for a stock in the "Expert Market"
+aren't shown to the public, mostly because the company doesn't publish what SEC Rule 15c2-11 asks for, and many brokers won't take an order to buy it. So a
+bank there may look cheap only because its price is of a trade long ago; :expert-market #f leaves those banks out.
+
+A stock that hasn't traded lately has no price worth comparing with its book value, so it is left out: one is kept if it traded today or on the
+trading day before, by the day of its last trade at Schwab. :grace-days is how many trading days before today are allowed: 1 unless you say, 0 for
+today only, and #f to keep every stock, however long ago it traded. A line says how many were left out. (On a weekend or a holiday, the last
+trading day counts as today.) Where the price isn't Schwab's, the day of the last trade isn't known, and the stock is kept.
 
 The table has a row for each holding company with a ticker (with :all #t, for every one, ticker or not), cheapest
 first by price to tangible book. Its measures of soundness are those the regulators watch (lisp_financial_credit.py's
@@ -125,7 +136,6 @@ MARKET_CAPS_AGREE = 1.25                # Schwab's market value and FMP's within
 ANOTHER_CLASS = 1.1                     # Schwab's market value is of this many times its number of shares, or more, if there is another class
 LEAST_PRICE_TO_EARNINGS = 2             # a price/earnings under this is more likely a wrong number of shares than a bargain
 FED_BOOK_AGREES = 1.25                  # the Fed's and the SEC's book values within this factor are of the same company
-MILLISECONDS = 1000                     # Schwab gives times in milliseconds since 1970
 DEFAULT_TO_BUY = 1e5                    # "days to buy" is for this many dollars of the stock, unless :to-buy gives another amount,
 SHARE_OF_VOLUME = 0.2                   # buying this part of what trades in a day: more would move the price
 SHARES_CHANGE_AT_MOST = 1.25            # shares up by more than this factor while a share's book value fell as much: a split
@@ -659,23 +669,18 @@ def match_by_size(groups, filers):
 
 class Quote:
     """A stock's price, from Schwab, the database, or FMP: the price, bid, ask, shares outstanding, average shares traded a
-    day, over ten days and over a year, and the day it last traded, YYYY-MM-DD (None for those not known)."""
+    day, over ten days and over a year, and the day it last traded, YYYY-MM-DD (None for those not known); and the tier it is in
+    if it trades over the counter (lisp_schwab.otc_tier; None if the quote isn't Schwab's, which is the only one to say)."""
 
-    def __init__(self, price, bid=None, ask=None, shares=None, volume=None, description="", source="", last_trade=None, year_volume=None):
+    def __init__(self, price, bid=None, ask=None, shares=None, volume=None, description="", source="", last_trade=None, year_volume=None,
+                 otc_tier=None):
         self.price, self.bid, self.ask, self.shares, self.volume, self.year_volume = price, bid, ask, shares, volume, year_volume
-        self.description, self.source, self.last_trade = description, source, last_trade
+        self.description, self.source, self.last_trade, self.otc_tier = description, source, last_trade, otc_tier
 
 
 def positive(value):
     """value if it is a number above 0, or else None (Schwab gives 0 or -999 when it has none)."""
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
-
-
-def day_of_trade(milliseconds):
-    """The day, YYYY-MM-DD, of a time Schwab gives; None if it gives none (0)."""
-    if not positive(milliseconds):
-        return None
-    return datetime.datetime.fromtimestamp(milliseconds / MILLISECONDS).date().isoformat()
 
 
 def all_shares(fundamental, close):
@@ -699,16 +704,18 @@ def schwab_quotes(credentials_path, tickers, who):
                                       "fields": "quote,reference,fundamental"}) or {}
         for ticker in asked:
             found = answer.get(lisp_schwab.market_data_symbol(ticker)) or {}
-            quote, fundamental = found.get("quote") or {}, found.get("fundamental") or {}
+            quote, fundamental, reference = (found.get(part) or {} for part in ("quote", "fundamental", "reference"))
             price = positive(quote.get("lastPrice")) or positive(quote.get("mark")) or positive(quote.get("closePrice"))
             if price:
                 live = lisp_schwab.quoted_in_market_hours(quote)
+                trade_day = lisp_schwab.last_trade_day(quote)
                 quotes[ticker] = Quote(price, positive(quote.get("bidPrice")) if live else None,
                                        positive(quote.get("askPrice")) if live else None,
                                        all_shares({**fundamental, **fundamentals.get(ticker, {})}, positive(quote.get("closePrice"))),
                                        positive(fundamental.get("avg10DaysVolume")),
-                                       str((found.get("reference") or {}).get("description") or ""), "Schwab",
-                                       day_of_trade(quote.get("tradeTime")), positive(fundamental.get("avg1YearVolume")))
+                                       str(reference.get("description") or ""), "Schwab",
+                                       None if trade_day is None else trade_day.isoformat(), positive(fundamental.get("avg1YearVolume")),
+                                       lisp_schwab.otc_tier(reference))
     return quotes
 
 
@@ -798,7 +805,7 @@ SCREEN_COLUMNS = ["ticker", "name", "state", "assets ($M)", "market cap ($M)", "
                   "efficiency %", "house prices 1yr %", "house prices 2yr %", "house prices 3yr %", "house price forecast %", "house prices weighted by",
                   "mortgages 30-89 days late %", "mortgages 90+ days late %", "mortgages 90+ change 1yr",
                   "warnings", "warning signs", "book from", "earnings from", "book growth from", "SEC",
-                  "dollar volume a day", "days to buy", "spread %", "price from", "last trade", "market cap check", "exchange", "report date", "certs"]
+                  "dollar volume a day", "days to buy", "spread %", "price from", "last trade", "recent price", "market cap check", "exchange", "OTC tier", "report date", "certs"]
 
 
 def days_to_buy(quote, dollars):
@@ -806,6 +813,71 @@ def days_to_buy(quote, dollars):
     last year (or of the last ten days, if that is all that is known). None if no trades are known."""
     volume = quote.year_volume or quote.volume
     return None if not volume else dollars / (SHARE_OF_VOLUME * volume * quote.price)
+
+
+def recent_price(quote):
+    """1 if a quote's price is of a trade today or on the trading day before, 0 if it is older, and NaN if that isn't known: only Schwab
+    says when a stock last traded (the database's day is that of the price it kept, which may be of an earlier trade)."""
+    if quote is None or quote.source != "Schwab" or quote.last_trade is None:
+        return float("nan")
+    return lisp_schwab.recent_price(datetime.date.fromisoformat(quote.last_trade))
+
+
+def otc_tier(group, quote):
+    """The tier a group's stock is in if it trades over the counter, from its quote (or None): "" if it is listed on an exchange, or
+    the group has no ticker, and "unknown" if Schwab hasn't said."""
+    if group.ticker is None:
+        return ""
+    if quote is not None and quote.otc_tier is not None:
+        return quote.otc_tier
+    listed = group.exchange and group.exchange not in lisp_schwab.OVER_THE_COUNTER       # (the SEC's list says where most trade)
+    return "" if listed else lisp_schwab.UNKNOWN_TIER
+
+
+def without_expert_market(groups, quotes, who):
+    """The groups whose stock isn't in the Expert Market. Those whose tier isn't known are kept, and a line says how many they are."""
+    tiers = [otc_tier(group, quotes.get(group.ticker)) for group in groups]
+    unknown = tiers.count(lisp_schwab.UNKNOWN_TIER)
+    if unknown:
+        print("%s: Schwab didn't give the OTC tier of %s, kept with the \"OTC tier\" \"%s\", which could be in the Expert Market."
+              % (who, counted(unknown, "stock"), lisp_schwab.UNKNOWN_TIER))
+    return [group for group, tier in zip(groups, tiers) if tier != lisp_schwab.EXPERT_MARKET]
+
+
+def grace_days_option(value, who):
+    """The :grace-days option: a whole number of trading days, or None (for #f) if a stock may have traded however long ago."""
+    if value is False or value is NIL:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0 or value != int(value):
+        raise LispError("%s: :grace-days is a whole number of trading days, 0 or more, or #f to keep every stock" % who)
+    return int(value)
+
+
+def counted(count, thing):
+    """A number of things, in words: "1 stock", "2 stocks"."""
+    return "%d %s%s" % (count, thing, "" if count == 1 else "s")
+
+
+def without_old_trades(groups, quotes, grace_days, who):
+    """The groups whose stock last traded today or on one of the grace_days trading days before, and those that have no ticker. One whose
+    price isn't Schwab's is kept too, as the day of its last trade isn't known. A line says how many were left out, and how many of these there are."""
+    kept, left_out, not_known = [], 0, 0
+    for group in groups:
+        quote = quotes.get(group.ticker) if group.ticker else None
+        if group.ticker and (quote is None or quote.source != "Schwab"):
+            not_known += 1
+        elif group.ticker and (quote.last_trade is None
+                               or not lisp_schwab.traded_within(datetime.date.fromisoformat(quote.last_trade), grace_days)):
+            left_out += 1
+            continue
+        kept.append(group)
+    if left_out:
+        allowed = "today" if grace_days == 0 else "today or on the %s before" % counted(grace_days, "trading day")
+        print("%s: left out %s that didn't trade %s (:grace-days allows more days, and :grace-days #f keeps them all)."
+              % (who, counted(left_out, "stock"), allowed))
+    if not_known:
+        print("%s: kept %s without knowing the day of the last trade, since the price isn't from Schwab." % (who, counted(not_known, "stock")))
+    return kept
 
 
 def screen_row(group, quote, to_buy=DEFAULT_TO_BUY):
@@ -844,9 +916,9 @@ def screen_row(group, quote, to_buy=DEFAULT_TO_BUY):
             "" if group.house_prices is None else group.house_prices.source,
             *mortgage_delinquency_cells(group.delinquency),
             len(signs), ", ".join(signs), book_from, earnings_from, growth_from, 1 if filer is not None and filer.cik is not None else 0,
-            dollar_volume, days, spread, "" if quote is None else quote.source, "" if quote is None else quote.last_trade or "",
+            dollar_volume, days, spread, "" if quote is None else quote.source, "" if quote is None else quote.last_trade or "", recent_price(quote),
             "" if quote is None else market_cap_check(market_cap, earnings, group.fmp_market_cap, quote.source),
-            group.exchange or "", group.report_date.isoformat(),
+            group.exchange or "", otc_tier(group, quote), group.report_date.isoformat(),
             " ".join(str(c) for c in group.certs))
 
 
@@ -972,8 +1044,9 @@ def give_local_figures(credentials_path, groups, house_database, who):
 
 
 def small_bank_screen(credentials_path, *options):
-    """(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states '("PA") :all #f :quotes #t :to-buy 1e5 :database path])
-    -- the holding companies of small banks whose stock trades, beside the measures of their banks' soundness from
+    """(small-bank-screen creds [:most-assets 2e9 :least-assets 0 :states '("PA") :all #f :quotes #t :to-buy 1e5 :grace-days 1
+    :expert-market #t :database path])
+    -- the holding companies of small banks whose stock has traded today or on the trading day before, beside the measures of their banks' soundness from
     the FDIC's latest Call Reports, cheapest first by price to tangible book: a table of ticker, name, state, assets
     and market cap ($ millions), price, price/tangible book, the same after the losses on bonds held to maturity and those
     losses as a percent of the tangible book, price/earnings, the growth of tangible book value over a year (a share's, where the SEC has
@@ -987,21 +1060,29 @@ def small_bank_screen(credentials_path, *options):
     files with the SEC, so that compare-companies and three-statement-model can read its statements; 0 for a bank
     that doesn't, found by the name Financial Modeling Prep or Schwab gives it), the dollars traded
     a day, the days it would take to buy :to-buy dollars of the stock ($100,000 unless you say) by buying a fifth of what trades,
-    and the bid-ask spread (from Schwab), where the price is from and the day of the last trade, a note if the market
-    value looks wrong (FMP's is far from it, or it is under twice the earnings), and the FDIC certificate numbers of the banks. :most-assets and
+    and the bid-ask spread (from Schwab), where the price is from, the day of the last trade, recent price (1 if that is today or the trading day before, 0 if it is older), a note if the market
+    value looks wrong (FMP's is far from it, or it is under twice the earnings), the exchange, the OTC tier of a stock traded over the counter
+    ("OTCQX U.S.", "OTCQB", "Pink Limited", "Expert Market", ..., or "unknown"), and the FDIC certificate numbers of the banks. :grace-days is how many trading
+    days before today a stock may have last traded on: 1 unless you say, 0 for today only, #f to keep every stock (one whose price isn't Schwab's is always kept). :expert-market #f
+    leaves out the stocks in the Expert Market, whose quotes the public isn't shown and which are hard to buy. :most-assets and
     :least-assets are the holding company's banks' assets in dollars; :states a state or list of them; :all #t keeps
     those with no ticker too. :quotes #f uses only the database's last prices (no Schwab). :database is the database
     (the one on Cloudflare, unless you give another) whose ticker_industry and stock_returns are used.
     :house-database is a house price database of your own, in place of the one on Cloudflare."""
     who = "small-bank-screen"
-    given = keyword_options(options, ("most-assets", "least-assets", "states", "all", "quotes", "to-buy", "database",
-                                      "house-database"), who)
+    given = keyword_options(options, ("most-assets", "least-assets", "states", "all", "quotes", "to-buy", "grace-days", "expert-market",
+                                      "database", "house-database"), who)
     most = float(given.get("most-assets", DEFAULT_MOST_ASSETS))
     least = float(given.get("least-assets", 0))
     states = chosen_states(given.get("states"))
+    grace_days = grace_days_option(given.get("grace-days", lisp_schwab.RECENT_GRACE_DAYS), who)
     groups, quotes = banks_with_tickers(credentials_path, given.get("database"),
                                         given.get("quotes", True) not in (False, NIL), who)
     chosen = [g for g in groups if in_size(g, least, most, states)]
+    if given.get("expert-market", True) in (False, NIL):
+        chosen = without_expert_market(chosen, quotes, who)
+    if grace_days is not None:
+        chosen = without_old_trades(chosen, quotes, grace_days, who)
     give_local_figures(credentials_path, chosen, given.get("house-database"), who)
     rows = screen_rows(chosen, quotes, given.get("all") not in (None, False, NIL), float(given.get("to-buy", DEFAULT_TO_BUY)))
     return table_from_tuples(rows, SCREEN_COLUMNS)

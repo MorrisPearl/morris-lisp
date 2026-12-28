@@ -283,6 +283,43 @@ class TestQuoteDetails(BabyBondTestCase):
         self.assertEqual(self.column(table, "payments-a-year"), [4, 4])
         self.assertEqual(self.show('(row-ref (table-row %s 0) "next-pay-date")' % table), "2027-03-01")
         self.assertEqual(self.column(table, "asset-type"), ["PRF", "PRF"])
+        self.assertEqual(self.column(table, "otc-tier"), ["", ""])                    # (listed on an exchange)
+
+    def test_a_price_is_recent_if_its_trade_was_today_or_the_trading_day_before(self):
+        def recent(now, trade_day):
+            with mock.patch.object(lisp_schwab, "new_york_now", lambda: datetime.datetime(*now, 11, 0)):
+                return lisp_schwab.recent_price(datetime.date(*trade_day))
+
+        monday = (2026, 12, 28)                                       # (the Friday before it was Christmas)
+        self.assertEqual([recent(monday, day) for day in (monday, (2026, 12, 24), (2026, 12, 23))], [1, 1, 0])
+        self.assertEqual([recent((2026, 12, 9), day) for day in ((2026, 12, 8), (2026, 12, 7))], [1, 0])
+        saturday = (2026, 12, 12)
+        self.assertEqual([recent(saturday, day) for day in ((2026, 12, 11), (2026, 12, 10), (2026, 12, 9))], [1, 1, 0])   # (Friday counts as today)
+        self.assertTrue(math.isnan(lisp_schwab.recent_price(None)))
+
+    def test_the_day_of_the_last_trade_is_new_yorks(self):
+        late_evening = milliseconds(1, day=9)                         # (1 am on the 9th in London is 8 pm on the 8th in New York)
+        self.assertEqual(lisp_schwab.last_trade_day({"lastPrice": 5.0, "tradeTime": late_evening}), datetime.date(2026, 12, 8))
+        self.assertIsNone(lisp_schwab.last_trade_day({"lastPrice": 5.0, "tradeTime": 0}))
+        self.assertIsNone(lisp_schwab.last_trade_day({"lastPrice": 0, "tradeTime": late_evening}))
+
+    def test_the_day_of_the_last_trade_is_in_the_table(self):
+        answer = {"UFCP": {"quote": {"lastPrice": 2.51, "tradeTime": milliseconds(16, day=7)}},
+                  "FNMA": {"quote": {"lastPrice": 3.42, "tradeTime": milliseconds(16, day=8)}}}
+        with mock.patch.object(lisp_schwab, "api_get", lambda *arguments: answer), \
+                mock.patch.object(lisp_schwab, "new_york_now", lambda: datetime.datetime(2026, 12, 9, 11, 0)):
+            table = '(schwab-quote-details creds (list "UFCP" "FNMA"))'
+            self.assertEqual(self.column(table, "recent-price"), [0, 1])
+            self.assertEqual(self.show('(row-ref (table-row %s 0) "last-trade")' % table), "2026-12-07")
+
+    def test_the_tier_of_a_stock_traded_over_the_counter(self):
+        self.assertEqual(lisp_schwab.otc_tier({"exchangeName": "OTC Markets", "otcMarketTier": "Expert Market"}), "Expert Market")
+        self.assertEqual(lisp_schwab.otc_tier({"exchangeName": "OTC"}), "unknown")
+        self.assertEqual(lisp_schwab.otc_tier({"exchangeName": "Nasdaq"}), "")
+        self.assertEqual(lisp_schwab.otc_tier({"exchangeName": "Nasdaq", "otcMarketTier": "Expert Market"}), "")      # (before it was listed)
+        answer = {"UFCP": {"quote": {"lastPrice": 2.51}, "reference": {"exchangeName": "OTC Markets", "otcMarketTier": "Expert Market"}}}
+        with mock.patch.object(lisp_schwab, "api_get", lambda *arguments: answer):
+            self.assertEqual(self.column('(schwab-quote-details creds "UFCP")', "otc-tier"), ["Expert Market"])
 
 
 class TestScreen(BabyBondTestCase):

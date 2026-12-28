@@ -82,6 +82,12 @@ How the price has moved, from the database's weekly prices (lisp_company_screen_
       next few months, though not always: after a market's fall it has been the stocks that had fallen most that rose most.
   "volatility %" is the standard deviation of its weekly moves over the latest 26 weeks, as a year's.
   All are empty for a stock that split in the last year, whose prices in the database are from before and after.
+"OTC tier" is the tier of OTC Markets that a stock traded over the counter is in, from Schwab (lisp_schwab.otc_tier): "OTCQX U.S.", "OTCQB", "Pink
+Limited" and so on. One in the "Expert Market" has no quotes that the public is shown, so its price is only that of its last trade, and it may not be
+possible to buy it. It is empty for a stock listed on an exchange, and "unknown" for one that isn't and that Schwab gives no tier for.
+"last trade" is the day of the trade that the price is of, from Schwab, and "recent price" is 1 if that is today or the trading day before (on
+a weekend or a holiday, the last trading day counts as today), 0 if it is older, and empty if it isn't known. A stock that hardly trades has a price that may be
+months old, and everything worked out from it is as old.
 "next ex-dividend" is the first day, today or later, that the stock trades without its next dividend, from Schwab: the day declared, or if none is
 yet, Schwab's estimate. (covered-call-screen, in covered_call_screen.lsp, goes by it, and by the earnings days.)
 
@@ -494,12 +500,14 @@ class Company:
         self.prices = prices if prices is not None and prices.fit_the_range(positive(fundamental.get("low52")), positive(fundamental.get("high52"))) else None
         self.momentum_rank = None if self.prices is None else momentum_rank
         self.name, self.exchange = str(reference.get("description") or ""), str(reference.get("exchangeName") or "")
+        self.otc_tier = lisp_schwab.otc_tier(reference)
         self.options = reference.get("optionable")
         self.financial = industry in FINANCIAL_INDUSTRIES
         self.template = statement_template(ticker, industry, None if fmp is None else fmp.industry)
         self.fundamental = fundamental
         close = positive(quote.get("closePrice"))
         self.price = positive(quote.get("lastPrice")) or close
+        self.trade_day = lisp_schwab.last_trade_day(quote)
         # (Schwab's market value is at the last close: it is moved with the price since)
         value_at_close = positive(fundamental.get("marketCap"))
         self.market_value = value_at_close * self.price / close if value_at_close and self.price and close else value_at_close
@@ -613,7 +621,7 @@ class Company:
 
 
 SCREEN_COLUMNS = [
-    "ticker", "name", "industry", "statement template", "FMP sector", "FMP industry", "exchange", "market cap ($M)", "price", "dollar volume a day",
+    "ticker", "name", "industry", "statement template", "FMP sector", "FMP industry", "exchange", "OTC tier", "market cap ($M)", "price", "last trade", "recent price", "dollar volume a day",
     "value rank", "quality rank", "momentum rank",
     "price/earnings", "price/book", "price/tangible book", "price/sales", "EV ($M)", "EV/EBITDA", "EV/operating income",
     "earnings yield %", "free cash flow yield %", "dividend yield %", "buyback yield %",
@@ -659,7 +667,8 @@ def screen_row(company, value_rank, quality_rank, usual_analysts):
     net_debt = None if c.debt is None else c.debt - c.cash
     eps_growth = c.from_schwab("epsChangePercentTTM") if income is not None else None       # (from a loss, or to one, it means nothing)
     return (
-        c.ticker, c.name, c.industry, c.template, None if f is None else f.sector, None if f is None else f.industry, c.exchange, rounded(over(c.market_value, MILLION), 1), c.price,
+        c.ticker, c.name, c.industry, c.template, None if f is None else f.sector, None if f is None else f.industry, c.exchange, c.otc_tier, rounded(over(c.market_value, MILLION), 1), c.price,
+        None if c.trade_day is None else c.trade_day.isoformat(), lisp_schwab.recent_price(c.trade_day),
         None if volume is None or c.price is None else round(volume * c.price),
         rounded(value_rank, 0), rounded(quality_rank, 0), NAN if c.momentum_rank is None else rounded(c.momentum_rank, 0),
         rounded(over(c.market_value, c.net_income)), rounded(over(c.market_value, c.equity)),
@@ -789,7 +798,7 @@ def company_screen(credentials_path, *options):
     """(company-screen creds [:industries '("Steel") :least-market-cap 0 :most-market-cap 1e15 :database path]) -- every company whose stock
     trades, down to the smallest, to choose from with table-filter: a table with a row for each stock that Schwab knows of the database's table
     ticker_industry and of the SEC's list of companies, the largest first. One that only the SEC lists has the industry "not classified", and no value or
-    quality rank, which are places within an industry. Its columns are the stock's name, industry (and FMP's sector and industry), market value, price, and dollars
+    quality rank, which are places within an industry. Its columns are the stock's name, industry (and FMP's sector and industry), exchange, OTC tier ("Expert Market", "OTCQB", ...; empty for a stock listed on an exchange), market value, price, last trade (the day of the trade the price is of), recent price (1 if that is today or the trading day before, 0 if it is older), and dollars
     traded a day; its value rank and quality rank (its place in its industry, 0 to 100, the best 100: how cheap it is for what it earns, and
     how good a business), and momentum rank (its place among all stocks, by how much it rose over a year, leaving out the latest month); what it is priced at (price/earnings, price/book, a bank's price/tangible book, which its value rank goes by, price/sales, EV/EBITDA, EV/operating income, and the yields of
     earnings, free cash flow, dividends, and buybacks); revenue and net income and their growth; margins and returns; debt; beta; volatility; momentum; how far it

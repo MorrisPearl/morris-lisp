@@ -160,6 +160,7 @@ QUOTE_TIME = int(datetime.datetime(2026, 12, 9, 16, 0, tzinfo=datetime.timezone.
 TRADE_TIME = QUOTE_TIME - 24 * 60 * 60 * 1000       # the day before
 
 
+OTC_TIERS = {}                                  # the OTC tiers Schwab gives, by ticker (none, unless a test gives some)
 MARKET_VALUES = {}                              # the market values Schwab has, by ticker (none, unless a test gives some)
 
 
@@ -179,6 +180,8 @@ def schwab_answer(credentials_path, path, who, params):
                                         "askSize": 100, "quoteTime": QUOTE_TIME, "tradeTime": TRADE_TIME},
                               "fundamental": {"sharesOutstanding": shares, "avg10DaysVolume": volume, "avg1YearVolume": volume / 2},
                               "reference": {"description": description}}
+            if symbol in OTC_TIERS:
+                answer[symbol]["reference"].update(exchangeName="OTC Markets", otcMarketTier=OTC_TIERS[symbol])
     return answer
 
 
@@ -228,6 +231,7 @@ class BankScreenTestCase(LispTestCase):
         for target, name, fake in ((lisp_fdic, "fdic_records", fake_fdic_records),
                                    (lisp_sec, "sec_download", fake_sec_download),
                                    (lisp_schwab, "api_get", schwab_answer),
+                                   (lisp_schwab, "new_york_now", lambda: datetime.datetime(2026, 12, 9, 11, 0)),
                                    (lisp_fmp, "fmp_list", fake_fmp_list),
                                    (lisp_fed_holding, "holding_companies", lambda credentials_path, who: {}),
                                    (lisp_mortgage_delinquency, "delinquency", no_delinquency)):
@@ -638,6 +642,70 @@ class TestScreen(BankScreenTestCase):
             with mock.patch.dict(MARKET_VALUES, ALPH=market_value):
                 rows = {r["ticker"]: r for r in self.screen_rows('(small-bank-screen "creds.json" :database db)')}
             self.assertEqual(rows["ALPH"]["market cap ($M)"], millions)
+
+    def test_a_recent_price_is_of_a_trade_today_or_the_trading_day_before(self):
+        for today, recent in ((9, 1), (10, 0)):                                 # (the last trade was on December 8)
+            with mock.patch.object(lisp_schwab, "new_york_now", lambda: datetime.datetime(2026, 12, today, 11, 0)):
+                rows = {r["ticker"]: r for r in self.screen_rows('(small-bank-screen "creds.json" :database db :grace-days #f)')}
+            self.assertEqual(rows["ALPH"]["recent price"], recent)
+            self.assertTrue(math.isnan(rows["BETA"]["recent price"]))           # (its price is the database's)
+
+    def test_a_stock_that_hasnt_traded_lately_is_left_out(self):
+        """ALPH and ZETA have Schwab's quotes, and last traded on Tuesday, December 8; the others' prices aren't Schwab's."""
+        def tickers(day, options=""):
+            with mock.patch.object(lisp_schwab, "new_york_now", lambda: datetime.datetime(2026, 12, day, 11, 0)), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                rows = self.screen_rows('(small-bank-screen "creds.json" :database db %s)' % options)
+            self.said = out.getvalue()
+            return {r["ticker"] for r in rows}
+
+        everyone = tickers(9)
+        self.assertLessEqual({"ALPH", "ZETA"}, everyone)
+        self.assertNotIn("left out", self.said)
+        self.assertIn("kept %d stocks without knowing the day of the last trade" % (len(everyone) - 2), self.said)
+        self.assertEqual(everyone - tickers(10), {"ALPH", "ZETA"})
+        self.assertIn("left out 2 stocks that didn't trade today or on the 1 trading day before", self.said)
+        self.assertEqual(tickers(10, ":grace-days 2"), everyone)
+        self.assertEqual(tickers(31, ":grace-days #f"), everyone)
+        self.assertEqual(tickers(8, ":grace-days 0"), everyone)
+        self.assertEqual(everyone - tickers(9, ":grace-days 0"), {"ALPH", "ZETA"})
+        self.assertIn("didn't trade today (:grace-days", self.said)
+        self.assertIn("", tickers(10, ":all #t"))                               # (a bank with no ticker isn't one that hasn't traded)
+
+    def test_a_stock_schwab_has_no_trade_of_is_left_out(self):
+        def without_trades(*arguments):
+            answer = schwab_answer(*arguments)
+            for found in answer.values():
+                if isinstance(found, dict):
+                    found["quote"]["tradeTime"] = 0
+            return answer
+
+        with mock.patch.object(lisp_schwab, "api_get", without_trades):
+            rows = self.screen_rows('(small-bank-screen "creds.json" :database db)')
+        self.assertNotIn("ALPH", [r["ticker"] for r in rows])
+
+    def test_the_grace_days_are_a_whole_number(self):
+        for wrong in ("-1", "1.5", '"two"', "#t"):
+            self.assertLispError('(small-bank-screen "creds.json" :database db :grace-days %s)' % wrong, "whole number of trading days")
+
+    def test_the_otc_tier_and_leaving_out_the_expert_market(self):
+        with mock.patch.dict(OTC_TIERS, ZETA="Expert Market"), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            rows = {r["ticker"]: r for r in self.screen_rows('(small-bank-screen "creds.json" :database db)')}
+            self.assertNotIn("OTC tier", out.getvalue())
+            without = {r["ticker"]: r for r in self.screen_rows('(small-bank-screen "creds.json" :database db :expert-market #f)')}
+        self.assertEqual(rows["ZETA"]["OTC tier"], "Expert Market")
+        self.assertEqual(rows["ALPH"]["OTC tier"], "")                          # (listed on an exchange)
+        self.assertEqual(rows["THTA"]["OTC tier"], "unknown")                   # (Schwab doesn't know it)
+        self.assertEqual(set(rows) - set(without), {"ZETA"})
+        self.assertEqual([ticker for ticker, row in without.items() if row["OTC tier"] == "unknown"], ["THTA"])
+        self.assertIn("didn't give the OTC tier of 1 stock,", out.getvalue())
+
+    def test_a_bank_with_no_ticker_is_not_in_a_tier(self):
+        with mock.patch.dict(OTC_TIERS, ZETA="Expert Market"), mock.patch("sys.stdout", new_callable=io.StringIO):
+            everyone = self.screen_rows('(small-bank-screen "creds.json" :database db :all #t)')
+            without = self.screen_rows('(small-bank-screen "creds.json" :database db :all #t :expert-market #f)')
+        self.assertEqual({r["OTC tier"] for r in everyone if not r["ticker"]}, {""})
+        self.assertEqual(len(without), len(everyone) - 1)
 
     def test_without_schwab_the_database_is_used_and_it_says_so(self):
         def refuse(*args):
