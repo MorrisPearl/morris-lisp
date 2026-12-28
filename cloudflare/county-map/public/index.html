@@ -23,6 +23,9 @@
   #map.signed .county { stroke: #999; }
   #map.signed .state { stroke: #333; stroke-width: 0.8; }
   #map.signed .none { fill: #b4b4b4; }
+  /* Without county borders, each county's edge has its own color, so that no hairline shows between neighbors */
+  #map.no-county-borders .county { stroke: var(--fill); stroke-opacity: 1; stroke-width: 0.4; }
+  #map .district { fill: none; stroke: #000; stroke-width: 0.6; stroke-linejoin: round; pointer-events: none; }
   #map .county:hover { stroke: #000; stroke-width: 1; stroke-opacity: 1; }
   #map .state { fill: none; stroke: #fff; stroke-width: 1.4; stroke-linejoin: round; pointer-events: none; }
   /* The names let the pointer through to the county under them; a symbol with a tooltip does not */
@@ -44,6 +47,8 @@
   <label for="measure">Color the map by</label>
   <select id="measure"></select>
   <label><input type="checkbox" id="log"> log scale</label>
+  <label><input type="checkbox" id="counties" checked> county borders</label>
+  <label><input type="checkbox" id="districts"> congressional districts</label>
   <label><input type="checkbox" id="cities" checked> cities</label>
   <label><input type="checkbox" id="airports"> airports ◆</label>
   <label><input type="checkbox" id="bases"> military bases <span style="color: #d7191c">★</span></label>
@@ -72,7 +77,8 @@
   Deposits: FDIC Summary of Deposits, June 30. Weather: NOAA nClimDiv (a year's high is the average of its days' highs, not its hottest day).
   Federal spending: USAspending.gov, by federal fiscal year and place of performance, divided by each county's recent population in every year.
   It is federal money only, not state or local. Much of it is booked where the recipient is rather than where it ends up: grants for state programs
-  in the capital's county, and Medicare payments in the insurer's. Outlines: Census Bureau. Cities and airports: Natural Earth.
+  in the capital's county, and Medicare payments in the insurer's. Outlines: Census Bureau. Congressional districts: those of the 120th Congress (2027 and 2028), from the Census Bureau, whatever the year shown.
+  Cities and airports: Natural Earth.
   Military bases (the largest by area, and a few others) and reservations (without the statistical areas): Census Bureau.
   The colors are on one scale for all the years, so that they can be compared. They end at the 1st and 99th percentiles of all the counties'
   values: a county beyond an end has that end's color (its value is in its tooltip).

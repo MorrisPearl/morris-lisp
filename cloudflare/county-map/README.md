@@ -16,6 +16,9 @@ Anyone who has the address can use it. There is no password, and nothing on it i
 | Federal contracts, grants, and all awards, per resident | USAspending.gov (federal money only) | fiscal 2008 on |
 | Temperature (average, daily high, daily low) and precipitation | NOAA nClimDiv (not Hawaii or Puerto Rico) | 1895 on, complete years |
 
+The county borders can be turned off, and the congressional districts' borders turned on (the 120th Congress's, from the Census Bureau's
+TIGER files; the same lines whatever year is shown). State lines are always drawn, and a county's tooltip is the same either way.
+
 Checkboxes add cities and major airports (Natural Earth), major military bases (the Census Bureau's file of military installations: those of
 100 square kilometers or more, and a few small ones with very many people) and American Indian reservations (the Census Bureau's boundaries,
 without its statistical areas).

@@ -79,7 +79,7 @@ let paths = new Map();              // county code -> its <path>
 let drawnSet = "";                  // which counties are drawn, to know when to draw them again
 let asked = 0;                      // counts the requests, so that a late answer is not drawn over a newer one
 const parts = {};                   // the pieces of the drawing that change
-const LAYERS = ["cities", "airports", "bases", "reservations"];      // each has a checkbox of the same name
+const LAYERS = ["districts", "cities", "airports", "bases", "reservations"];      // each has a checkbox of the same name
 
 function make(name, attributes, parent) {
   const node = document.createElementNS(SVG, name);
@@ -133,6 +133,11 @@ function drawFrame() {
   parts.title = make("text", { class: "title", x: shapes.width / 2, y: 20, "text-anchor": "middle" }, svg);
   const map = make("g", { transform: `translate(0 ${TITLE_HEIGHT})` }, svg);
   parts.counties = make("g", {}, map);
+  // The districts' lines go out into the water, so only what is within the states is drawn. The state lines go over them.
+  const within = make("clipPath", { id: "within-states" }, make("defs", {}, map));
+  make("path", { d: shapes.states.join("") }, within);
+  parts.districts = make("g", { "clip-path": "url(#within-states)" }, map);
+  for (const d of shapes.districts) make("path", { class: "district", d }, parts.districts);
   for (const d of shapes.states) make("path", { class: "state", d }, map);
   parts.reservations = make("g", {}, map);
   for (const { d, name } of shapes.reservations) {
@@ -174,6 +179,10 @@ function star(x, y) {
     return `${(x + radius * Math.sin(angle)).toFixed(1)},${(y - radius * Math.cos(angle)).toFixed(1)}`;
   });
   return `M${points.join("L")}Z`;
+}
+
+function showCountyBorders() {
+  element("map").classList.toggle("no-county-borders", !element("counties").checked);
 }
 
 function showLayers() {
@@ -264,7 +273,9 @@ function drawYear() {
     const none = value === undefined;
     missing ||= none;
     path.classList.toggle("none", none);
-    path.setAttribute("fill", none ? NO_DATA_COLOR : colorOf(scale, value));
+    const color = none ? NO_DATA_COLOR : colorOf(scale, value);
+    path.setAttribute("fill", color);
+    path.style.setProperty("--fill", color);
     const name = (shapes.counties[code] ?? shapes.retired[code]).name;
     path.firstChild.textContent = `${name}: ${value === undefined ? "no data" : formatted(value)}`;
   }
@@ -388,6 +399,8 @@ async function start() {
   element("log").addEventListener("change", redrawScale);
   for (const layer of LAYERS) element(layer).addEventListener("change", showLayers);
   showLayers();
+  element("counties").addEventListener("change", showCountyBorders);
+  showCountyBorders();
   element("search").addEventListener("input", showTables);
   element("search").addEventListener("change", chooseField);      // Enter, after a search that leaves the table wanted
   element("table").addEventListener("change", () => { showFields(); chooseField(); });

@@ -50,7 +50,13 @@ BASE_SHORT_NAMES = [("National Guard ", ""), ("Marksmanship Training Center ", "
 # areas (their names end in these)
 RESERVATIONS_URL = "https://www2.census.gov/geo/tiger/GENZ2025/shp/cb_2025_us_aiannh_500k.zip"
 STATISTICAL_AREAS = ("OTSA", "SDTSA", "ANVSA", "TDSA")
-SMALLEST_PIECE = 1.0                # pieces of a reservation that cover less than this (in SVG units) are not drawn
+SMALLEST_PIECE = 1.0                # pieces of a reservation or district that cover less than this (in SVG units) are not drawn
+
+# Congressional districts: the Census's TIGER files, a state at a time, of the 120th Congress (elected in November 2026).
+# Their lines go out into the water, and have far more points than the drawing can show.
+DISTRICTS_URL = "https://www2.census.gov/geo/tiger/TIGER2026/CD/tl_2026_%s_cd120.zip"
+NOT_A_DISTRICT = "ZZ"               # the code of the water that is in no district
+CLOSEST_POINTS = 0.3                # points of a district's line that add less than this (in SVG units) are left out
 
 
 def shapes_of(level, year=None):
@@ -124,6 +130,37 @@ def reservations():
     """(name, shape) of the reservations and their trust lands."""
     return [(str(place["NAMELSAD"]), shape) for place, shape in census_places(RESERVATIONS_URL)
             if not str(place["NAMELSAD"]).endswith(STATISTICAL_AREAS)]
+
+
+def simplified(points, tolerance):
+    """The line with the points left out that are within the tolerance of the line without them (Douglas and Peucker's
+    way: keep the point farthest from the line between the ends, if it is far enough, and do the same on both sides)."""
+    keep = np.zeros(len(points), dtype=bool)
+    keep[0] = keep[-1] = True
+    spans = [(0, len(points) - 1)]
+    while spans:
+        first, last = spans.pop()
+        if last - first < 2:
+            continue
+        inside = points[first + 1:last] - points[first]
+        along = points[last] - points[first]
+        length = np.hypot(*along)
+        if length == 0:                 # a ring's ends are the same point: distance from it
+            distances = np.hypot(inside[:, 0], inside[:, 1])
+        else:
+            distances = np.abs(along[0] * inside[:, 1] - along[1] * inside[:, 0]) / length
+        farthest = int(np.argmax(distances))
+        if distances[farthest] > tolerance:
+            middle = first + 1 + farthest
+            keep[middle] = True
+            spans += [(first, middle), (middle, last)]
+    return points[keep]
+
+
+def districts(state_codes):
+    """The shapes of the congressional districts of the states."""
+    return [shape for code in sorted(state_codes) for place, shape in census_places(DISTRICTS_URL % code)
+            if str(place["CD120FP"]) != NOT_A_DISTRICT]
 
 
 def box_of(x, y, text, side):
@@ -261,14 +298,22 @@ def main():
         if rings:
             lands.append({"d": drawn_path(rings), "name": name})
 
+    district_paths = []
+    for shape in districts(state_rings):
+        rings = [simplified(ring, CLOSEST_POINTS) for ring in outlines_on_drawing(shape) or [] if big_enough(ring)]
+        if rings:
+            district_paths.append(drawn_path(rings))
+
     result = {"width": MAP_WIDTH, "height": round((top - bottom) * scale, 1), "counties": current,
               "retired": retired, "states": [svg_path(rings) for rings in state_rings.values()],
-              "cities": cities, "airports": airports_placed, "bases": bases, "reservations": lands}
+              "cities": cities, "airports": airports_placed, "bases": bases, "reservations": lands,
+              "districts": district_paths}
     with open(os.path.join(HERE, "public", "shapes.json"), "w") as f:
         json.dump(result, f, separators=(",", ":"))
     print("%d counties, %d retired counties, %d states, %d cities, %d of %d airports"
           % (len(current), len(retired), len(state_rings), len(cities), len(placed_codes), len(majors)))
     print("%d military bases (%d named), %d reservations" % (len(bases), len(named), len(lands)))
+    print("%d congressional districts" % len(district_paths))
 
 
 if __name__ == "__main__":
