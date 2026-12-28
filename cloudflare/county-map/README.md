@@ -44,6 +44,8 @@ ones, so they look coarse close up). Symbols, names and lines keep their size on
 "adjust dollars for inflation" puts dollar statistics in the dollars of the latest year, using the BLS's Consumer Price Index (CPI-U), each year's
 average of its months.
 
+"save SVG" downloads the same as a scalable SVG file, of the paper's size, with the county tooltips.
+
 "save image" downloads what is on the screen as a PNG laid out for the chosen paper (8.5 × 11 inches sideways unless another is chosen), with its
 dots per inch recorded, so that it prints at that size.
 

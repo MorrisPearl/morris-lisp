@@ -420,9 +420,9 @@ function redrawScale() {
 
 // ---- Saving the picture
 
-// The map as it is on the screen (year, zoom and layers) as a PNG file for the chosen paper: the drawing is copied with its
-// styles written into it, since a picture does not have the page's, and painted as large as fits in the middle of a white page.
-async function savePicture() {
+// A copy of the map as it is on the screen (year, zoom and layers), to stand by itself in a file: the styles are written into
+// it, since a file does not have the page's, and it has the title. width and height are of its drawing, in its own units.
+function copyOfMap() {
   const svg = element("map");
   const { width } = svg.viewBox.baseVal;
   const height = svg.viewBox.baseVal.height + TITLE_HEIGHT;
@@ -432,14 +432,50 @@ async function savePicture() {
     const style = getComputedStyle(originals[i]);
     for (const property of PICTURE_STYLES) node.style.setProperty(property, style.getPropertyValue(property));
   });
-  const [, paperWidth, paperHeight, dots] = PAPERS[Number(element("paper").value)];
-  const fit = Math.min((paperWidth - 2 * PAPER_MARGIN) / width, (paperHeight - 2 * PAPER_MARGIN) / height) * dots;
-  copy.setAttribute("width", width * fit);       // (the lines and letters are drawn at the paper's dots, not enlarged later)
-  copy.setAttribute("height", height * fit);
-  copy.style.opacity = 1;
   copy.setAttribute("viewBox", `0 0 ${width} ${height}`);
   copy.querySelector(".title").style.display = "inline";
-  copy.style.fontFamily = getComputedStyle(document.body).fontFamily;
+  copy.removeAttribute("class");
+  copy.removeAttribute("id");
+  copy.style.cssText = `font-family: ${getComputedStyle(document.body).fontFamily}`;
+  return { copy, width, height };
+}
+
+// The chosen paper, and how many inches each unit of the drawing is when it is as large as fits within the margins
+function paperFor(width, height) {
+  const [, paperWidth, paperHeight, dots] = PAPERS[Number(element("paper").value)];
+  const inchesPerUnit = Math.min((paperWidth - 2 * PAPER_MARGIN) / width, (paperHeight - 2 * PAPER_MARGIN) / height);
+  return { paperWidth, paperHeight, dots, inchesPerUnit };
+}
+
+function download(blob, ending) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  const name = `county-map ${data.label} ${data.years[Number(element("year").value)]}`.replace(/[^A-Za-z0-9 -]+/g, "").slice(0, 120);
+  link.download = `${name}.${ending}`;
+  link.click();
+}
+
+// An SVG file of the chosen paper's size, with the map in the middle of it. The county tooltips come along.
+function saveSvg() {
+  const { copy, width, height } = copyOfMap();
+  const { paperWidth, paperHeight, inchesPerUnit } = paperFor(width, height);
+  const page = { width: paperWidth / inchesPerUnit, height: paperHeight / inchesPerUnit };      // in the drawing's units
+  const x = (width - page.width) / 2;
+  const y = (height - page.height) / 2;
+  copy.setAttribute("width", `${paperWidth}in`);
+  copy.setAttribute("height", `${paperHeight}in`);
+  copy.setAttribute("viewBox", `${x} ${y} ${page.width} ${page.height}`);
+  copy.prepend(make("rect", { x, y, width: page.width, height: page.height, fill: "#fff" }));
+  download(new Blob([new XMLSerializer().serializeToString(copy)], { type: "image/svg+xml" }), "svg");
+}
+
+// A PNG file for the chosen paper: the copy painted in the middle of a white page
+async function savePng() {
+  const { copy, width, height } = copyOfMap();
+  const { paperWidth, paperHeight, dots, inchesPerUnit } = paperFor(width, height);
+  const fit = inchesPerUnit * dots;
+  copy.setAttribute("width", width * fit);       // (the lines and letters are drawn at the paper's dots, not enlarged later)
+  copy.setAttribute("height", height * fit);
   const picture = new Image();
   picture.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
   await picture.decode();
@@ -450,12 +486,9 @@ async function savePicture() {
   context.fillStyle = "#fff";
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.drawImage(picture, (canvas.width - width * fit) / 2, (canvas.height - height * fit) / 2, width * fit, height * fit);
-  const link = document.createElement("a");
   const png = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
   if (!png) throw new Error("this browser cannot make a picture that large");
-  link.href = URL.createObjectURL(await withDotsPerInch(png, dots));
-  link.download = `county-map ${data.label} ${data.years[Number(element("year").value)]}.png`.replace(/[^A-Za-z0-9. -]+/g, "").slice(-120);
-  link.click();
+  download(await withDotsPerInch(png, dots), "png");
 }
 
 // The PNG with its "pHYs" part added, which says how many dots it has to a meter, so that it prints at the paper's size
@@ -611,10 +644,16 @@ async function start() {
   setUpZooming();
   options(element("paper"), PAPERS.map(([name], i) => [i, name]));
   element("paper").value = DEFAULT_PAPER;
-  element("save").addEventListener("click", () => {
+  const saving = (save) => async () => {
     if (!data) return;
-    savePicture().catch((error) => { element("status").textContent = `Could not save the picture: ${error.message}`; });
-  });
+    try {
+      await save();
+    } catch (error) {
+      element("status").textContent = `Could not save the picture: ${error.message}`;
+    }
+  };
+  element("save").addEventListener("click", saving(savePng));
+  element("save-svg").addEventListener("click", saving(saveSvg));
   menu.addEventListener("change", chooseMeasure);
   element("year").addEventListener("input", drawYear);
   element("log").addEventListener("change", redrawScale);
