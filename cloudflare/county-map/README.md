@@ -39,7 +39,7 @@ inflation. The profile (`DP`) and subject (`S`) tables of the survey are not in 
 detailed table's counts.
 
 The map is SVG, so it stays sharp as it is zoomed (buttons, dragging, or a pinch on a trackpad; the outlines themselves are the Census's 1:20,000,000
-ones, so they look coarse close up). Symbols, names and lines keep their size on the screen.
+ones, so they look coarse close up). Symbols, names and lines keep their size on the screen. The map fills what height of the window the controls leave, and can be zoomed out to half that.
 
 "adjust dollars for inflation" puts dollar statistics in the dollars of the latest year, using the BLS's Consumer Price Index (CPI-U), each year's
 average of its months.

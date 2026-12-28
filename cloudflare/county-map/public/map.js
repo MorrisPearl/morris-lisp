@@ -70,6 +70,7 @@ const GRADIENT_STEPS = 40;          // the color bar is drawn as this many shade
 const TICKS = 6;                    // about how many values the color bar names
 const SEARCH_RESULTS = 200;         // the most tables a search lists
 const MOST_ZOOM = 12;               // how many times larger the map can be made
+const LEAST_ZOOM = 0.5;             // and how much smaller than its full size
 const ZOOM_STEP = 1.5;              // what one press of + or − multiplies or divides by
 const PAN_SHARE = 0.25;             // one press of an arrow moves this much of what is in view
 const WHEEL_ZOOM = 0.01;            // how much each unit of a pinch's (or Ctrl + wheel's) movement zooms
@@ -154,7 +155,8 @@ function ticks() {
 
 function drawFrame() {
   const svg = element("map");
-  svg.setAttribute("viewBox", `0 0 ${shapes.width + BAR_AREA} ${shapes.height + TITLE_HEIGHT + LEGEND_HEIGHT}`);
+  // The screen leaves out the room above the map for the title, which only a saved picture has
+  svg.setAttribute("viewBox", `0 ${TITLE_HEIGHT} ${shapes.width + BAR_AREA} ${shapes.height + LEGEND_HEIGHT}`);
   parts.title = make("text", { class: "title", x: shapes.width / 2, y: 20, "text-anchor": "middle" }, svg);
   // The map is drawn inside a window of its own size; zooming and panning move it under the window
   const frame = make("g", { transform: `translate(0 ${TITLE_HEIGHT})` }, svg);
@@ -225,11 +227,16 @@ function star() {
 
 // ---- Zooming and panning
 
-// Show the map as the view says, keeping it over the whole window
+function withinZoom(zoom) {
+  return Math.min(MOST_ZOOM, Math.max(LEAST_ZOOM, zoom));
+}
+
+// Show the map as the view says: enlarged, it is kept over the whole window; made smaller, it is kept in the middle
 function showView() {
-  view.zoom = Math.min(MOST_ZOOM, Math.max(1, view.zoom));
-  view.x = Math.min(0, Math.max(shapes.width * (1 - view.zoom), view.x));
-  view.y = Math.min(0, Math.max(shapes.height * (1 - view.zoom), view.y));
+  view.zoom = withinZoom(view.zoom);
+  const room = { x: shapes.width * (1 - view.zoom), y: shapes.height * (1 - view.zoom) };      // below zero when enlarged
+  view.x = view.zoom < 1 ? room.x / 2 : Math.min(0, Math.max(room.x, view.x));
+  view.y = view.zoom < 1 ? room.y / 2 : Math.min(0, Math.max(room.y, view.y));
   parts.map.setAttribute("transform", `translate(${view.x} ${view.y}) scale(${view.zoom})`);
   element("map").style.setProperty("--zoom", view.zoom);       // the lines' widths are divided by it
   element("map").classList.toggle("zoomed", view.zoom > 1);
@@ -238,7 +245,7 @@ function showView() {
 
 // Zoom by a factor, keeping the point (x, y) of the window where it is
 function zoomBy(factor, x = shapes.width / 2, y = shapes.height / 2) {
-  const zoom = Math.min(MOST_ZOOM, Math.max(1, view.zoom * factor));
+  const zoom = withinZoom(view.zoom * factor);
   const change = zoom / view.zoom;
   view = { zoom, x: x - (x - view.x) * change, y: y - (y - view.y) * change };
   showView();
@@ -280,7 +287,7 @@ function setUpZooming() {
     drag = { at: inWindow(event), clientX: event.clientX, clientY: event.clientY, moving: false };
   });
   window.addEventListener("pointermove", (event) => {
-    if (!drag || view.zoom === 1) return;
+    if (!drag || view.zoom <= 1) return;
     if (!drag.moving) {
       if (Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) < DRAG_STARTS) return;
       drag.moving = true;
@@ -368,15 +375,20 @@ function drawCounties(codes) {
   }
 }
 
+// What the map shows: "median household income (ACS)"
+function describe() {
+  return `${data.label} (${data.source})`;
+}
+
 // Draw the year the slider is at
 function drawYear() {
   if (!data) return;
   const index = Number(element("year").value);
   const year = data.years[index];
   element("current").textContent = year + (data.notes[year] ? ` (${data.notes[year]})` : "");
-  parts.title.textContent = `${data.source} ${year}`;
   const national = data.national[index];
   element("national").textContent = `${data.nationalName}: ${national === null ? "no figure" : formatted(national)}`;
+  parts.title.textContent = `${describe()} ${year} — ${element("national").textContent}`;
   const values = new Map();
   data.values[index].forEach((value, i) => {
     if (value !== null) values.set(data.geoids[i], value);
@@ -412,7 +424,8 @@ function redrawScale() {
 // styles written into it, since a picture does not have the page's, and painted as large as fits in the middle of a white page.
 async function savePicture() {
   const svg = element("map");
-  const { width, height } = svg.viewBox.baseVal;
+  const { width } = svg.viewBox.baseVal;
+  const height = svg.viewBox.baseVal.height + TITLE_HEIGHT;
   const copy = svg.cloneNode(true);
   const originals = svg.querySelectorAll("*");
   copy.querySelectorAll("*").forEach((node, i) => {
@@ -424,6 +437,8 @@ async function savePicture() {
   copy.setAttribute("width", width * fit);       // (the lines and letters are drawn at the paper's dots, not enlarged later)
   copy.setAttribute("height", height * fit);
   copy.style.opacity = 1;
+  copy.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  copy.querySelector(".title").style.display = "inline";
   copy.style.fontFamily = getComputedStyle(document.body).fontFamily;
   const picture = new Image();
   picture.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
@@ -498,7 +513,7 @@ async function changeInflation() {
     element("status").textContent = `Could not get the price index: ${error.message}`;
     return;
   }
-  element("status").textContent = data.label;
+  element("status").textContent = describe();
   redrawScale();
 }
 
@@ -523,7 +538,7 @@ async function load(source, name, percent) {
     slider.value = nearest(data.years, before);
     element("lowest").textContent = data.years[0];
     element("highest").textContent = data.years.at(-1);
-    status.textContent = data.label;
+    status.textContent = describe();
     redrawScale();
   } catch (error) {
     if (number !== asked) return;

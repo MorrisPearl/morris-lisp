@@ -5,18 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>US county map</title>
 <style>
-  body { font-family: "DejaVu Sans", Verdana, sans-serif; margin: 0 auto; padding: 12px; max-width: 1200px; color: #111; background: #fff; }
+  body { font-family: "DejaVu Sans", Verdana, sans-serif; margin: 0 auto; padding: 8px 12px; max-width: 1400px; color: #111; background: #fff; }
+  /* The controls and the map fill the window: the map takes what height the controls leave. The notes are below, to scroll to. */
+  #page { display: flex; flex-direction: column; height: calc(100vh - 16px); height: calc(100dvh - 16px); }
   #menus { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
   select, input { font: inherit; padding: 4px; max-width: 100%; }
   #census { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; width: 100%; }
   #census select { width: min(560px, 100%); }
   [hidden] { display: none !important; }
-  #slider-area { text-align: center; margin: 10px 0 4px; }
+  #slider-row { margin: 8px 0 4px; }
+  /* one line: the year, the country's figure for it, and what the map shows */
+  #facts { display: flex; flex-wrap: wrap; gap: 4px 24px; justify-content: center; margin-bottom: 6px; }
   #slider-row { display: flex; gap: 8px; align-items: center; justify-content: center; }
-  #national { margin-top: 4px; min-height: 1.4em; }
   #year { width: min(420px, 70vw); }
-  #status { text-align: center; min-height: 1.4em; color: #555; }
-  #map { width: 100%; height: auto; }
+  #status { min-height: 1.4em; color: #555; }
+  #map { flex: 1 1 0; width: 100%; min-height: 320px; }
+  #map .title { display: none; }        /* what it says is on the line above; a saved picture shows it */
   #zoom-buttons { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; align-items: center; }
   #zoom-buttons button { font: inherit; min-width: 34px; padding: 3px 8px; cursor: pointer; }
   #zoom-hint { font-size: 12px; color: #555; margin-left: 8px; }
@@ -48,6 +52,7 @@
 </style>
 </head>
 <body>
+<div id="page">
 <div id="menus">
   <label for="measure">Color the map by</label>
   <select id="measure"></select>
@@ -66,16 +71,16 @@
     <label><input type="checkbox" id="percent"> as a percent of the table's total</label>
   </div>
 </div>
-<div id="slider-area">
-  <div>year: <b id="current">…</b></div>
-  <div id="slider-row">
-    <span id="lowest"></span>
-    <input type="range" id="year" min="0" max="0" step="1" aria-label="year">
-    <span id="highest"></span>
-  </div>
-  <div id="national"></div>
+<div id="slider-row">
+  <span id="lowest"></span>
+  <input type="range" id="year" min="0" max="0" step="1" aria-label="year">
+  <span id="highest"></span>
 </div>
-<div id="status" role="status"></div>
+<div id="facts">
+  <span>year: <b id="current">…</b></span>
+  <span id="national"></span>
+  <span id="status" role="status"></span>
+</div>
 <div id="zoom-buttons">
   <button type="button" id="zoom-in" title="zoom in" aria-label="zoom in">+</button>
   <button type="button" id="zoom-out" title="zoom out" aria-label="zoom out">−</button>
@@ -89,6 +94,7 @@
   <span id="zoom-hint">or drag the map; pinch, or Ctrl + scroll, to zoom</span>
 </div>
 <svg id="map" xmlns="http://www.w3.org/2000/svg"></svg>
+</div>
 <p id="about">
   Census: the American Community Survey's 5-year estimates (each year's figure covers the five years that end in it, in that year's dollars).
   House values: Zillow Home Value Index, average of the year's months. Unemployment, jobs and pay: Bureau of Labor Statistics.
