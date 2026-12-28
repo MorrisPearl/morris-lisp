@@ -7,6 +7,7 @@ import { addYear, countyValue, measureOf, yearsOf } from "../src/census.js";
 import { makeDataset } from "../src/dataset.js";
 import { censusCounty, addLine, addNationLine } from "../src/noaa.js";
 import { spendingDataset, lastFiscalYear } from "../src/spending.js";
+import { yearlyPrices } from "../src/prices.js";
 import { handle } from "../src/index.js";
 
 const variable = (label, concept) => ({ label, concept });
@@ -119,4 +120,10 @@ test("federal spending: a fiscal year's counties per resident, and the country's
   assert.deepEqual(asked[0].filters.time_period, [{ start_date: "2007-10-01", end_date: "2008-09-30" }]);
   assert.deepEqual(Object.keys(dataset.notes), ["2009"]);
   assert.equal(dataset.oneColorScheme, true);
+});
+
+test("the price index by year", () => {
+  const figure = (year, value) => ({ year, value });
+  const figures = [figure("2025", "100"), figure("2025", "200"), figure("2026", "300"), figure("2026", "-")];
+  assert.deepEqual(yearlyPrices(figures), { years: { 2025: 150, 2026: 300 }, baseYear: 2026, baseMonths: 1 });
 });

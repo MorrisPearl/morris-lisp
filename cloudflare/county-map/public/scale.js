@@ -61,3 +61,16 @@ function between(colors, place) {
 function colorOf(scale, value) {
   return between(scale.signed ? RED_BLUE : VIRIDIS, barPosition(scale, value));
 }
+
+// A dataset's dollar amounts in the dollars of the price index's latest year: each year's are multiplied by how much prices have
+// risen since. prices: { years: { 2009: index, ... }, baseYear }. A year the index does not have has no values.
+function inDollarsOf(dataset, prices) {
+  const factors = dataset.years.map((year) => (prices.years[year] ? prices.years[prices.baseYear] / prices.years[year] : null));
+  const adjust = (value, factor) => (value === null || factor === null ? null : value * factor);
+  return {
+    ...dataset,
+    values: dataset.values.map((values, i) => values.map((value) => adjust(value, factors[i]))),
+    national: dataset.national.map((value, i) => adjust(value, factors[i])),
+    label: `${dataset.label}, in ${prices.baseYear} dollars`,
+  };
+}

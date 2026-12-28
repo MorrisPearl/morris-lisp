@@ -69,16 +69,41 @@ const STAR_INNER = 2;               // and to the corners between them
 const GRADIENT_STEPS = 40;          // the color bar is drawn as this many shades
 const TICKS = 6;                    // about how many values the color bar names
 const SEARCH_RESULTS = 200;         // the most tables a search lists
+const MOST_ZOOM = 12;               // how many times larger the map can be made
+const ZOOM_STEP = 1.5;              // what one press of + or − multiplies or divides by
+const PAN_SHARE = 0.25;             // one press of an arrow moves this much of what is in view
+const WHEEL_ZOOM = 0.01;            // how much each unit of a pinch's (or Ctrl + wheel's) movement zooms
+// The paper a saved picture can be made for: name, width and height in inches (sideways, as the map is wider than it is tall), and dots an inch
+const PAPERS = [
+  ["5 × 7 in", 7, 5, 300],
+  ["8.5 × 11 in (letter)", 11, 8.5, 300],
+  ["8.5 × 14 in (legal)", 14, 8.5, 300],
+  ["A4", 11.69, 8.27, 300],
+  ["11 × 17 in (tabloid)", 17, 11, 300],
+  ["18 × 24 in (poster)", 24, 18, 200],
+  ["24 × 36 in (poster)", 36, 24, 150],      // fewer dots: a browser cannot make a picture of any size
+];
+const DEFAULT_PAPER = 1;
+const PAPER_MARGIN = 0.25;          // inches left white around the map
+const INCHES_PER_METER = 39.3701;
+const PNG_HEADER_END = 33;          // a PNG file's signature and first part, after which the dots per meter can go
+const DRAG_STARTS = 3;              // the pointer moves this many pixels before it is a drag, not a click or a hover
 
 const element = (id) => document.getElementById(id);
 let shapes = null;                  // the outlines (shapes.json)
 let catalog = null;                 // the Census's variables, fetched when first wanted
-let data = null;                    // the statistic on the map
+let data = null;                    // the statistic on the map, as shown (perhaps adjusted for inflation)
+let fetched = null;                 // and as the server gave it
+let prices = null;                  // the price index, fetched when first wanted
+let view = { zoom: 1, x: 0, y: 0 }; // the map is drawn zoom times larger, moved by (x, y)
+let marks = [];                     // the symbols and names on the map, which stay one size as it is zoomed
 let scale = null;                   // { low, high, log }
 let paths = new Map();              // county code -> its <path>
 let drawnSet = "";                  // which counties are drawn, to know when to draw them again
 let asked = 0;                      // counts the requests, so that a late answer is not drawn over a newer one
 const parts = {};                   // the pieces of the drawing that change
+// The styles the page's style sheet gives the drawing, which a saved picture needs written into it
+const PICTURE_STYLES = ["display", "fill", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray", "stroke-linejoin", "paint-order", "font-size"];
 const LAYERS = ["districts", "cities", "airports", "bases", "reservations"];      // each has a checkbox of the same name
 
 function make(name, attributes, parent) {
@@ -131,7 +156,14 @@ function drawFrame() {
   const svg = element("map");
   svg.setAttribute("viewBox", `0 0 ${shapes.width + BAR_AREA} ${shapes.height + TITLE_HEIGHT + LEGEND_HEIGHT}`);
   parts.title = make("text", { class: "title", x: shapes.width / 2, y: 20, "text-anchor": "middle" }, svg);
-  const map = make("g", { transform: `translate(0 ${TITLE_HEIGHT})` }, svg);
+  // The map is drawn inside a window of its own size; zooming and panning move it under the window
+  const frame = make("g", { transform: `translate(0 ${TITLE_HEIGHT})` }, svg);
+  const window = make("clipPath", { id: "window" }, make("defs", {}, frame));
+  make("rect", { width: shapes.width, height: shapes.height }, window);
+  parts.window = make("g", { class: "view", "clip-path": "url(#window)" }, frame);
+  make("rect", { width: shapes.width, height: shapes.height, fill: "transparent" }, parts.window);      // so that the sea can be dragged
+  const map = make("g", {}, parts.window);
+  parts.map = map;
   parts.counties = make("g", {}, map);
   // The districts' lines go out into the water, so only what is within the states is drawn. The state lines go over them.
   const within = make("clipPath", { id: "within-states" }, make("defs", {}, map));
@@ -145,19 +177,22 @@ function drawFrame() {
   }
   parts.bases = make("g", { class: "place" }, map);
   for (const [x, y, short, name, side] of shapes.bases) {
-    make("title", {}, make("path", { class: "base symbol", d: star(x, y) }, parts.bases)).textContent = name;
-    if (side) placeName(parts.bases, x, y, short, side);
+    const mark = makeMark(x, y, parts.bases);
+    make("title", {}, make("path", { class: "base symbol", d: star() }, mark)).textContent = name;
+    if (side) placeName(mark, short, side);
   }
   parts.cities = make("g", { class: "place" }, map);
   for (const [x, y, name, side] of shapes.cities) {
-    make("circle", { cx: x, cy: y, r: DOT_RADIUS }, parts.cities);
-    placeName(parts.cities, x, y, name, side);
+    const mark = makeMark(x, y, parts.cities);
+    make("circle", { r: DOT_RADIUS }, mark);
+    placeName(mark, name, side);
   }
   parts.airports = make("g", { class: "place" }, map);
   for (const [x, y, code, name, side] of shapes.airports) {
-    const square = { class: "symbol", x: x - DOT_RADIUS, y: y - DOT_RADIUS, width: 2 * DOT_RADIUS, height: 2 * DOT_RADIUS, transform: `rotate(45 ${x} ${y})` };
-    make("title", {}, make("rect", square, parts.airports)).textContent = name;
-    if (side) placeName(parts.airports, x, y, code, side);
+    const mark = makeMark(x, y, parts.airports);
+    const square = { class: "symbol", x: -DOT_RADIUS, y: -DOT_RADIUS, width: 2 * DOT_RADIUS, height: 2 * DOT_RADIUS, transform: "rotate(45)" };
+    make("title", {}, make("rect", square, mark)).textContent = name;
+    if (side) placeName(mark, code, side);
   }
   parts.bar = make("g", {}, svg);
   const legend = make("g", { transform: `translate(${shapes.width / 2 - 35} ${shapes.height + TITLE_HEIGHT + 8})` }, svg);
@@ -166,19 +201,99 @@ function drawFrame() {
   parts.legend = legend;
 }
 
-function placeName(parent, x, y, name, side) {
-  const [dx, dy, anchor] = { right: [4, 3.5, "start"], left: [-4, 3.5, "end"], above: [0, -5, "middle"], below: [0, 12, "middle"] }[side];
-  make("text", { x: x + dx, y: y + dy, "text-anchor": anchor }, parent).textContent = name;
+// A group at a place on the map, for its symbol and name
+function makeMark(x, y, parent) {
+  const node = make("g", { transform: `translate(${x} ${y})` }, parent);
+  marks.push({ node, x, y });
+  return node;
 }
 
-// A five-pointed star's path
-function star(x, y) {
+function placeName(mark, name, side) {
+  const [dx, dy, anchor] = { right: [4, 3.5, "start"], left: [-4, 3.5, "end"], above: [0, -5, "middle"], below: [0, 12, "middle"] }[side];
+  make("text", { x: dx, y: dy, "text-anchor": anchor }, mark).textContent = name;
+}
+
+// A five-pointed star's path, around (0, 0)
+function star() {
   const points = Array.from({ length: 10 }, (_, i) => {
     const radius = i % 2 ? STAR_INNER : STAR_RADIUS;
     const angle = (i * Math.PI) / 5;
-    return `${(x + radius * Math.sin(angle)).toFixed(1)},${(y - radius * Math.cos(angle)).toFixed(1)}`;
+    return `${(radius * Math.sin(angle)).toFixed(1)},${(-radius * Math.cos(angle)).toFixed(1)}`;
   });
   return `M${points.join("L")}Z`;
+}
+
+// ---- Zooming and panning
+
+// Show the map as the view says, keeping it over the whole window
+function showView() {
+  view.zoom = Math.min(MOST_ZOOM, Math.max(1, view.zoom));
+  view.x = Math.min(0, Math.max(shapes.width * (1 - view.zoom), view.x));
+  view.y = Math.min(0, Math.max(shapes.height * (1 - view.zoom), view.y));
+  parts.map.setAttribute("transform", `translate(${view.x} ${view.y}) scale(${view.zoom})`);
+  element("map").style.setProperty("--zoom", view.zoom);       // the lines' widths are divided by it
+  element("map").classList.toggle("zoomed", view.zoom > 1);
+  for (const { node, x, y } of marks) node.setAttribute("transform", `translate(${x} ${y}) scale(${1 / view.zoom})`);
+}
+
+// Zoom by a factor, keeping the point (x, y) of the window where it is
+function zoomBy(factor, x = shapes.width / 2, y = shapes.height / 2) {
+  const zoom = Math.min(MOST_ZOOM, Math.max(1, view.zoom * factor));
+  const change = zoom / view.zoom;
+  view = { zoom, x: x - (x - view.x) * change, y: y - (y - view.y) * change };
+  showView();
+}
+
+function panBy(dx, dy) {
+  view = { zoom: view.zoom, x: view.x + dx, y: view.y + dy };
+  showView();
+}
+
+// Where in the map's window an event of the pointer is, in the drawing's units
+function inWindow(event) {
+  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(element("map").getScreenCTM().inverse());
+  return { x: point.x, y: point.y - TITLE_HEIGHT };
+}
+
+function setUpZooming() {
+  const press = (id, action) => element(id).addEventListener("click", action);
+  press("zoom-in", () => zoomBy(ZOOM_STEP));
+  press("zoom-out", () => zoomBy(1 / ZOOM_STEP));
+  // an arrow moves the view that way, so the map goes the other way
+  press("pan-left", () => panBy(shapes.width * PAN_SHARE, 0));
+  press("pan-right", () => panBy(-shapes.width * PAN_SHARE, 0));
+  press("pan-up", () => panBy(0, shapes.height * PAN_SHARE));
+  press("pan-down", () => panBy(0, -shapes.height * PAN_SHARE));
+  press("whole-map", () => { view = { zoom: 1, x: 0, y: 0 }; showView(); });
+
+  const window = parts.window;
+  // A pinch on a trackpad comes as a wheel with Ctrl; a plain wheel is left to scroll the page
+  window.addEventListener("wheel", (event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const { x, y } = inWindow(event);
+    zoomBy(Math.exp(-event.deltaY * WHEEL_ZOOM), x, y);
+  }, { passive: false });
+
+  let drag = null;                  // where the pointer was last, while it is down
+  window.addEventListener("pointerdown", (event) => {
+    drag = { at: inWindow(event), clientX: event.clientX, clientY: event.clientY, moving: false };
+  });
+  window.addEventListener("pointermove", (event) => {
+    if (!drag || view.zoom === 1) return;
+    if (!drag.moving) {
+      if (Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) < DRAG_STARTS) return;
+      drag.moving = true;
+      window.setPointerCapture(event.pointerId);      // to go on dragging outside the map
+      element("map").classList.add("dragging");
+    }
+    const at = inWindow(event);
+    panBy(at.x - drag.at.x, at.y - drag.at.y);
+    drag.at = at;
+  });
+  for (const end of ["pointerup", "pointercancel"]) {
+    window.addEventListener(end, () => { drag = null; element("map").classList.remove("dragging"); });
+  }
 }
 
 function showCountyBorders() {
@@ -291,6 +406,66 @@ function redrawScale() {
   drawYear();
 }
 
+// ---- Saving the picture
+
+// The map as it is on the screen (year, zoom and layers) as a PNG file for the chosen paper: the drawing is copied with its
+// styles written into it, since a picture does not have the page's, and painted as large as fits in the middle of a white page.
+async function savePicture() {
+  const svg = element("map");
+  const { width, height } = svg.viewBox.baseVal;
+  const copy = svg.cloneNode(true);
+  const originals = svg.querySelectorAll("*");
+  copy.querySelectorAll("*").forEach((node, i) => {
+    const style = getComputedStyle(originals[i]);
+    for (const property of PICTURE_STYLES) node.style.setProperty(property, style.getPropertyValue(property));
+  });
+  const [, paperWidth, paperHeight, dots] = PAPERS[Number(element("paper").value)];
+  const fit = Math.min((paperWidth - 2 * PAPER_MARGIN) / width, (paperHeight - 2 * PAPER_MARGIN) / height) * dots;
+  copy.setAttribute("width", width * fit);       // (the lines and letters are drawn at the paper's dots, not enlarged later)
+  copy.setAttribute("height", height * fit);
+  copy.style.opacity = 1;
+  copy.style.fontFamily = getComputedStyle(document.body).fontFamily;
+  const picture = new Image();
+  picture.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
+  await picture.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(paperWidth * dots);
+  canvas.height = Math.round(paperHeight * dots);
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(picture, (canvas.width - width * fit) / 2, (canvas.height - height * fit) / 2, width * fit, height * fit);
+  const link = document.createElement("a");
+  const png = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!png) throw new Error("this browser cannot make a picture that large");
+  link.href = URL.createObjectURL(await withDotsPerInch(png, dots));
+  link.download = `county-map ${data.label} ${data.years[Number(element("year").value)]}.png`.replace(/[^A-Za-z0-9. -]+/g, "").slice(-120);
+  link.click();
+}
+
+// The PNG with its "pHYs" part added, which says how many dots it has to a meter, so that it prints at the paper's size
+async function withDotsPerInch(png, dots) {
+  const part = new DataView(new ArrayBuffer(21));       // length, "pHYs", across, down, unit, check
+  const perMeter = Math.round(dots * INCHES_PER_METER);
+  part.setUint32(0, 9);
+  [..."pHYs"].forEach((letter, i) => part.setUint8(4 + i, letter.charCodeAt(0)));
+  part.setUint32(8, perMeter);
+  part.setUint32(12, perMeter);
+  part.setUint8(16, 1);                                  // the unit is the meter
+  part.setUint32(17, crc32(new Uint8Array(part.buffer, 4, 13)));
+  return new Blob([png.slice(0, PNG_HEADER_END), part, png.slice(PNG_HEADER_END)], { type: "image/png" });
+}
+
+// The check that ends each part of a PNG file
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
 async function fetchJson(address) {
   const response = await fetch(address);
   const answer = await response.json().catch(() => ({ error: `the server answered ${response.status}` }));
@@ -305,6 +480,28 @@ function nearest(years, year) {
   return years.reduce((best, _, i) => (distance(i) < distance(best) ? i : best), 0);
 }
 
+// The statistic as it is to be shown: dollar amounts adjusted for inflation, if that is asked for
+async function asShown(dataset) {
+  const box = element("inflation");
+  box.disabled = dataset.format !== "dollars";
+  if (box.disabled || !box.checked) return dataset;
+  prices ??= await fetchJson("/api/prices");
+  return inDollarsOf(dataset, prices);
+}
+
+async function changeInflation() {
+  if (!fetched) return;
+  try {
+    data = await asShown(fetched);
+  } catch (error) {
+    element("inflation").checked = false;
+    element("status").textContent = `Could not get the price index: ${error.message}`;
+    return;
+  }
+  element("status").textContent = data.label;
+  redrawScale();
+}
+
 // Fetch the chosen statistic and show it, staying as near as it can to the year being looked at.
 async function load(source, name, percent) {
   const number = ++asked;
@@ -317,8 +514,10 @@ async function load(source, name, percent) {
     if (!answer.years.length) throw new Error("There is no county data for this field.");
     const before = data ? data.years[Number(element("year").value)] : null;
     // A statistic that starts out on a log scale checks the box; going on to another one unchecks it again
-    if (answer.log || data?.log) element("log").checked = Boolean(answer.log);
-    data = answer;
+    if (answer.log || fetched?.log) element("log").checked = Boolean(answer.log);
+    fetched = answer;
+    data = await asShown(answer);
+    if (number !== asked) return;
     const slider = element("year");
     slider.max = data.years.length - 1;
     slider.value = nearest(data.years, before);
@@ -394,9 +593,17 @@ async function start() {
   element("status").textContent = "Loading the map…";
   shapes = await fetchJson("shapes.json");
   drawFrame();
+  setUpZooming();
+  options(element("paper"), PAPERS.map(([name], i) => [i, name]));
+  element("paper").value = DEFAULT_PAPER;
+  element("save").addEventListener("click", () => {
+    if (!data) return;
+    savePicture().catch((error) => { element("status").textContent = `Could not save the picture: ${error.message}`; });
+  });
   menu.addEventListener("change", chooseMeasure);
   element("year").addEventListener("input", drawYear);
   element("log").addEventListener("change", redrawScale);
+  element("inflation").addEventListener("change", changeInflation);
   for (const layer of LAYERS) element(layer).addEventListener("change", showLayers);
   showLayers();
   element("counties").addEventListener("change", showCountyBorders);

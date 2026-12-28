@@ -24,4 +24,4 @@ database_id = "9f71e465-cd04-47c7-9568-c9d0151afef5"
 binding = "CACHE"
 bucket_name = "county-map-cache"
 
-# The one secret: CENSUS_API_KEY (set-secrets.sh)
+# The secrets: CENSUS_API_KEY and BLS_API_KEY (set-secrets.sh)

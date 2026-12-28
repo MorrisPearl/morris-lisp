@@ -1,6 +1,6 @@
 #!/bin/bash
-# Gives the Worker its secret, the Census Bureau's key, from the credentials file of the Lisp interpreter. It goes straight from the file to Cloudflare
-# and is not shown.
+# Gives the Worker its secrets, the keys of the Census Bureau and the Bureau of Labor Statistics, from the credentials file of the Lisp interpreter. Each goes
+# straight from the file to Cloudflare and is not shown.
 #
 #   ./set-secrets.sh /path/to/credentials.json
 
@@ -12,8 +12,14 @@ if [ ! -f "$file" ]; then
   exit 1
 fi
 
-python3 -I -c 'import json, sys
-value = str(json.load(open(sys.argv[1])).get("us_census_api_key") or "").strip()
+# $1: the file's entry; $2: the name of the Worker's secret
+put() {
+  python3 -I -c 'import json, sys
+value = str(json.load(open(sys.argv[1])).get(sys.argv[2]) or "").strip()
 if not value:
-    sys.exit("The file has no \"us_census_api_key\" entry.")
-sys.stdout.write(value)' "$file" | npx wrangler secret put CENSUS_API_KEY
+    sys.exit("The file has no \"%s\" entry." % sys.argv[2])
+sys.stdout.write(value)' "$file" "$1" | npx wrangler secret put "$2"
+}
+
+put us_census_api_key CENSUS_API_KEY
+put bureau_of_labor_statistics_api_key BLS_API_KEY

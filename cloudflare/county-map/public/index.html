@@ -17,17 +17,22 @@
   #year { width: min(420px, 70vw); }
   #status { text-align: center; min-height: 1.4em; color: #555; }
   #map { width: 100%; height: auto; }
+  #zoom-buttons { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; align-items: center; }
+  #zoom-buttons button { font: inherit; min-width: 34px; padding: 3px 8px; cursor: pointer; }
+  #zoom-hint { font-size: 12px; color: #555; margin-left: 8px; }
+  #map.zoomed .view { cursor: grab; touch-action: none; }
+  #map.dragging .view { cursor: grabbing; }
   /* White state lines stand out from the colors; the county lines are fainter so as not to compete with them */
-  #map .county { stroke: #fff; stroke-width: 0.25; stroke-opacity: 0.4; }
+  #map .county { stroke: #fff; stroke-width: calc(0.25px / var(--zoom, 1)); stroke-opacity: 0.4; }
   /* With reds and blues, zero is nearly white: darker edges, and a darker "no data", to tell them apart */
   #map.signed .county { stroke: #999; }
-  #map.signed .state { stroke: #333; stroke-width: 0.8; }
+  #map.signed .state { stroke: #333; stroke-width: calc(0.8px / var(--zoom, 1)); }
   #map.signed .none { fill: #b4b4b4; }
   /* Without county borders, each county's edge has its own color, so that no hairline shows between neighbors */
-  #map.no-county-borders .county { stroke: var(--fill); stroke-opacity: 1; stroke-width: 0.4; }
-  #map .district { fill: none; stroke: #000; stroke-width: 0.6; stroke-linejoin: round; pointer-events: none; }
-  #map .county:hover { stroke: #000; stroke-width: 1; stroke-opacity: 1; }
-  #map .state { fill: none; stroke: #fff; stroke-width: 1.4; stroke-linejoin: round; pointer-events: none; }
+  #map.no-county-borders .county { stroke: var(--fill); stroke-opacity: 1; stroke-width: calc(0.4px / var(--zoom, 1)); }
+  #map .district { fill: none; stroke: #000; stroke-width: calc(0.6px / var(--zoom, 1)); stroke-linejoin: round; pointer-events: none; }
+  #map .county:hover { stroke: #000; stroke-width: calc(1px / var(--zoom, 1)); stroke-opacity: 1; }
+  #map .state { fill: none; stroke: #fff; stroke-width: calc(1.4px / var(--zoom, 1)); stroke-linejoin: round; pointer-events: none; }
   /* The names let the pointer through to the county under them; a symbol with a tooltip does not */
   #map .place { pointer-events: none; }
   #map .place .symbol { pointer-events: auto; }
@@ -35,7 +40,7 @@
   #map .place text { font-size: 10px; stroke: #fff; stroke-width: 2.5; paint-order: stroke; }
   #map .place circle, #map .place rect { fill: #000; stroke: #fff; stroke-width: 1; }
   #map .place .base { fill: #d7191c; stroke: #fff; stroke-width: 1; }
-  #map .reservation { fill: none; stroke: #000; stroke-width: 1; stroke-dasharray: 3 1.5; }
+  #map .reservation { fill: none; stroke: #000; stroke-width: calc(1px / var(--zoom, 1)); stroke-dasharray: calc(3px / var(--zoom, 1)) calc(1.5px / var(--zoom, 1)); }
   #map text.extreme { font-size: 10px; fill: #555; }
   #map text { font-size: 12px; fill: #111; }
   #map .title { font-size: 16px; }
@@ -47,6 +52,7 @@
   <label for="measure">Color the map by</label>
   <select id="measure"></select>
   <label><input type="checkbox" id="log"> log scale</label>
+  <label><input type="checkbox" id="inflation"> adjust dollars for inflation</label>
   <label><input type="checkbox" id="counties" checked> county borders</label>
   <label><input type="checkbox" id="districts"> congressional districts</label>
   <label><input type="checkbox" id="cities" checked> cities</label>
@@ -70,6 +76,18 @@
   <div id="national"></div>
 </div>
 <div id="status" role="status"></div>
+<div id="zoom-buttons">
+  <button type="button" id="zoom-in" title="zoom in" aria-label="zoom in">+</button>
+  <button type="button" id="zoom-out" title="zoom out" aria-label="zoom out">−</button>
+  <button type="button" id="pan-left" title="move left" aria-label="move left">←</button>
+  <button type="button" id="pan-up" title="move up" aria-label="move up">↑</button>
+  <button type="button" id="pan-down" title="move down" aria-label="move down">↓</button>
+  <button type="button" id="pan-right" title="move right" aria-label="move right">→</button>
+  <button type="button" id="whole-map">whole map</button>
+  <button type="button" id="save">save image</button>
+  <label>sized for <select id="paper"></select></label>
+  <span id="zoom-hint">or drag the map; pinch, or Ctrl + scroll, to zoom</span>
+</div>
 <svg id="map" xmlns="http://www.w3.org/2000/svg"></svg>
 <p id="about">
   Census: the American Community Survey's 5-year estimates (each year's figure covers the five years that end in it, in that year's dollars).
@@ -78,7 +96,7 @@
   Federal spending: USAspending.gov, by federal fiscal year and place of performance, divided by each county's recent population in every year.
   It is federal money only, not state or local. Much of it is booked where the recipient is rather than where it ends up: grants for state programs
   in the capital's county, and Medicare payments in the insurer's. Outlines: Census Bureau. Congressional districts: those of the 120th Congress (2027 and 2028), from the Census Bureau, whatever the year shown.
-  Cities and airports: Natural Earth.
+  Cities and airports: Natural Earth. Inflation adjustment: the BLS's Consumer Price Index (CPI-U, all items), each year's average.
   Military bases (the largest by area, and a few others) and reservations (without the statistical areas): Census Bureau.
   The colors are on one scale for all the years, so that they can be compared. They end at the 1st and 99th percentiles of all the counties'
   values: a county beyond an end has that end's color (its value is in its tooltip).

@@ -38,6 +38,15 @@ The colors are on one scale for all the years of a statistic, which ends at the 
 inflation. The profile (`DP`) and subject (`S`) tables of the survey are not in the menu; "as a percent of the table's total" gives percents of a
 detailed table's counts.
 
+The map is SVG, so it stays sharp as it is zoomed (buttons, dragging, or a pinch on a trackpad; the outlines themselves are the Census's 1:20,000,000
+ones, so they look coarse close up). Symbols, names and lines keep their size on the screen.
+
+"adjust dollars for inflation" puts dollar statistics in the dollars of the latest year, using the BLS's Consumer Price Index (CPI-U), each year's
+average of its months.
+
+"save image" downloads what is on the screen as a PNG laid out for the chosen paper (8.5 × 11 inches sideways unless another is chosen), with its
+dots per inch recorded, so that it prints at that size.
+
 ## How it works
 
 `src/index.js` answers `/api/data?source=…&name=…` with the statistic for every county and year, and `/api/catalog` with the Census's variables. Each
@@ -57,7 +66,7 @@ npm test
 npx wrangler deploy
 ```
 
-The Census key is the Worker's one secret. To set it from the credentials file:
+The Census and BLS keys are the Worker's secrets. To set them from the credentials file:
 
 ```bash
 ./set-secrets.sh /path/to/credentials.json
