@@ -1,7 +1,7 @@
 ; compare_companies_example.lsp
 ;
 ; Companies side by side in a Google Sheet: the latest period of each, a column for every company,
-; the same rows for all -- see "Comparing companies" in the library manual.
+; the same rows for all -- see "Comparing companies" in the investment manual.
 ;
 ; It needs the credentials file's "sec_user_agent" entry (see sec_example.lsp), and a Google sign-in:
 ; run (google-login creds) once first. Each call makes a new spreadsheet in your Google Drive, and

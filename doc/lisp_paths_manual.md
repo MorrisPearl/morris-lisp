@@ -25,7 +25,8 @@ The functions are built in, or in libraries that load themselves when first used
 needs a `load`. The numbers in the examples are from 2026-10-30 unless they say otherwise.
 
 The other manuals: the language is in [lisp_interpreter_reference.md](lisp_interpreter_reference.md),
-the rest of the library in [lisp_library_reference.md](lisp_library_reference.md), and structured
+getting data and the rest of the library in [lisp_library_reference.md](lisp_library_reference.md),
+options, bonds, portfolios and companies in [lisp_investment_manual.md](lisp_investment_manual.md), and structured
 deals, which are priced on these paths, in [lisp_cmo_manual.md](lisp_cmo_manual.md).
 
 ## Contents
@@ -684,7 +685,7 @@ Paths of rates spread as option prices say they should. Paths of an investment's
 another way: from the investment's own history. The first section copies pieces of the past, end
 to end (a *block bootstrap*); the second starts the copied paths at the market's volatility today,
 with a model of how volatility changes (*filtered historical simulation*). `examples/investment_paths_example.lsp`
-does both, and "Checking option prices against simulated paths", in the library manual, uses them to
+does both, and ["Checking option prices against simulated paths"](lisp_investment_manual.md#checking-option-prices-against-simulated-paths), in the investment manual, uses them to
 find options out of line with their underlying's history.
 
 ### Simulating investment prices
@@ -708,8 +709,8 @@ another:
    history's average: see "Starting paths from today's volatility".
 5. `option-value` is what an option is worth, from a list of paths. And
    `option-payoffs` is what many options pay at once, from a list of
-   paths, for a whole option chain: see "Checking option prices against
-   simulated paths".
+   paths, for a whole option chain: see ["Checking option prices against
+   simulated paths"](lisp_investment_manual.md#checking-option-prices-against-simulated-paths).
 
 **The returns are log returns**, ln(today's price / yesterday's), which
 add up: the price after a run of days is the starting price times *e* to
@@ -763,7 +764,7 @@ blocks, close to right. `annual-return` must be above -1 (a loss of all of
 it).
 
 For several investments' returns, as `combine-returns` makes (see
-"Portfolios"), `annual-return` is one number for all of them, or a list
+["Portfolios"](lisp_investment_manual.md#portfolios)), `annual-return` is one number for all of them, or a list
 of `(name . annual-return)`, one for each.
 
 `:volatility-scale` (1, no change, unless given) multiplies the returns'
@@ -791,7 +792,7 @@ price): a table of `ex-date`, `day` (the ex-date's number among those
 trading days, 1 for the first), and `amount`, in order, ready for
 `bootstrap-path`'s `:dividends`. `dividends` is a table of `ex-date` and
 `amount` columns, as `alpha-vantage-dividends` makes. The days are
-counted with the NYSE's calendar, "Trading days".
+counted with the NYSE's calendar, ["Trading days"](lisp_library_reference.md#trading-days-the-nyses-calendar).
 
 - By default the schedule has the dividends of the table that come after
   `start-date`, up to the path's last day: the ones announced, if the table
@@ -1027,7 +1028,7 @@ The tree (`american-price` with `:early-exercise #f`) is the formula's own
 model, made of steps, so it agrees with the formula, but for having only so
 many steps. `lib/option_methods.lsp` values a stock's listed options all
 three ways, next to their bids and asks, and gives the chance that each
-ends in the money by each: see "Valuing options three ways". For BRK/B's, at the
+ends in the money by each: see ["Valuing options three ways"](lisp_investment_manual.md#valuing-options-three-ways). For BRK/B's, at the
 close of October 7, with the stock at 506.20, a call struck at 515 and
 expiring in 6 trading days was worth 2.83 by the formula and 2.53 (± 0.05)
 on the paths. Both were well above the market's
@@ -1706,7 +1707,7 @@ doesn't give back its middle price in Black-Scholes, because it is worked out an
 `implied-vol` works it out here.)
 
 `lib/option_methods.lsp` does this for every liquid option of a stock at once, with a binomial tree
-too (`option-methods`, in "Valuing options three ways" in the library manual), and
+too (`option-methods`, in ["Valuing options three ways"](lisp_investment_manual.md#valuing-options-three-ways) in the investment manual), and
 `lib/option_check.lsp` finds the options furthest from what their stock's history says.
 
 ### A floating-rate note
@@ -1758,7 +1759,7 @@ rates fall below a strike, is the same with `(- 0.045 short-rates)`.
   the paths, next to the market's (Part 6, and `examples/note_option_example.lsp`).
 - **A Treasury bill**, or any payment on one day: its amount times `(curve-discount-factors curve years)`.
 - **An option on a portfolio** of stocks: `bootstrap-paths` makes paths of several stocks from the
-  same days of their history (see "Portfolios", in the library manual).
+  same days of their history (see ["Portfolios"](lisp_investment_manual.md#portfolios), in the investment manual).
 - **A swap**, paying a fixed rate for the short rate: the floater less a bond with the fixed rate's
   coupons, each priced as above; the fixed rate that makes it worth 0 is the swap rate.
 
@@ -2272,7 +2273,7 @@ The code is `term_structure/callable_bond.py`.
 #### `(callable-bond-oas forward-rates flows call-years call-price price [:volatility :reversion :call-cost])`
 The option-adjusted spread: the spread at which `callable-bond-value` is `price` (the full price), or NaN if there is
 none. With a call price no one would pay (`100000`) it is the z-spread, and the difference is what the call costs the
-holder, as a yield. See "Baby bonds" in [lisp_library_reference.md](lisp_library_reference.md) for an example, and what
+holder, as a yield. See ["Baby bonds"](lisp_investment_manual.md#baby-bonds) in the investment manual for an example, and what
 the model leaves out.
 
 ### Fitting to option prices

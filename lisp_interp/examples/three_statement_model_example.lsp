@@ -2,7 +2,7 @@
 ;
 ; A company's income statement, balance sheet, and cash flow statement from the SEC, for the last
 ; five years and the next five, as a Google Sheet that you change the assumptions of -- see
-; "Three-statement models" in the library manual. Ordinary companies, banks, and property and
+; "Three-statement models" in the investment manual. Ordinary companies, banks, and property and
 ; casualty insurers, and asset managers each get the lines and assumptions that fit them.
 ;
 ; It needs the credentials file's "sec_user_agent" entry (see sec_example.lsp), and a Google sign-in:

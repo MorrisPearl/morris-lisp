@@ -21,7 +21,7 @@
 ; listed here because another library calls them, and that library may be
 ; loaded first.
 
-; Implied volatility smiles (see "Implied volatility smiles" in lisp_library_reference.md)
+; Implied volatility smiles (see "Implied volatility smiles" in lisp_investment_manual.md)
 (lazy-load "vol_smile.lsp"
   fit-vol-smiles show-vol-smiles plot-vol-smile parity-forward
   vol-smile-fit-options vol-smile-fit-expirations vol-smile-fit-models)
@@ -110,7 +110,7 @@
 (lazy-load "filter_builder.lsp"
   filter-builder filter-builder-function filter-builder-code)
 
-; Income taxes of a New York City resident: federal, state and city (see "Income taxes in New York City" in lisp_library_reference.md)
+; Income taxes of a New York City resident: federal, state and city (see "Income taxes in New York City" in lisp_example_programs.md)
 (lazy-load "income_tax.lsp"
   nyc-income-taxes nyc-income-tax-details)
 
@@ -379,7 +379,7 @@
 (lazy-load "vega.lsp" vega-plot vega-html)
 
 ; Backgammon: the rules (lib/backgammon.lsp) and a neural network that learns to play by playing itself, as TD-Gammon did,
-; with the play against it (see "Backgammon" in lisp_library_reference.md)
+; with the play against it (see "The backgammon functions" in lisp_example_programs.md)
 (lazy-load "backgammon.lsp"
   backgammon-start backgammon-flip backgammon-off backgammon-opponent-off backgammon-pips backgammon-opponent-pips
   backgammon-checker-moves backgammon-move-checker backgammon-plays backgammon-roll backgammon-opening-roll
@@ -394,35 +394,35 @@
   backgammon-endgame-error backgammon-learn-endgames!)
 
 ; The risk of what you own: Greeks, beta-weighted deltas, and gains if the market moves (see "The risk of your
-; holdings" in lisp_library_reference.md)
+; holdings" in lisp_investment_manual.md)
 (lazy-load "holdings_risk.lsp"
   holdings-risk holdings-risk-by-underlying holdings-scenarios schwab-holdings-risk holdings-beta holdings-betas
   option-symbol-parts)
 
-; Returns regressed on the Fama-French factors (see "Factor exposures" in lisp_library_reference.md)
+; Returns regressed on the Fama-French factors (see "Factor exposures" in lisp_investment_manual.md)
 (lazy-load "factor_model.lsp"
   factor-exposures stock-factor-exposures show-factor-exposures
   factor-fit-model factor-fit-exposures factor-fit-alpha factor-fit-alpha-per-year factor-fit-r-squared
   factor-fit-periods factor-fit-first-date factor-fit-last-date factor-fit-frequency)
 
-; Backtests: a rule's weights traded on past prices, with costs (see "Backtests" in lisp_library_reference.md)
+; Backtests: a rule's weights traded on past prices, with costs (see "Backtests" in lisp_investment_manual.md)
 (lazy-load "backtest.lsp"
   backtest backtest-summary show-backtest plot-backtests backtest-prices
   fixed-weights-rule buy-and-hold-rule moving-average-rule covered-call-backtest
   backtest-result-days backtest-result-investments backtest-result-start-value backtest-result-periods-per-year)
 
-; Baby bonds: notes listed on an exchange in $25 pieces, their yields and spreads (see "Baby bonds" in lisp_library_reference.md)
+; Baby bonds: notes listed on an exchange in $25 pieces, their yields and spreads (see "Baby bonds" in lisp_investment_manual.md)
 (lazy-load "baby_bonds.lsp"
   baby-bond-list baby-bond-screen baby-bond-prospectus-calls baby-bond-screen-row baby-bond-measures baby-bond-payments baby-bond-yield
   baby-bond-z-spread baby-bond-oas baby-bond-maturity baby-bond-dollar-volume baby-bond-treasury-curve baby-bond-debt-name?
   baby-bond-rank baby-bond-kind baby-bond-issuer baby-bond-coupon baby-bond-due baby-bond-schwab-symbol)
 
 ; Choosing companies from company-screen's table, keeping copies of it, and seeing how the choice did (see "Choosing companies, and
-; checking the choice" in lisp_library_reference.md)
+; checking the choice" in lisp_investment_manual.md)
 (lazy-load "company_screens.lsp"
   company-screen-candidates save-company-screen saved-company-screens saved-company-screen company-screen-results
   show-company-screen-results company-screen-backtest add-benchmark-returns)
 
-; Which stocks have calls worth selling against their shares (see "Covered calls" in lisp_library_reference.md)
+; Which stocks have calls worth selling against their shares (see "Covered calls" in lisp_investment_manual.md)
 (lazy-load "covered_calls.lsp"
   covered-call-screen show-covered-calls covered-calls-that-pass covered-call-expiration covered-call-actual-volatility)

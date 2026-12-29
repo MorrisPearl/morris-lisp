@@ -9,7 +9,7 @@
 ; single options (a long call, a long put, a cash-secured put); positions with
 ; shares (a covered call, a protective put, a collar); and owning the stock
 ; alone, which all the others can be compared with. (If spreads are new to
-; you, read "The simplest spread, by hand" in doc/lisp_library_reference.md
+; you, read "The simplest spread, by hand" in doc/lisp_investment_manual.md
 ; first: the bull call spread, explained and worked out.)
 ;
 ; What a spread is. An option is a right to buy the stock (a call) or to sell

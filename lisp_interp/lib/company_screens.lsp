@@ -2,7 +2,7 @@
 ;
 ; What to do with the table that company-screen makes: choose the companies worth reading about, and keep a copy of the
 ; table now and then, so that in time you can see whether companies chosen that way did better than the rest. See
-; "Choosing companies, and checking the choice" in lisp_library_reference.md.
+; "Choosing companies, and checking the choice" in lisp_investment_manual.md.
 ;
 ;   (define stocks (company-screen creds))
 ;   (company-screen-candidates stocks)                        ; cheap, good, and rising: a few dozen

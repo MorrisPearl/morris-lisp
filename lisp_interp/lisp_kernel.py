@@ -76,9 +76,10 @@ class LispKernel(IPythonKernel):
         "Every cell is plain Lisp source. Charts render inline; "
         "(display-table ...) renders as a table.\n"
         "See lisp_interpreter_reference.md for the language and its general builtins,\n"
-        "lisp_library_reference.md for data, models, and investments,\n"
+        "lisp_library_reference.md for data, charts, reports, and models,\n"
+        "lisp_investment_manual.md for companies, bonds, options, and portfolios,\n"
         "lisp_cmo_manual.md for the structured-deal (CMO) model, and\n"
-        "lisp_example_programs.md for programs to read.\n"
+        "lisp_example_programs.md for programs and applications.\n"
         "(help name) shows the documentation of a name, and (apropos \"text\") looks for one."
     )
 

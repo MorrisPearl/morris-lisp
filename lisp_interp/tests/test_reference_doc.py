@@ -1,6 +1,6 @@
 """The documents' own examples: every `expr ; => value` in lisp_interpreter_reference.md (the
-language), lisp_library_reference.md (the library), and lisp_example_programs.md (the example
-programs) must still be what the interpreter gives; and every link between and within them must
+language), lisp_library_reference.md (the library), lisp_investment_manual.md (investment analysis),
+lisp_example_programs.md (the examples and applications), and the other manuals must still be what the interpreter gives; and every link between and within them must
 go somewhere. support.py says how to run them."""
 
 import importlib.util
@@ -41,6 +41,21 @@ _LOADABLE_IN_EXAMPLES_DOC = {
     "symbolic_algebra_example.lsp", "nlp_parsing_example.lsp", "unification_grammar_example.lsp",
     "othello_example.lsp",
 }
+
+
+# The sections of the example programs document that describe functions of the library, not a program: all of their blocks are run,
+# as in the other manuals. (Elsewhere in it, a block with neither a documented value nor a load is an excerpt from a program.)
+_FUNCTION_SECTIONS_IN_EXAMPLES_DOC = {"Stratification tables", "The backgammon functions", "Income taxes in New York City"}
+
+
+def _blocks_of_function_sections(text):
+    """The ```lisp blocks of the example programs document that are in _FUNCTION_SECTIONS_IN_EXAMPLES_DOC."""
+    blocks = set()
+    for part in re.split(r"^(?=###? )", text, flags=re.M):
+        title = part.split("\n", 1)[0].lstrip("#").strip()
+        if title in _FUNCTION_SECTIONS_IN_EXAMPLES_DOC:
+            blocks |= set(re.findall(r"^```lisp\n(.*?)\n```", part, re.S | re.M))
+    return blocks
 
 
 def _blocks_marked_not_run(text):
@@ -249,6 +264,7 @@ class TestReferenceDocExamples(unittest.TestCase):
         marked_not_run = {marked.rstrip("\n") for marked in _blocks_marked_not_run(text)}
         not_run = _blocks_not_run(name, sections) | {number for number, (_, block) in enumerate(sections) if block.rstrip("\n") in marked_not_run}
         defined = _names_defined_in(text)                          # the names its blocks define, and its structs
+        of_function_sections = _blocks_of_function_sections(text)
         needs_not_run = _names_only_not_run(sections, not_run)     # the names that only its blocks that are not run define
 
         use_alarm = hasattr(signal, "SIGALRM")
@@ -270,7 +286,8 @@ class TestReferenceDocExamples(unittest.TestCase):
         for bi, (section, block) in enumerate(sections):
             if bi in not_run:
                 continue
-            if doc == EXAMPLES_DOC and "; =>" not in block and "(load " not in block:
+            is_excerpt = "; =>" not in block and "(load " not in block and block.rstrip("\n") not in of_function_sections
+            if doc == EXAMPLES_DOC and is_excerpt:
                 continue                    # an excerpt from a program, shown for reading, not for running
             if section not in shared_envs:
                 shared_envs[section] = _fresh_env()
@@ -328,7 +345,10 @@ class TestReferenceDocExamples(unittest.TestCase):
         self.check(REFERENCE_DOC, 300, 500)
 
     def test_the_library_reference(self):
-        self.check(LIBRARY_DOC, 150, 120)
+        self.check(LIBRARY_DOC, 100, 50)
+
+    def test_the_investment_manual(self):
+        self.check(INVESTMENT_DOC, 60, 50)
 
     def test_the_example_programs(self):
         self.check(EXAMPLES_DOC, 20, 30)
@@ -349,7 +369,7 @@ class TestReferenceDocExamples(unittest.TestCase):
         self.check(BASEBALL_DOC, 5, 1)
 
 
-DOCUMENTS = [REFERENCE_DOC, LIBRARY_DOC, EXAMPLES_DOC, CMO_DOC, FORECASTING_DOC, PATHS_DOC, REGRESSION_DOC, BASEBALL_DOC,
+DOCUMENTS = [REFERENCE_DOC, LIBRARY_DOC, INVESTMENT_DOC, EXAMPLES_DOC, CMO_DOC, FORECASTING_DOC, PATHS_DOC, REGRESSION_DOC, BASEBALL_DOC,
              os.path.join(DOC_DIRECTORY, "economic_data_guide.md"), os.path.join(HERE, "..", "README.md")]
 
 

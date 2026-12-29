@@ -4,7 +4,7 @@
 ; Nasdaq, so that they trade like stocks, mostly among individuals. Ford's 6.20% Notes due 2059 are one (F/PRB, at
 ; Schwab). Institutions seldom bother with them -- an issue is a few hundred million dollars, and trades a few
 ; hundred thousand a day -- so their prices are set by people who look mostly at the coupon, and can be out of line
-; with what the same company's other bonds pay. See "Baby bonds" in lisp_library_reference.md.
+; with what the same company's other bonds pay. See "Baby bonds" in lisp_investment_manual.md.
 ;
 ; THE LIST is Nasdaq's directory of every security listed on a United States exchange
 ; (nasdaqtrader.com, nasdaqtraded.txt, no key needed): a baby bond's name there says what it is -- "Ford Motor

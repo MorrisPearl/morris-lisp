@@ -4,7 +4,7 @@
 ; what has happened where one bank lends (12266 is a certificate number)
 (display-table (bank-local-economy creds 12266))
 
-; every signal against every later result, for banks of $100 million or more: the columns are explained in the library manual
+; every signal against every later result, for banks of $100 million or more: the columns are explained in the investment manual
 (define results (bank-economy-backtest creds))
 (display-table (table-where results "result" "charge-offs next year"))
 (display-table (table-where results "result" "return on assets next year"))

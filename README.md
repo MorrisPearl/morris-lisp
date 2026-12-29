@@ -39,12 +39,17 @@ they say the interpreter does is what it does.
 
 - `doc/lisp_interpreter_reference.md` -- the language: its syntax, special
   forms and macros, and the general builtins (lists, strings, vectors and
-  statistics, tables, dates, charts, input and output, the debugger).
+  statistics, tables, dates, input and output, the debugger).
   "Running it" says how to use it in a notebook, and "How the code is
   organized" says which file has what.
-- `doc/lisp_library_reference.md` -- the library: getting data,
-  statistical models, dates and cash flows, and investments. Its first
-  chapter, "Where things are", is a map.
+- `doc/lisp_library_reference.md` -- the library, for someone writing a
+  program: getting data, charts and maps, spreadsheets and reports, dates
+  and cash flows, and statistical models. Its first chapter, "Where things
+  are", is a map.
+- `doc/lisp_investment_manual.md` -- investment analysis: screens of
+  companies, three-statement models, comparing companies, small banks, baby
+  bonds, options, portfolios, and backtests. Its first chapter lists the
+  questions it answers, and where.
 - `doc/lisp_regression_manual.md` -- regression: least squares, least
   absolute deviation, quantiles, logistic, Poisson, ridge and lasso, a
   formula of your own, and splines of them; standard errors for rows in
@@ -53,7 +58,8 @@ they say the interpreter does is what it does.
   the league, of batters and of pitchers, from Retrosheet's plays, and games played from them.
   (The information used there was obtained free of charge from and is copyrighted by
   Retrosheet. Interested parties may contact Retrosheet at 20 Sunset Rd., Newark, DE 19711.)
-- `doc/lisp_example_programs.md` -- the example programs in
+- `doc/lisp_example_programs.md` -- examples and applications: stratification
+  tables, backgammon, New York City's income taxes, and the programs in
   `lisp_interp/examples/` (a chess player, a SQL interpreter, ELIZA, a
   Prolog, models of mortgages, and a script for each part of the library),
   and the programming techniques they show.

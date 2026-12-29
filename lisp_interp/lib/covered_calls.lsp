@@ -1,6 +1,6 @@
 ; covered_calls.lsp
 ;
-; Which stocks have calls worth selling against shares of them? See "Covered calls" in lisp_library_reference.md.
+; Which stocks have calls worth selling against shares of them? See "Covered calls" in lisp_investment_manual.md.
 ;
 ; A covered call is a call sold by someone who owns the shares. The buyer pays a premium now, and if the stock is above
 ; the strike when the call expires, takes the shares at the strike. So the seller keeps all of the loss if the stock falls,

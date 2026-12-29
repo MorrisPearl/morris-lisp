@@ -12,18 +12,22 @@ file. **Requires `numpy`**; everything else (ipykernel, matplotlib, pandas, the
 tastytrade package) is needed only for the features that use it. The code
 is meant to be read: "How the code is organized" says which file has what.
 
-There are nine documents. **This one is the language**: its syntax, special
+There are ten documents. **This one is the language**: its syntax, special
 forms and macros, and the general builtins -- numbers, lists, strings, hash
-tables, vectors and statistics, tables, dates, charts, input and output,
+tables, vectors and statistics, tables, dates, input and output,
 and the debugger. **The library manual,
-[lisp_library_reference.md](lisp_library_reference.md)**, has the rest:
-getting data, statistical models, dates and cash flows for finance, and
-investments. Its first chapter, ["Where things are"](lisp_library_reference.md#where-things-are), is a map of them.
-**The example programs,
+[lisp_library_reference.md](lisp_library_reference.md)**, has what else a
+program is built from: getting data, charts and maps, spreadsheets and reports,
+dates and cash flows for finance, and statistical models. Its first chapter,
+["Where things are"](lisp_library_reference.md#where-things-are), is a map of them.
+**The investment manual, [lisp_investment_manual.md](lisp_investment_manual.md)**, is
+about choosing and looking after investments: screens of companies, their financial
+statements, banks, bonds, options, and portfolios. **The examples manual,
 [lisp_example_programs.md](lisp_example_programs.md)**, describes the programs in
 `examples/` -- a chess player, a SQL interpreter, ELIZA, a Prolog, models of
 mortgages, and a script for each part of the library -- and explains the
-programming techniques they show. **Yield curves and simulated paths**, of interest rates
+programming techniques they show; applications such as stratification tables,
+backgammon, and New York City's income taxes are there too. **Yield curves and simulated paths**, of interest rates
 and of investment prices, are in [lisp_paths_manual.md](lisp_paths_manual.md); structured
 deals in [lisp_cmo_manual.md](lisp_cmo_manual.md); regression in
 [lisp_regression_manual.md](lisp_regression_manual.md); baseball, in
@@ -40,6 +44,7 @@ end.
 
 <!-- This list is made from the headings below: after adding or renaming a section, run
      python3 tools/make_contents.py -->
+
 ## Contents
 
 - [Running it](#running-it)
@@ -132,7 +137,6 @@ end.
   - [Structs](#structs-1)
   - [Dates](#dates)
   - [The clock](#the-clock)
-  - [Charting](#charting)
   - [Displaying tables](#displaying-tables)
   - [Widgets in a notebook](#widgets-in-a-notebook)
   - [Input / output](#input--output)
@@ -2579,7 +2583,7 @@ e raised to the power `x`, via `math.exp`; always a float.
 #### `(erf x)`
 The error function, via `math.erf` — what a standard normal CDF is built
 from: `N(x) = 0.5 * (1 + erf(x / sqrt(2)))`, which is `normal-cdf`, under
-"Option prices", in the [library manual](lisp_library_reference.md#option-prices). For a vector, of each element.
+"Option prices", in the [investment manual](lisp_investment_manual.md#option-prices). For a vector, of each element.
 
 ```lisp
 (erf 0)                        ; => 0.0
@@ -2678,8 +2682,8 @@ A random number from the normal distribution (the bell curve) with this
 mean and standard deviation, 0 and 1 unless given; `random-normal-vector`
 makes a vector of `n` of them, which is much faster than `n` calls of
 `random-normal` -- for a simulation of thousands of paths. `random-seed`
-decides both. (`normal-cdf` and `normal-quantile`, in the library manual's
-"Option prices", give the chance of being below a number, and the number
+decides both. (`normal-cdf` and `normal-quantile`, in the investment manual's
+["Option prices"](lisp_investment_manual.md#option-prices), give the chance of being below a number, and the number
 for a chance.)
 
 ```lisp
@@ -4708,8 +4712,8 @@ is a list:
 | `(new-name 'first column)`, `(new-name 'last column)` | the value in the group's first or last row, in the table's order |
 
 Missing values are skipped. The function name can also be a string, e.g.
-`"sum"`. `stratify` uses the same functions (see "Stratification
-tables").
+`"sum"`. `stratify` uses the same functions (see ["Stratification
+tables"](lisp_example_programs.md#stratification-tables)).
 
 ```lisp
 (define loans (make-table "state"   (vector "CA" "CA" "NY" "NY" "CA")
@@ -5315,257 +5319,6 @@ sleeps until the top of the next hour:
 For every day at 9:30 am, use `(sleep-until (next-time 9 30))` instead;
 for "an hour after this check finished", `(sleep (* 60 60))`.
 
-### Charting
-
-`plot-chart`, `plot-histogram`, `plot-panels`, and `plot-map` build a chart
-and hand it to a Jupyter cell (drawn there) or the console (a plain text
-summary). Only the most recently
-plotted chart is remembered, which is what `save-chart` saves to a file.
-`plot-chart` draws any number of series, each with its own X values, as
-symbols, lines, bars, or filled areas, and with a line fitted to a series
-by regression (`:fit`); `plot-histogram` and `plot-panels` are built on
-it. (`plot-map` is under "Maps", in the [library manual](lisp_library_reference.md#maps).)
-
-#### `(plot-chart series [options])`
-Several series on one chart, each with its own X values, drawn with any
-combination of symbols, a line, bars, and a filled area. `series` is a
-list, with one entry for each series:
-
-```text
-(list name x y [series options])
-```
-
-- `name` is what the legend calls the series.
-- `x` and `y` are vectors (or lists) of the same length.
-- A point whose X or Y is missing (`'()` or NaN) is left out. A line goes
-  from the point before it to the point after it, so a quarterly column in
-  a monthly table (NaN in the other months) still draws as a line.
-
-**How the X values line up.** All the series share one X axis, so their
-X values must be of one kind:
-
-- **Dates** are placed on a calendar. Monthly, quarterly, and annual series
-  line up by date: a quarter dated April 1 sits under the April point of a
-  monthly series.
-- **Numbers** are placed on a number line, as in a scatter plot.
-- **Text** values are categories, such as state names. They are placed
-  evenly, in the order they first appear, across all the series. If there
-  are more than 6, their labels are slanted.
-
-A series' line connects its points from left to right.
-
-**Series options.** Any combination of these. With none of `:symbol`,
-`:line`, `:bars`, and `:fill`, a series is a line.
-
-| Option | Values |
-|---|---|
-| `:symbol` | a name: `"circle"`, `"square"`, `"triangle"`, `"diamond"`, `"down-triangle"`, `"plus"`, `"x"`, `"star"`, `"dot"`. `#t` means the next one in that order (the first series gets a circle, the second a square, ...). `#f` (the default) means none. |
-| `:line` | `#t` (solid), `"solid"`, `"dashed"`, `"dotted"`, `"dash-dot"`, or `#f` (none) |
-| `:bars` | `#t` for bars from 0 to each Y: up and down, or across on a horizontal chart. A series with bars can have only one Y for each X. |
-| `:fill` | `#t` fills the area between the series and 0 (an area chart). A vector or list of values, one for each X, fills the band between the series and those values: a high–low range, or a confidence band around a fitted line. A point is left out where one of these values is missing. The fill is see-through, so what's behind it shows. |
-| `:labels` | `#t` prints each value on the chart: at the end of each bar (in the middle, for stacked bars), or above each point. They're written in the axis's `:y-format`, if it has one. Otherwise, numbers from 100 up are whole numbers with commas, and smaller ones have three significant digits. A format (see `:y-format`) writes them that way. |
-| `:color` | any matplotlib color: `"red"`, `"navy"`, `"#1f77b4"`, ... The default is the next color in matplotlib's cycle. The series' symbols, line, bars, and fill are all this color. |
-| `:line-width`, `:symbol-size` | this series' own, in place of the chart's |
-| `:fit` | `"linear"` draws the straight line fitted to the series by least squares (`linear-regression`); `"lad"`, by least absolute deviation (`lad-regression`), which a few outliers barely move; and `"logistic"` the S-shaped curve of a logistic regression (for Y values between 0 and 1), as a dashed black line named for the series and the fit. The X values must be numbers or dates. For a model with more than one predictor, see `model-report` and `model-predict` |
-| `:secondary` | `#t` puts the series on the secondary axis, which has its own scale. That axis is on the right, or at the top of a horizontal chart. Use it for a series whose values are on a very different scale from the others, such as a rate beside amounts in dollars. The legend adds "(right)" or "(top)" to the series' name. |
-
-**Chart options**, after the series:
-
-| Option | Default | What it does |
-|---|---|---|
-| `:title` | none | The chart's title |
-| `:x-label`, `:y-label`, `:secondary-label` | none | Labels for the axis of X values, the axis of Y values, and the secondary axis. On a horizontal chart, they label the same values, which are then on the other sides. |
-| `:legend` | `#t` | `#t` shows the series' names wherever they fit best. A place puts them there: `"upper left"`, `"upper right"`, `"lower left"`, `"lower right"`, `"upper center"`, `"lower center"`, `"center left"`, `"center right"`, `"center"`, `"right"`, or `"best"`. `#f` shows no legend. |
-| `:bars` | `"grouped"` | How the bars of different series at the same X are arranged: side by side (`"grouped"`, in the order of the series), or on top of one another (`"stacked"`). A stack builds up from 0 with the positive values and down from 0 with the negative ones. |
-| `:bar-width` | `0.8` | The share of the room between neighboring X values that the bars at one X take, together |
-| `:line-width` | `1.8` | Lines' width, in points |
-| `:symbol-size` | `6` | Symbols' size, in points |
-| `:grid` | `#t` | Faint grid lines |
-| `:horizontal` | `#f` | `#t` turns the chart on its side. The X values go down the side, the first at the top, and the Y values go across. Bars go across, which leaves room for many bars and long category names. |
-| `:width`, `:height` | 6 by 4 in a notebook, 8 by 6 saved | The chart's size, in inches. A horizontal chart of categories is made tall enough for every label: 1.5 inches plus a quarter inch for each category, unless `:height` says otherwise. `save-chart` uses this size unless it's given one. |
-
-**The axis of X values.**
-
-| Option | What it does |
-|---|---|
-| `:x-min`, `:x-max` | Where the axis starts and ends: dates or numbers, like the X values. Give either one, or both. To show just part of a long series, such as the last five years, give `:x-min`. |
-| `:x-format` | For X values that are numbers: how their ticks are written, as with `:y-format`. Without it, they're written as matplotlib writes them (so years stay 2024, not 2,024). |
-
-**The axes of Y values.** These options set up the primary axis. The
-same options starting `:secondary-` instead of `:y-` set up the secondary
-axis.
-
-| Option | Default | What it does |
-|---|---|---|
-| `:y-min`, `:y-max` | fit the data | Where the axis starts and ends. Give either one, or both. |
-| `:y-log` | `#f` | `#t` gives the axis a log scale, on which equal ratios are equal distances. A series on that axis must have only values above 0. |
-| `:y-ticks` | chosen to fit | A number: about that many ticks, at round numbers (multiples of 1, 2, 2.5, or 5 times a power of 10). A list: ticks at just those values. |
-| `:y-format` | plain numbers | How the ticks are written: a template like `format`'s, with `{}` where the number goes, such as `"${:,.0f}"` for `$150,000`, `"{:.0%}"` for `5%`, or `"{:,.0f}k"`. Or just a spec, as `display-table` takes, such as `",.0f"` or `".1%"`. A spec for whole numbers (`",d"`) rounds the values. |
-
-Without `:y-format`, ticks are labeled with plain numbers, with commas:
-`1,500` and `0.25`, never `1.5e3`. On a log scale, the ticks are at
-round numbers too. The first sequence that gives no more ticks than
-wanted (8, unless `:y-ticks` says) is used:
-
-1. 1, 2, 3, 5, 10, 20, 30, 50, ...
-2. 1, 2, 5, 10, ...
-3. 1, 3, 10, 30, ...
-4. powers of 10, or every second or third power of 10, and so on.
-
-When the range is too narrow for three of these (such as 130 to 335),
-the ticks are ordinary round numbers: 150, 200, 250, 300.
-
-**Reference lines, shading, and notes.** These options mark the chart. A
-label is optional; it's written in small print beside the line, or at the
-top of the shading. A color is optional too: lines are dark gray and
-dashed, and shading is light gray.
-
-| Option | What it does |
-|---|---|
-| `:x-lines` | Lines across the chart at X values: an event, such as a policy change. A list of entries, each an X value or a list (x [label [color]]). |
-| `:y-lines`, `:secondary-lines` | Lines across the chart at Y values: a target, a threshold, or an average. A list of entries, each a number or a list (y [label [color]]). |
-| `:shade` | Shaded spans of X: recessions, or a forecast period. A list of entries, each a list (from to [label [color]]). For categories, the shading covers every category from `from` to `to`, inclusive. |
-| `:notes` | Text with an arrow pointing at a point. A list of entries, each a list (x y text), with y on the primary axis. The text goes toward the middle of the chart from its point, so it stays inside. |
-
-Every entry list here holds a list, even if there's only one entry:
-`:y-lines (list (list 2 "target"))`. Written `:y-lines (list 2 "target")`,
-it would be two lines, at 2 and at `"target"` (which isn't a number).
-
-**Bars and lines.** The room for the bars at one X is the smallest gap
-between neighboring X values that have bars. Quarterly bars are as wide
-as a quarter allows, even with monthly points on the same chart.
-
-- Grouped bars sit side by side, even when some are on the secondary axis.
-- Stacked bars stack separately on each axis.
-- A line is drawn at 0 on an axis with bars, unless the axis has a log scale.
-- When the secondary axis has bars, the primary axis is drawn in front, so
-  its lines aren't hidden behind them.
-
-Returns `'()`.
-
-```lisp
-; A monthly line over grouped quarterly bars, from one BLS table
-(define t (bls-series creds '("unemployment-rate" "productivity" "employment-cost-index")))
-(define dates (table-column t "date"))
-(plot-chart (list (list "unemployment rate" dates (table-column t "unemployment-rate") :symbol "dot")
-                  (list "productivity growth" dates (table-column t "productivity") :bars #t))
-            :title "Jobs and productivity" :y-label "percent")
-
-; Stacked bars by category, labeled in dollars, with their total as a dashed line
-(define states #("New York" "Texas" "California"))
-(plot-chart (list (list "wages" states #(60000 50000 70000) :bars #t :labels #t)
-                  (list "other income" states #(15000 12000 20000) :bars #t :labels #t)
-                  (list "total" states #(75000 62000 90000) :line "dashed" :symbol "diamond" :color "black"))
-            :bars "stacked" :legend "upper left" :y-format "${:,.0f}")
-
-; Two scales: payrolls in thousands, the unemployment rate in percent
-(define jobs (bls-series creds '("nonfarm-payrolls" "unemployment-rate") :start-year 2019))
-(plot-chart (list (list "payrolls" (table-column jobs "date") (table-column jobs "nonfarm-payrolls"))
-                  (list "unemployment rate" (table-column jobs "date") (table-column jobs "unemployment-rate")
-                        :secondary #t))
-            :y-label "thousands" :secondary-label "percent" :secondary-min 0)
-
-; An area chart with a recession shaded, a line at 4%, and a note
-(plot-chart (list (list "unemployment" (table-column jobs "date") (/ (table-column jobs "unemployment-rate") 100)
-                        :fill #t :line #t))
-            :shade (list (list (date 2020 2 1) (date 2020 4 30) "recession"))
-            :y-lines (list (list 0.04 "4%")) :y-format "{:.0%}"
-            :notes (list (list (date 2020 4 1) 0.148 "14.8% in April 2020")) :legend #f)
-
-; A fitted line with a band around it
-(define x #(1 2 3 4 5 6))
-(define fit #(2.0 3.1 4.0 5.2 5.9 7.1))
-(plot-chart (list (list "range" x (- fit 0.8) :fill (+ fit 0.8) :color "gray")
-                  (list "fit" x fit :line #t :symbol #t)))
-
-; Fifty states, across, richest at the top; a log scale for prices since 1950
-(define states (table-sort (census-profile creds "state:*") "median-household-income" #t))
-(plot-chart (list (list "median income" (table-column states "name")
-                        (table-column states "median-household-income") :bars #t))
-            :horizontal #t :y-ticks 5 :y-format "${:,.0f}" :legend #f)
-(define cpi (bls-series creds "cpi-nsa" :start-year 1950 :annual #t))
-(plot-chart (list (list "CPI" (table-column cpi "date") (table-column cpi "cpi-nsa"))) :y-log #t)
-```
-
-#### `(plot-histogram data [options])`
-How many values fall in each range ("bin") of values, drawn as a bar for
-each bin. `data` is a vector or list of numbers, for one histogram. Or it
-is a list of groups to compare, each a list (name values [series
-options]); their bars share the bins, side by side, or stacked with
-`:bars "stacked"`. Missing values are left out.
-
-| Option | Default | What it does |
-|---|---|---|
-| `:bins` | chosen by numpy | How many bins, of equal width, from the smallest value to the largest. Or a list of the bins' edges: `(list 0 10 20 50)` is 0 to 10, 10 to 20, and 20 to 50. (Bars of unequal bins are as wide as the narrowest bin.) |
-| `:percent` | `#f` | `#t` gives each bin's share of the group's values, in percent, in place of its count |
-| `:x-min`, `:x-max` | the values' range | The range the bins cover. Values outside it aren't counted, though they still count toward `:percent`'s total. |
-
-It takes every `plot-chart` chart option too, such as `:title`,
-`:x-label`, `:x-format`, `:y-log`, `:horizontal`, and `:x-lines`. The
-bars touch (`:bar-width` is 1), the legend is shown only when there are
-groups, and the Y axis is labeled `count` or `percent`. Returns `'()`.
-
-```lisp
-(define counties (census-profile creds "county:*" :within "state:*"))
-(plot-histogram (table-column counties "median-household-income") :bins 30
-                :x-format "${:,.0f}" :x-lines (list (list 80000 "US median")))
-(plot-histogram (list (list "2023" returns-2023) (list "2024" returns-2024))
-                :bins (list -0.1 -0.05 0 0.05 0.1) :percent #t)
-```
-
-#### `(plot-panels panels [options])`
-Several charts, one above another, sharing one X axis: a price over its
-volume, or several economic series over the same years. `panels` is a
-list with one entry for each panel, from the top. Each entry is a list
-(series [options]), just as `plot-chart` takes them. A panel can have
-anything a `plot-chart` can (its own `:title`, `:y-label`, `:y-log`,
-`:secondary` series, `:y-lines`, `:notes`, ...), except what belongs to
-the shared X axis or the whole figure. A panel's option given to
-`plot-panels` is every panel's, unless a panel says otherwise:
-`:legend #f` there means no panel has a legend. These are `plot-panels`'
-own options:
-
-| Option | Default | What it does |
-|---|---|---|
-| `:title` | none | The figure's title, above every panel |
-| `:x-label` | none | The X axis's label, under the bottom panel |
-| `:x-min`, `:x-max`, `:x-format` | | As for `plot-chart`, for every panel |
-| `:x-lines`, `:shade` | none | As for `plot-chart`, drawn on every panel (a panel can add its own) |
-| `:heights` | equal | The panels' heights, relative to one another: `(list 2 1)` makes the top panel twice as tall as the bottom one |
-| `:width`, `:height` | 2.5 inches a panel, plus 1 | The figure's size, in inches |
-
-The panels' X values must all be the same kind; for categories, every
-panel has every panel's categories, in the same places. The X axis's
-labels are shown once, under the bottom panel. Returns `'()`.
-
-```lisp
-(define t (bls-series creds '("cpi-nsa" "unemployment-rate" "nonfarm-payrolls") :start-year 2005))
-(define dates (table-column t "date"))
-(plot-panels (list (list (list (list "CPI" dates (table-column t "cpi-nsa"))) :y-log #t :title "Prices")
-                   (list (list (list "unemployment" dates (table-column t "unemployment-rate") :fill #t))
-                         :y-label "percent")
-                   (list (list (list "payrolls" dates (table-column t "nonfarm-payrolls"))) :y-label "thousands"))
-             :heights (list 2 1 1) :legend #f
-             :shade (list (list (date 2007 12 1) (date 2009 6 30) "recession")
-                          (list (date 2020 2 1) (date 2020 4 30))))
-```
-
-#### `(save-chart filename [width height dpi])`
-Renders the most recently plotted chart to a standalone image file. Format
-is inferred from `filename`'s extension (`.png`, `.pdf`, `.svg`, and
-anything else matplotlib recognizes). `width`/`height` default to the
-chart's own size (`plot-chart`'s `:width` and `:height`) or else `8.0`/
-`6.0` (inches); give `'()` for either to keep its default while giving
-`dpi`, which defaults to `150.0`. Needs matplotlib. Raises `LispError` if nothing
-has been plotted yet this session, if matplotlib isn't installed, or on any
-file-write failure. Returns `'()`.
-
-```lisp
-(plot-chart (list (list "squares" prices squares)))
-(save-chart "chart.png")
-(save-chart "chart.pdf" 10.0 7.5 300)   ; larger, higher-DPI PDF
-```
-
 ### Displaying tables
 
 #### `(display-table table [formats] [:max-rows n])`
@@ -5712,7 +5465,6 @@ the last form are left out.
 (file-to-notebook "deal_example.lsp")                  ; writes deal_example.ipynb here, one cell for each form
 (file-to-notebook "deal_example.lsp" "deal_cells.ipynb")
 ```
-
 
 ### Widgets in a notebook
 
@@ -7354,7 +7106,7 @@ along with the standard macros (`macros_init.lsp`, `loop.lsp`) and your
 
 | Directory | What's in it |
 |---|---|
-| `lib/` | Lisp libraries you can `load`: `solver.lsp` (Ridders and Nelder-Mead), `vol_smile.lsp` (fitting implied volatility smiles), `option_check.lsp` (option prices checked against simulated paths), `option_methods.lsp` (a stock's options valued three ways), `template.lsp`, `column_engine.lsp`, `model_utils.lsp`, `parser.lsp` (a framework for parsers of small languages: see ["A parser framework"](lisp_library_reference.md#a-parser-framework) in the library manual), `company_screens.lsp` and `covered_calls.lsp` (see ["Choosing companies, and checking the choice"](lisp_library_reference.md#choosing-companies-and-checking-the-choice) and ["Covered calls"](lisp_library_reference.md#covered-calls)), `holdings_risk.lsp`, `factor_model.lsp` and `backtest.lsp` (see ["The risk of your holdings"](lisp_library_reference.md#the-risk-of-your-holdings), ["Factor exposures"](lisp_library_reference.md#factor-exposures) and ["Backtests"](lisp_library_reference.md#backtests)) |
+| `lib/` | Lisp libraries you can `load`: `solver.lsp` (Ridders and Nelder-Mead), `vol_smile.lsp` (fitting implied volatility smiles), `option_check.lsp` (option prices checked against simulated paths), `option_methods.lsp` (a stock's options valued three ways), `template.lsp`, `column_engine.lsp`, `model_utils.lsp`, `parser.lsp` (a framework for parsers of small languages: see ["A parser framework"](lisp_library_reference.md#a-parser-framework) in the library manual), `company_screens.lsp` and `covered_calls.lsp` (see ["Choosing companies, and checking the choice"](lisp_investment_manual.md#choosing-companies-and-checking-the-choice) and ["Covered calls"](lisp_investment_manual.md#covered-calls)), `holdings_risk.lsp`, `factor_model.lsp` and `backtest.lsp` (see ["The risk of your holdings"](lisp_investment_manual.md#the-risk-of-your-holdings), ["Factor exposures"](lisp_investment_manual.md#factor-exposures) and ["Backtests"](lisp_investment_manual.md#backtests)) |
 | `examples/` | Example programs (`*_example.lsp`, `prepayment_demo.lsp`), with the data files they read -- among them the five after Norvig's *Paradigms of AI Programming*, a chess program, `chess.lsp`, with its opening book, `chess_book.lsp`, a KenKen solver, and an SQL interpreter, `sql.lsp`. They are described, and the techniques they show explained, in [lisp_example_programs.md](lisp_example_programs.md). Run one from that directory: `python3 ../lisp_interpreter.py macros_example.lsp` |
 | `notebooks/` | Jupyter notebooks that use the interpreter (on the `morris_lisp` kernel) |
 | `tools/` | `make_contents.py`, which rebuilds the Contents of each document from its headings (run it after adding a section); `build_pool_dataset.py`, which turns Freddie Mac loan-level files into a pool-level CSV; `make_chess_book.py`, which makes the chess program's opening book from PGN files of games; and `mbs_prepayment_data_guide.md`, which explains where that data comes from |
@@ -7642,7 +7394,9 @@ A builtin that works on a whole vector should use numpy on the vector's
 Python loop — that's what keeps it fast on millions of values.
 
 **4. Document and test it** — add an entry to this reference, in the
-section where it belongs, and a test to the file in `tests/` for that part. Any
+section where it belongs (or to the [library manual](lisp_library_reference.md), if it gets data, draws, or
+makes a report or a model; or to the [investment manual](lisp_investment_manual.md), if it is about companies, bonds,
+options, or portfolios), and a test to the file in `tests/` for that part. Any
 `; =>` example you put in a ` ```lisp ` block here is checked by the test
 suite, so the documentation can't drift out of date. Then run the tests
 (see "Running the tests", above).

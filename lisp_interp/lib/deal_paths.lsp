@@ -116,7 +116,7 @@ forward curve, times the share that the speed says."
     (smms-from-cprs ((deal-paths--model-at-speed (deal-paths--base-prepayment-model deal) speed) piece (deal-forward-path deal months)) months)))
 
 (define (deal-paths--rate-model-in-use deal)
-  "The rate model of the deal, or, if it has none, one with the numbers of the library manual."
+  "The rate model of the deal, or, if it has none, one with the numbers of the paths manual."
   (if (null? (deal-rate-model deal)) (make-rate-model) (deal-rate-model deal)))
 
 (define (deal-paths--index-of-short-rates deal short-rates)

@@ -11,7 +11,8 @@ loaded when you call one of them (see `lazy-load`), so there is nothing to load.
 
 There are other documents. The **language manual**, [lisp_interpreter_reference.md](lisp_interpreter_reference.md), covers the syntax and
 the general builtins. The **library manual**, [lisp_library_reference.md](lisp_library_reference.md), covers getting data (FRED, BLS, BEA,
-tastytrade and others), models, and investments. The **example programs**, [lisp_example_programs.md](lisp_example_programs.md), say how
+tastytrade and others), charts, reports, and models. The **investment manual**,
+[lisp_investment_manual.md](lisp_investment_manual.md), covers companies, banks, bonds, options, and portfolios. The **examples manual**, [lisp_example_programs.md](lisp_example_programs.md), says how
 whole programs are put together. The **paths manual**, [lisp_paths_manual.md](lisp_paths_manual.md), covers yield curves and simulated
 paths of interest rates and investment prices. **This one is about forecasting questions.**
 

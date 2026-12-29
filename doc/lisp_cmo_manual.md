@@ -5,13 +5,14 @@ floater and an inverse floater that together are worth what they were cut from. 
 what a deal is made of, how to build one, how each kind of bond is paid, and how losses and shortfalls are handled. The functions are loaded
 when you call one of them (see `lazy-load`), so there is nothing to load; `(load "deal.lsp")` loads them all at once.
 
-There are nine documents. The **language manual**, [lisp_interpreter_reference.md](lisp_interpreter_reference.md), covers the syntax and the
+There are ten documents. The **language manual**, [lisp_interpreter_reference.md](lisp_interpreter_reference.md), covers the syntax and the
 general builtins (`defstruct`, `defmethod` and the vectors and tables a deal is made of are there). The **library manual**,
-[lisp_library_reference.md](lisp_library_reference.md), covers getting data, models, and investments. The **regression manual**,
-[lisp_regression_manual.md](lisp_regression_manual.md), covers fitting models to data. The **example programs**,
-[lisp_example_programs.md](lisp_example_programs.md), say how whole programs are put together; `examples/deal_example.lsp` is this model's. The **forecasting manual**,
+[lisp_library_reference.md](lisp_library_reference.md), covers getting data, charts, reports, and models. The **investment manual**,
+[lisp_investment_manual.md](lisp_investment_manual.md), covers choosing companies, their financial statements, banks, bonds, options, and portfolios. The **regression manual**,
+[lisp_regression_manual.md](lisp_regression_manual.md), covers fitting models to data. The **examples manual**,
+[lisp_example_programs.md](lisp_example_programs.md), says how whole programs are put together; `examples/deal_example.lsp` is this model's. The **forecasting manual**,
 [lisp_forecasting_manual.md](lisp_forecasting_manual.md), covers questions such as Good Judgment Open's. The **paths manual**,
-[lisp_paths_manual.md](lisp_paths_manual.md), covers the yield curves and the paths of interest rates that a deal is priced on. The
+[lisp_paths_manual.md](lisp_paths_manual.md), covers the yield curves and the paths of interest rates that a deal is priced on.
 The **baseball manual**, [lisp_baseball_manual.md](lisp_baseball_manual.md), covers baseball as a chain of states. The **data guide**, [economic_data_guide.md](economic_data_guide.md), says which agency publishes what data, and which function gets it.
 **This one is about the deal model.** A section name in quotes is a section of the language manual, unless it says otherwise.
 
@@ -695,7 +696,7 @@ Some quote convexity divided by 100 (so that -150 here is -1.5 there).
 
 | Part | Is | To begin with |
 |---|---|---|
-| rate model | the numbers that make the paths: `(make-rate-model :a 2.75 :b 0.15 :sigma1 0.019 :sigma2 0.012)`, as in `simulate-rate-paths` | the values in the library manual's fit; they are to be worked out from market data |
+| rate model | the numbers that make the paths: `(make-rate-model :a 2.75 :b 0.15 :sigma1 0.019 :sigma2 0.012)`, as in `simulate-rate-paths` | the values of the paths manual's fit; they are to be worked out from market data |
 | prepayment model | a function `(model piece path)` of a `collateral-piece` and a `rate-path`, that gives the annual prepayment rate, in percent, of each month of the piece: a vector with as many months as its wam. A pricing speed of type `model` is a share of it; a pricing speed of another type does not look at rates, and the paths prepay at it (`static-prepayment-model`) | the one fitted to Freddie Mac's loans (see "The prepayment model") |
 | index function | a function of the vector of short rates of a path, that gives the vector of the index that the floating tranches are of | the identity: the index is the short rate |
 
@@ -736,9 +737,10 @@ the prepayment model is told (the growth of home prices and the mortgage spread)
 effective duration of the tranches are blank until `deal-run-paths!` is called again. A tranche that was given a price, a yield or a spread keeps it. One that was given an OAS keeps that, and has no price until
 the paths are run, when it has one again. `(deal-forget-paths! deal)` does it by hand.
 
-**How the numbers are worked out.** A month's cash flow is discounted by 1 / (1 + (short rate + OAS) / 12) for each month of its path up to it, as in "Mortgages and option-adjusted spread" in the library manual, except
+**How the numbers are worked out.** A month's cash flow is discounted by 1 / (1 + (short rate + OAS) / 12) for each month of its path up to it, as in ["Pricing on the paths"](lisp_paths_manual.md#pricing-on-the-paths-a-bond-its-oas-and-its-duration) in the paths manual, except
+
 that the first payment is the part of a month away that it is from the closing date (the same as the yield of a tranche, so that the two are alike when the rates do not change). `(path-present-values flows rate-paths oas [first-fraction])`
-(a builtin: see the library manual) does the discounting of every path at once. The OAS of a price is found by Ridders' method, from -10000 to 50000 basis points, and is remembered for the price,
+(a builtin: see the [paths manual](lisp_paths_manual.md)) does the discounting of every path at once. The OAS of a price is found by Ridders' method, from -10000 to 50000 basis points, and is remembered for the price,
 so the grid of a deal does not work it out again when it is redrawn. A deal with a floating tranche is run on each path with the index that the index function makes of that path's short rates.
 
 In a notebook the grid of the tranches, `(bonds deal)`, has the columns `oas`, `effective duration` and `effective convexity` (see "Building a deal by clicking"), and an OAS is typed in the grid as a price is.
@@ -748,7 +750,7 @@ In a notebook the grid of the tranches, `(bonds deal)`, has the columns `oas`, `
 
 A pricing speed of type `model` is a share of a **prepayment model that looks at rates**: `(prepayment-speed 'model 105)` is 105% of what the model says, month by month (and,
 as with any speed, the share can change with time: `(prepayment-speed 'model '((50 100 12)))` goes from 50% to 100% over a year). The model is the one fitted to a sample of
-Freddie Mac's 30-year loans (see "Models fitted to Freddie Mac's loans" in the library manual, and `notebooks/freddie_prepayment_model.ipynb`), which comes with the library
+Freddie Mac's 30-year loans (see ["Models fitted to Freddie Mac's loans"](lisp_investment_manual.md#models-fitted-to-freddie-macs-loans) in the investment manual, and `notebooks/freddie_prepayment_model.ipynb`), which comes with the library
 in `lib/freddie_prepayment_fit.json`; a deal can be given one of its own instead, with `deal-set-prepayment-model!`.
 
 **What it looks at.** For each piece of collateral, and each month, 1 to its wam (`(prepayment-model-columns piece path)`):
@@ -872,8 +874,8 @@ less interest than the bonds are owed, which is a matter of the vectors of the c
 
 ### Defaults, from the default model
 
-`(deal-set-defaults! deal 100)` makes the loans of the deal default as the default model fitted to Freddie Mac's loans says (see "Models fitted to Freddie Mac's loans" in the
-library manual): 100 is the model, 200 is twice it, and 0, as to begin with, is no defaults. Each month, that share of the model's default rate of the loans that are still
+`(deal-set-defaults! deal 100)` makes the loans of the deal default as the default model fitted to Freddie Mac's loans says (see ["Models fitted to Freddie Mac's loans"](lisp_investment_manual.md#models-fitted-to-freddie-macs-loans) in the
+investment manual): 100 is the model, 200 is twice it, and 0, as to begin with, is no defaults. Each month, that share of the model's default rate of the loans that are still
 being paid default. What the model looks at, for each piece of collateral and each month (`(default-model-columns piece path)`), is its credit score, its loan-to-value now (paid
 down by the scheduled payments, and falling as home prices grow by the deal's growth of home prices: see "The prepayment model"), its age, its debt-to-income, the spread at
 origination, the incentive, the loan size, the shares on investment properties and second homes, of cash-out and other refinances, and with one borrower; a piece that does not

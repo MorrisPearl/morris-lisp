@@ -12,7 +12,9 @@ Lisp interpreter but doesn't know which government agency publishes what.
   jobs, three kinds of income.
 
 Every function is described fully in the library manual,
-[lisp_library_reference.md](lisp_library_reference.md).
+[lisp_library_reference.md](lisp_library_reference.md). What is done with the numbers of companies,
+banks, and options -- screens, financial models, valuations -- is in the investment manual,
+[lisp_investment_manual.md](lisp_investment_manual.md).
 
 1. [Setting up](#1-setting-up)
 2. [Where to find it](#2-where-to-find-it)

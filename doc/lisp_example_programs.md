@@ -1,4 +1,9 @@
-# morris-lisp — The example programs
+# morris-lisp — Examples and applications
+
+Things made with the interpreter: the programs in `examples/`, and applications that are
+part of the library, such as [stratification tables](#stratification-tables),
+[backgammon](#backgammon-learned-by-self-play), and [New York City's income
+taxes](#income-taxes-in-new-york-city), whose functions are described here in full.
 
 The programs in `examples/` are written to be read as well as run. This
 document says what each one does, how to run it, and — for the programs that
@@ -10,18 +15,20 @@ once. Several of the programs are after chapters of Peter Norvig's classic
 this interpreter, and the notes say where its rules (`#f` is the only false,
 vectors hold only numbers, strings, and dates) change what the book does.
 
-There are nine documents. The **language manual**,
+There are ten documents. The **language manual**,
 [lisp_interpreter_reference.md](lisp_interpreter_reference.md), covers the
 syntax, the special forms and macros, and the general builtins. The **library
 manual**, [lisp_library_reference.md](lisp_library_reference.md), covers
-getting data, models, and investments, the **regression manual**, [lisp_regression_manual.md](lisp_regression_manual.md), covers fitting models to data, the **baseball manual**, [lisp_baseball_manual.md](lisp_baseball_manual.md), covers baseball as a chain of states, and the **CMO manual**, [lisp_cmo_manual.md](lisp_cmo_manual.md), covers the structured-deal model, the **forecasting manual**, [lisp_forecasting_manual.md](lisp_forecasting_manual.md), covers forecasting questions, and the **paths manual**, [lisp_paths_manual.md](lisp_paths_manual.md), covers yield curves and simulated paths of rates and prices, and the **data guide**, [economic_data_guide.md](economic_data_guide.md), says which agency publishes what data.
-**This one is about the programs**: the
-language and library documents say what each function does; this says how
+getting data, charts and maps, reports, and models, the **investment manual**, [lisp_investment_manual.md](lisp_investment_manual.md), covers
+choosing companies, their financial statements, banks, bonds, options and portfolios, the **regression manual**, [lisp_regression_manual.md](lisp_regression_manual.md), covers fitting models to data, the **baseball manual**, [lisp_baseball_manual.md](lisp_baseball_manual.md), covers baseball as a chain of states, and the **CMO manual**, [lisp_cmo_manual.md](lisp_cmo_manual.md), covers the structured-deal model, the **forecasting manual**, [lisp_forecasting_manual.md](lisp_forecasting_manual.md), covers forecasting questions, and the **paths manual**, [lisp_paths_manual.md](lisp_paths_manual.md), covers yield curves and simulated paths of rates and prices, and the **data guide**, [economic_data_guide.md](economic_data_guide.md), says which agency publishes what data.
+**This one is about the programs and applications**: the
+other documents say what each function does; this says how
 whole programs are put together out of them. A section name in quotes is a
 section of the language manual, unless it says otherwise.
 
 <!-- This list is made from the headings below: after adding or renaming a section, run
      python3 tools/make_contents.py -->
+
 ## Contents
 
 - [Running the examples](#running-the-examples)
@@ -42,12 +49,15 @@ section of the language manual, unless it says otherwise.
 - [A chess program](#a-chess-program)
 - [A KenKen solver](#a-kenken-solver)
 - [Backgammon, learned by self-play](#backgammon-learned-by-self-play)
+  - [The backgammon functions](#the-backgammon-functions)
 - [Languages](#languages)
   - [A language from a table: the parser framework](#a-language-from-a-table-the-parser-framework)
   - [SQL: an interpreter over tables](#sql-an-interpreter-over-tables)
 - [Models of money](#models-of-money)
   - [Models as columns of formulas](#models-as-columns-of-formulas)
   - [Statistics and optimization](#statistics-and-optimization)
+- [Stratification tables](#stratification-tables)
+- [Income taxes in New York City](#income-taxes-in-new-york-city)
 - [Prices, options, and trades](#prices-options-and-trades)
 - [Economic data and pictures](#economic-data-and-pictures)
 - [Writing an example](#writing-an-example)
@@ -156,6 +166,15 @@ files in `examples/` and `lib/` from anywhere:
 | `option_positions_example.lsp` | the best of every kind side by side, with owning the stock among them, and profit charts | Schwab |
 | `option_payoffs_example.lsp` | what each of the seventeen kinds pays: a chart of its profit against the stock's price, for a made-up chain | nothing: no network |
 | `tastytrade_example.lsp` | quotes, futures curves, option chains, and market metrics | tastytrade |
+
+**Applications in the library** (nothing to load: their functions load themselves when called)
+
+| Functions | What it does | Needs |
+|---|---|---|
+| `stratify`, `stratify-all`, `stratify-explorer` | [stratification tables](#stratification-tables): a big table, such as a pool of loans, summed up by buckets of its columns, by calls or with a form in a notebook | nothing |
+| `nyc-income-taxes`, `nyc-income-tax-details` | [the federal, state, and city income taxes](#income-taxes-in-new-york-city) of someone who lives in New York City | nothing |
+| `play-backgammon`, `backgammon-train!`, ... | [backgammon](#the-backgammon-functions): its rules, a network that learns it, and a game against it | nothing |
+| `fit-baseball-model`, `simulate-baseball-games`, ... | baseball as a chain of states: see the [baseball manual](lisp_baseball_manual.md) | the database `load_retrosheet_data/` makes |
 
 **Economic data and pictures**
 
@@ -1092,8 +1111,140 @@ time. This program's cube decisions come from fixed thresholds on the network's 
 score, and its features are a handful of TD-Gammon's crafted ones, not all of them. Those are
 the differences that make the strongest versions play better; the structure is the same.
 
-The rules and the board are described in the library section of the reference:
-"Backgammon" in `lisp_library_reference.md`.
+The next section has every function: the rules, the board, the network, and the players.
+
+### The backgammon functions
+
+(In `lib/backgammon.lsp` and `lib/backgammon_net.lsp`; the example programs that use
+them are `examples/backgammon_train.lsp` and `examples/backgammon_play.lsp`, and
+the section above says how they work.)
+
+A position is a vector of 26 numbers from the point of view of the player to move:
+index 0 is that player's checkers on the bar, 1 to 24 the points (positive for its
+checkers, negative for the opponent's), and 25 the opponent's checkers on the bar as
+a negative count. Checkers borne off are not stored: `backgammon-off` counts them.
+A **play** has its `board` (the position after the play, from the same point of view)
+and its `steps`, each `(from to die)`, where from 0 is the bar and to 0 is bearing off.
+
+- `(backgammon-start)` -- the opening position.
+- `(backgammon-flip board)` -- the same position from the other player's point of view.
+- `(backgammon-plays board dice)` -- every play with these dice (a list such as `(3 1)`
+  or `(4 4 4 4)`), one for each distinct resulting position, following the rules: as
+  many dice as possible must be used, and only one can be used, it must be the higher.
+  A position with no legal move gives the one play that stays put.
+- `(backgammon-roll)` and `(backgammon-opening-roll)` -- random dice; the opening
+  roll is two different dice, the higher played first.
+- `(backgammon-pips board)` and `(backgammon-opponent-pips board)` -- the pip counts;
+  `(backgammon-off board)` and `(backgammon-opponent-off board)` -- the checkers borne
+  off; `(backgammon-game-over? board)` -- whether the mover has borne them all off.
+- `(backgammon-play-text play)` -- a play's steps in the usual notation, `13/7 8/5`;
+  `(backgammon-parse-steps "24/18 bar/20 3/off")` reads the notation back, and
+  `(backgammon-find-play plays steps)` gives the play with those moves, in any order.
+- `(backgammon-show board)` -- draws the board from the mover's point of view: its
+  checkers are X and the opponent's O.
+
+```lisp
+(backgammon-pips (backgammon-start))                 ; => 167
+(equal? (backgammon-flip (backgammon-flip (backgammon-start))) (backgammon-start)) ; => #t
+(length (backgammon-plays (backgammon-start) '(6 5))) ; => 7
+(backgammon-play-text (backgammon-find-play (backgammon-plays (backgammon-start) '(6 5)) '((13 8) (24 18)))) ; => "24/18 13/8"
+```
+
+The network (`lib/backgammon_net.lsp`) follows TD-Gammon (Tesauro, 1995), with gammons
+and the doubling cube. One hidden layer of sigmoid units, and five sigmoid outputs, each
+the chance of an event for the player who just moved: wins (a single game or more), wins
+a gammon or better, wins a backgammon, loses a gammon or worse, loses a backgammon. From
+them, `backgammon-value` is the expected score in points, `2 * o0 + o1 + o2 - 1 - o3 - o4`,
+from -3 to 3. Its 216 inputs (`backgammon-features`) are the board as TD-Gammon encodes it
+(198: for each point and side, one unit each for at least one checker, at least two,
+exactly three, and the checkers beyond three, halved; then the bar, the checkers off, and
+whose turn is next), 6 crafted features for each side (blots, points made, points made
+in its home board, advanced anchors and the longest prime, which are zero in a race, and
+the pip count), a race flag (1 when no checker can hit another, `backgammon-contact?`), 4
+race features that are zero in a contact position (each side's crossovers, the quarters of
+the board its checkers still have to travel to be borne off, divided by 75, and each
+side's wastage: checkers beyond two on its first two points, divided by 15), and a
+constant 1.
+
+- `(backgammon-new-net &key (hidden 40))` -- a network with small random weights
+  (`random-seed` makes them repeatable). A network is a struct: `backgammon-net-hidden`,
+  `backgammon-net-hidden-weights` (one row of 216 per unit, flat) and
+  `backgammon-net-output-weights` (one row of a weight per unit and the bias, for each of
+  the five outputs, flat).
+- `(backgammon-value net board)` -- the expected score, in points, for the player who
+  just moved to this position. `(backgammon-outcomes net board)` gives the five outputs,
+  and `(backgammon-expected-points net board)` the score for the player on roll, who has
+  not moved yet.
+- `(backgammon-bearoff-chance board)` -- the exact chance that the player on roll wins an end
+  game, or `#f` if the position is not one: nothing can be hit, and each side has either at most 6
+  checkers (on any of its points) or any number up to 14 all on its 1 point. Both sides have
+  borne off a checker, so there are no gammons. The chances are worked out, for the player on
+  roll's best play at every roll, the first time one is asked for (a couple of seconds; `lisp_backgammon.py`).
+  In these positions `backgammon-outcomes` (and so `backgammon-value`, and the network's play and cube
+  decisions) gives the exact outputs, and never the network's; `(backgammon-use-exact-endgames! #f)`
+  turns that off, and `(backgammon-network-outcomes net board)` always gives the network's own outputs.
+  A self-play training game stops at the first of these positions: the move before it learns from the exact
+  chance, and the rest of the game has nothing left to teach.
+- `(backgammon-widen-net net extra)` -- a new network with `extra` more hidden units that plays almost as
+  `net` does: the new units have random hidden weights but weights to the outputs of only 0.01, so training
+  can start using them. `net` is not changed.
+- `(backgammon-outcome result)` and `(backgammon-mirror outputs)` -- the outputs a winner
+  should have, for a game worth 1, 2 or 3 (see `backgammon-result`, which gives the result
+  of a finished game), and the outputs of the other player, which swap each side's
+  gammons.
+- `(backgammon-train! net games &key (learning-rate 0.1) (trace-decay 0.7))` -- trains the
+  network by playing it against itself, with TD(lambda) and an eligibility trace for every
+  weight of every output; returns the average number of moves a game took. It changes
+  `net`. A game that runs past `backgammon-stall-limit` (300) moves has stalled, with neither
+  side making progress; it is scored as a loss for both players, and `backgammon-stalled-games`
+  is the number of such games in the last call, `backgammon-stalled-races` how many of them
+  ended in a race (which should never happen), and `backgammon-stalled-borne-off` the checkers
+  both sides had borne off in them altogether. Training does not use the cube, as in TD-Gammon: the cube is decided by the
+  policies below.
+- `(backgammon-train-against-heuristic! net games &key (learning-rate 0.1) (trace-decay 0.7))`
+  -- the same training, but each game is the network against the heuristic player below, and
+  the network learns only from its own moves. Returns the average number of moves a game took.
+  Training against a fixed opponent first and then against itself is one way to start learning
+  from a position that is not random (`backgammon_train.lsp` takes the number of such games as
+  its fourth argument).
+- `(backgammon-network-policy net &key (double-at 0.6) (too-good 1.2))`,
+  `(backgammon-random-policy)` and `(backgammon-heuristic-policy)` -- ways of choosing
+  plays and the cube. A policy is a struct, `backgammon-policy-choose` (the play to make),
+  `backgammon-policy-double` (whether to double, before the roll) and
+  `backgammon-policy-take` (whether to take a double, from the doubler's point of view).
+  The network's policy plays the best position by its score, doubles when its expected
+  score is at least `double-at` and below `too-good` (above that it plays on for the
+  gammon), and takes unless the doubler's score is above 0.5. The random policy never
+  doubles and always takes; the heuristic counts hits, points and blots.
+- `(backgammon-match policy-a policy-b games)` -- the average points per game that policy
+  A wins against B, with the cube and gammons, A moving first in alternate games. Afterward
+  `backgammon-games-ended-by-drop` and `backgammon-games-ended-by-bear-off` say how many of the
+  games ended each way (`backgammon-reset-game-endings!` sets them to 0).
+- `(backgammon-save-net net file)` and `(backgammon-load-net file)` -- the network in a
+  text file, as one Lisp list with its numbers exactly. A file saved before the cube and
+  gammons were added has one output, and is refused.
+- `(play-backgammon &key (file "backgammon_net.txt") (human-first #t) (log-file #f))` -- plays a game
+  against the saved network. You type moves as `24/18 13/11`, `?` lists your plays and
+  `quit` stops. Before each roll you may type `double`, and the computer takes or drops
+  by its network; when the computer doubles, you are asked to take or drop. Returns
+  `'human`, `'computer` or `'quit`. With `:log-file "games.txt"` each move, double and result
+  is added to that file, one tab-separated line each: the game's start time, the kind of line
+  (`game`, `move`, `cube` or `result`), then for a move its number, who made it, the dice,
+  the cube, the position before it (26 numbers, yours positive), the play, the network's
+  expected score for the mover after the play, and the play the network would have chosen
+  with that play's score. The docstring has the details.
+
+```lisp
+(define net (backgammon-new-net :hidden 8))
+(length (backgammon-features (backgammon-start)))    ; => 216
+(length (backgammon-outcomes net (backgammon-start))) ; => 5
+(backgammon-equity-of #(1 1 0 0 0))                   ; => 2
+(backgammon-result (vector 0 0 0 0 0 0 0 -15 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)) ; => 2
+```
+
+Training is slow in this interpreter: a game of the network against itself takes one to
+three seconds, so the example program's default of 1000 games takes a long while, and
+it saves the network after every 100 games.
 
 ## Languages
 
@@ -1102,8 +1253,7 @@ The rules and the board are described in the library section of the reference:
 `lib/parser.lsp` turns the hand-written recursive descent of the
 [algebra reader](#symbolic-algebra-chapter-15) into a **table**: you write what the
 tokens look like (regular expressions) and what each part of the language is made of
-(rules with actions), and the library does the parsing. Its reference is "A parser
-framework", in the language manual; `parser_example.lsp` is the guided tour, and the
+(rules with actions), and the library does the parsing. Its reference is ["A parser framework"](lisp_library_reference.md#a-parser-framework), in the library manual; `parser_example.lsp` is the guided tour, and the
 SQL interpreter (below) is its largest user. The calculator from the manual:
 
 ```lisp
@@ -1177,7 +1327,7 @@ With a table you already have, `(sql-register-table! "loans" (load-csv "loans.cs
 gives it a name, and `(show-sql "SELECT state, SUM(balance) AS upb FROM loans GROUP BY state")`
 prints the answer. It handles `SELECT` (joins on equal columns, `GROUP BY`, `HAVING`,
 `ORDER BY`, `LIMIT`, `DISTINCT`), `INSERT`, `UPDATE`, `DELETE`, `CREATE TABLE`, and
-`DROP TABLE`; "An SQL interpreter" in the language manual lists exactly what it
+`DROP TABLE`; the comment at the top of `sql.lsp` lists exactly what it
 understands and where it differs from most SQL databases. The file is in six sections,
 each a technique:
 
@@ -1371,7 +1521,7 @@ a short script to copy from.
 - **`stratify_example.lsp`.** A table of 5,000 made-up loans, built column by column with
   `make-table`, and the stratification report (`stratify-all`): eight small tables, each
   with a row per bucket of one column and, in every row, the loans' count, balance, share of
-  the pool, and balance-weighted averages. Replace the made-up table with a
+  the pool, and balance-weighted averages. ([Stratification tables](#stratification-tables), below, has everything `stratify-all` can do.) Replace the made-up table with a
   `with-sqlite` query to run it on real data (the comment in the file shows how).
 - **`linear_programming_example.lsp`.** Invest $100 million in four mortgage pools to earn
   as much as possible, within limits on concentration, duration, and credit risk. The
@@ -1387,6 +1537,346 @@ a short script to copy from.
   portfolio manager can edit the first without touching the second.
 
 ---
+
+## Stratification tables
+
+(In `lisp_stratify.py`.) A **stratification** of a big table — loans,
+say — is a small table with a row for each **bucket** of one column:
+coupons under 4.0, 4.0 to 5.0, 5.0 to 6.0, ...; ten buckets of loan age
+with the same number of loans in each; one row per state. Each row shows
+how many loans are in the bucket, their total balance and its share of
+the whole, and a summary of each other column — usually its
+balance-weighted average. A last row, `total`, shows the same for the
+whole table. It's like `table-group-by`, except that a group can be a
+range of values, not just one value. `stratify` makes one such table, and
+`stratify-all` makes a whole set of them from the same big table, each
+bucketed a different way.
+
+```lisp
+(define loans
+  (make-table "rate"    #(3.25 4.5 5.125 5.75 6.25 6.5 7.0 7.25 3.99 6.0)
+              "balance" #(100000 250000 175000 300000 125000 90000 400000 60000 210000 50000)
+              "age"     #(12 24 36 6 48 60 3 72 18 30)
+              "state"   (vector "CA" "NY" "CA" "TX" "CA" "NY" "FL" "TX" "CA" "WA")))
+(define summaries '(("rate" weighted-mean "WAC") ("age" weighted-mean "WALA")))
+(define formats '(("total_balance" ",.0f") ("percent" ".1%") ("WAC" ".3f") ("WALA" ".1f")))
+
+(display-table (stratify loans '("rate" (4.0 5.0 6.0 7.0)) summaries :weight "balance")
+               formats)
+```
+
+prints
+
+```
+rate          count  total_balance  percent    WAC  WALA
+------------  -----  -------------  -------  -----  ----
+under 4.0         2        310,000    17.6%  3.751  16.1
+4.0 to 5.0        1        250,000    14.2%  4.500  24.0
+5.0 to 6.0        2        475,000    27.0%  5.520  17.1
+6.0 to 7.0        3        265,000    15.1%  6.288  48.7
+7.0 and over      2        460,000    26.1%  7.033  12.0
+total            10      1,760,000   100.0%  5.574  21.3
+```
+
+#### `(stratify table by summaries [:weight column] [:total #f])`
+One stratification table. **`by`** is `(column how)`: which column to
+bucket, and how —
+
+| `how` | The buckets |
+|---|---|
+| `(4.0 5.0 6.0 7.0)` | breakpoints: `under 4.0`, `4.0 to 5.0` (4.0 or more, but under 5.0), ..., `7.0 and over`. Dates work as breakpoints too, for a column of dates. |
+| `(equal-count n)` | `n` buckets with the same number of rows in each |
+| `(equal-weight n)` | `n` buckets with the same total weight in each (needs `:weight`) |
+| `(top n)` | the `n` values with the most weight (or the most rows, without `:weight`), biggest first, then all the rest as `other` |
+| `each` | one bucket per distinct value, in order |
+| `year` | one bucket per calendar year, for a column of dates |
+| `hide` | no table: `stratify-all` leaves the column out (`stratify-plan` marks a column this way when it has nothing to show) |
+
+With `equal-count` and `equal-weight`, the cuts fall between values, so
+rows with the same value are always in the same bucket — which can leave
+fewer buckets than asked for, when many rows share a value — and each
+bucket is labelled with its smallest and largest value. A row whose value
+is missing (`nan`, or `'()`) goes in a last bucket, `missing`. A bucket
+with no rows isn't shown. `by` can also be a list of `(column how)`, to
+bucket by several columns at once, with a row for each combination of
+buckets that has rows in it.
+
+**`summaries`** is a list of `(column function [heading])`, one per
+summary column. `function` is any of `table-group-by`'s (see the table
+in ["Tables"](lisp_interpreter_reference.md#tables), in the language manual): `sum`, `mean`, `weighted-mean`, `median`, `weighted-median`,
+`(percentile p)`, `(weighted-percentile p)`, `min`, `max`, `stdev`, `mode`,
+`weighted-mode`, `representative`, `first`, or `last`. The weighted ones
+are weighted by the `:weight` column. `representative` is for a column
+like a state, which can't be averaged: a value from the bucket that stands
+for it. Missing values are skipped. The heading is `column (function)`
+unless you give one, e.g. `("fico" (percentile 10) "FICO 10th")`.
+
+```lisp
+(define pool (make-table "rate"  #(3.25 4.5 3.99 5.75 7.0)
+                         "fico"  #(700 720 730 750 710)
+                         "state" (vector "CA" "NY" "CA" "TX" "FL")
+                         "balance" #(100 250 210 300 400)))
+(define by-rate
+  (stratify pool '("rate" (5.0))
+            '(("state" representative "a state") ("state" weighted-mode "biggest state")
+              ("fico" weighted-median "FICO") ("fico" (percentile 10) "FICO 10th"))
+            :weight "balance"))
+(table-column by-rate "biggest state")   ; => #("CA" "FL" "FL")
+(table-column by-rate "FICO")            ; => #(720.0 710.0 720.0)
+(table-column by-rate "FICO 10th")       ; => #(704.0 714.0 704.0)
+```
+
+The table's columns are: the bucket, named after the column; `count`;
+with `:weight`, the total weight — `total_balance`, for
+`:weight "balance"` — and its share of the whole, `percent` (without
+`:weight`, `percent` is the share of the rows); then the summaries. The
+last row is the `total`, unless `:total` is `#f`. The numbers in a
+stratification table are kept in full (double) precision, unlike a big
+vector's, so a total balance is exact to the cent.
+
+```lisp
+(define pool (make-table "rate" #(3.25 4.5 6.25 7.0 nan) "balance" #(100 200 300 400 50)))
+(define by-rate (stratify pool '("rate" (4.0 6.0)) '(("rate" weighted-mean "WAC")) :weight "balance"))
+(table-column-names by-rate)       ; => ("rate" "count" "total_balance" "percent" "WAC")
+(table-column by-rate "rate")      ; => #("under 4.0" "4.0 to 6.0" "6.0 and over" "missing" "total")
+(table-column by-rate "count")     ; => #(1 1 2 1 5)
+(table-column by-rate "total_balance")   ; => #(100.0 200.0 700.0 50.0 1050.0)
+(table-column (stratify pool '("rate" (equal-count 2)) '()) "rate")
+                                   ; => #("3.25 to 4.5" "6.25 to 7.0" "missing" "total")
+```
+
+Two columns at once — each state's loans, split at a 5.0 coupon:
+
+```lisp
+(display-table (stratify loans '(("state" (top 2)) ("rate" (5.0))) summaries
+                         :weight "balance" :total #f)
+               formats)
+```
+
+prints
+
+```
+state  rate          count  total_balance  percent    WAC  WALA
+-----  ------------  -----  -------------  -------  -----  ----
+CA     under 5.0         2        310,000    17.6%  3.751  16.1
+CA     5.0 and over      2        300,000    17.0%  5.594  41.0
+FL     5.0 and over      1        400,000    22.7%  7.000   3.0
+other  under 5.0         1        250,000    14.2%  4.500  24.0
+other  5.0 and over      4        500,000    28.4%  6.090  26.0
+```
+
+#### `(stratify-all table bys summaries [:weight column] [:total #f])`
+A list of stratification tables, one for each `by` in the list `bys`, all
+with the same summaries — the usual way to make a whole report at once,
+then show each table:
+
+```lisp
+(define loans
+  (make-table "rate"    #(3.25 4.5 5.125 5.75 6.25 6.5 7.0 7.25 3.99 6.0)
+              "balance" #(100000 250000 175000 300000 125000 90000 400000 60000 210000 50000)
+              "age"     #(12 24 36 6 48 60 3 72 18 30)
+              "state"   (vector "CA" "NY" "CA" "TX" "CA" "NY" "FL" "TX" "CA" "WA")))
+(define tables
+  (stratify-all loans
+    '(("rate" (4.0 5.0 6.0 7.0))
+      ("age" (equal-count 3))
+      ("balance" (100000 200000 300000))
+      ("state" (top 3)))
+    '(("rate" weighted-mean "WAC") ("age" weighted-mean "WALA"))
+    :weight "balance"))
+(dolist (table tables)
+  (display-table table '(("total_balance" ",.0f") ("percent" ".1%") ("WAC" ".3f") ("WALA" ".1f")))
+  (newline))
+(map (lambda (t) (car (table-column-names t))) tables)   ; => ("rate" "age" "balance" "state")
+```
+
+#### `(stratify-plan table [:weight column])`
+A first look at a table you have not seen before, without choosing the
+buckets yourself. It returns a list of three things, `(bys summaries
+formats)`, which are the arguments `stratify-all` and `display-table`
+take. Each column, but the weight column, gets a way of bucketing:
+
+| The column | Its `by` |
+|---|---|
+| empty, or with one distinct value | `hide` (no table) |
+| 10 distinct values or fewer | `each` |
+| dates | `year` |
+| text, with more than 10 values | `(top 5)` |
+| numbers, with a `:weight` | `(equal-weight 5)` |
+| numbers, without | `(equal-count 5)` |
+
+Each numeric column that is not hidden also gets a summary, its average
+(`weighted-mean` with a `:weight`, `mean` without), headed `avg rate` for
+a column `rate`, and a format that suits its numbers: `",.0f"` if any are
+above 10,000 or below -10,000 (dollars, or people, perhaps); `".1%"` if
+all are from 0 to 1; `".3f"` if all are under 20 (interest rates,
+perhaps); `",.2f"` otherwise. `count`, `percent` and the `total_` column get formats too.
+Change any of it before you use it: it is only a list.
+
+```lisp
+(define pool (make-table "balance" #(100000 250000 175000 300000 125000 90000 400000 60000 210000 50000 70000 80000)
+                         "rate"    #(3.25 4.5 5.125 5.75 6.25 6.5 7.0 7.25 3.99 6.0 5.5 5.0)
+                         "state"   (vector "CA" "NY" "CA" "TX" "CA" "NY" "FL" "TX" "CA" "WA" "OR" "NV")
+                         "version" #(1 1 1 1 1 1 1 1 1 1 1 1)))
+(define plan (stratify-plan pool :weight "balance"))
+(first plan)    ; => (("rate" (equal-weight 5)) ("state" each) ("version" hide))
+(second plan)   ; => (("rate" weighted-mean "avg rate"))
+(third plan)    ; => (("count" ",d") ("percent" ".1%") ("total_balance" ",.0f") ("avg rate" ".3f"))
+
+(destructuring-bind (bys summaries formats) plan
+  (dolist (table (stratify-all pool bys summaries :weight "balance"))
+    (display-table table formats)
+    (newline)))
+```
+
+#### `(plot-stratification table [:formats formats] [:column heading])`
+(In `lib/stratify_plot.lsp`.) A chart of one stratification table: a bar
+for each bucket's share of the whole, and a line over the bars, on the
+secondary axis, for what the buckets average, so that a change from
+bucket to bucket is seen at once. The line is the table's first summary
+unless `:column` names another column of the table. `:formats` is a list
+of formats such as `display-table` takes, which write the axes' numbers.
+The `total` row is left out, and a table with no summaries has only bars.
+A table of several columns labels each bar with the buckets, joined by
+` / `. It draws as `plot-chart` does, so it is a chart in a notebook cell.
+
+```lisp
+(destructuring-bind (bys summaries formats) (stratify-plan pool :weight "balance")
+  (dolist (table (stratify-all pool bys summaries :weight "balance"))
+    (display-table table formats)
+    (plot-stratification table :formats formats)))
+```
+
+#### `(stratify-explorer table [:weight column] [:name text] [:plan saved])`
+(In `lib/stratify_explorer.lsp`.) A **form in a notebook** for choosing how to stratify a table, instead of writing the
+lists of `stratify-all` by hand. It is an *accordion*: a section for each column, which opens when its title is clicked.
+In a column's section:
+
+- a line about the column, from `table-profile`: its kind, how many values are distinct and missing, and its range;
+- **Stratify by this column**: `hide` (no table of it), `each`, `top`, `equal-count`, `equal-weight` (with an `n` for
+  those three), `year`, or `breakpoints`, typed as numbers (`4.0 5.0 6.0`) or, for a column of dates, dates
+  (`2022-01-01 2024-01-01`);
+- **+ and by another column**: what else its table is split by, as many columns as you like, each bucketed *as in its
+  section* or in a way of its own -- a table of state, and by rate (under 5 and over) within each state, and by year
+  within that. It is `stratify`'s list of `(column how)`;
+- **Summarize it in the other tables**: a row for each summary, as many as you like -- **+ add a summary** adds one,
+  and the **x** at the end of a row takes it away -- so a column can be summarized several ways: an average and a
+  weighted average, the min, the average and the max, or the 10th, 50th and 90th percentiles. Each row is a function
+  (any of `stratify`'s), the percentile (for the percentile functions), the heading of its column in the tables, and the
+  format it is shown in (`".3f"`, `",.0f"`, `".1%"`). Choosing a function fills in a heading (`mean rate`, `wavg rate`,
+  `rate p90`) and the format that suits the column's numbers, unless you have typed your own. A column begins with the
+  summary `stratify-plan` suggests, or with one row of none;
+- **Make this table**: its table alone, which is quicker than all of them, on a big table.
+
+A section's title says what is chosen (`state: top 5, and by rate; representative`). Everything starts from what
+`stratify-plan` suggests. Above the sections:
+
+- the **weight** column (for the weighted functions and `equal-weight` buckets: none, or one of the table's numeric
+  columns); the **chart line**, the summary the charts draw as a line over their bars (`plot-stratification`'s
+  `:column`: the first summary, or any of the headings the form has now, which the choice follows as summaries are added
+  and renamed); and boxes for **charts**, the **total row** (`stratify`'s `:total`), and **grids** (each table as a grid
+  that sorts, `table-grid`, instead of as text);
+- **The rows to use**: conditions, as many as you like (**+ add a condition**, and an **x** on each), which a row must
+  all meet: a column, a test (`=`, `not =`, `<`, `<=`, `>`, `>=`, `one of`, `missing`, `not missing`), and a value -- a
+  number, for a column of numbers; a date (`2025-01-01`), for one of dates; and for `one of`, values with commas between
+  them (`CA, NY, TX`). With none, every row is used;
+- **Make the tables**, which runs `stratify-all` on the rows to use and shows each table under the form (and its chart,
+  if charts is ticked), and **Show the code**, which shows the code that does the same -- the `table-filter` of the rows,
+  the `stratify-all` call, and `display-table` and `plot-stratification` for each table -- with `:name` for the table, to
+  copy into a cell;
+- a **name** (`"loans strata"`, from `:name`), and buttons that write the tables out under it: **Write CSV files**, a file
+  for each table (`loans_strata-rate.csv`, `loans_strata-state-rate.csv`, in the notebook's folder); **Write a Google
+  Sheet**, a spreadsheet of that name with a tab for each table, in their formats (`google-sheet`, with `creds`; sign in
+  with `google-login` first); and **Write a report**, a Markdown file (`loans_strata.md`) with a heading and a table for
+  each, after a line that says which rows were used and the weight.
+
+Two summaries with the same heading are warned of above the sections at once. A weighted function or `equal-weight`
+without a weight column, a breakpoint or a condition's value that isn't a number, or a split by a column that its own
+section hides, is an error that says which column, shown under the form.
+
+```lisp
+(define explorer (stratify-explorer loans :weight "balance" :name "loans"))
+explorer                                 ; the form: the value of a cell shows it
+```
+
+What Show the code shows for a form with a condition (balances of 60,000 or more), a table of state split by rate too,
+and `mean` as a second summary of `rate`:
+
+```
+(define rows
+  (table-filter loans
+    (>= (table-column loans "balance") 60000)))
+(define strats
+  (stratify-all rows
+    '(("rate" each)
+      ("age" each)
+      (("state" each) ("rate" (5.0))))
+    '(("rate" weighted-mean "avg rate")
+      ("rate" mean "mean rate")
+      ("age" weighted-mean "avg age"))
+    :weight "balance"))
+(define formats
+  '(("count" ",d")
+    ...))
+(dolist (table strats)
+  (display-table table formats))
+```
+
+**Saving what is chosen.** Setting up the form for a table of thirty columns is work, and a new kernel forgets it.
+`(stratify-explorer-save explorer "loans_strats.lsp")` writes everything the form says -- the boxes, the conditions,
+and for each column how it is stratified, what it is split by, and its summaries -- to a file, as a Lisp list you can
+read. `(stratify-explorer table :plan "loans_strats.lsp")` makes a form that starts from it, another day, or for
+another table of the same columns (a column it hasn't is passed over). `:plan` takes the list itself too, from
+`(stratify-explorer-settings explorer)`.
+
+The form can also be read from a cell:
+
+- `(stratify-explorer-plan explorer)` is what is chosen, as `(bys summaries formats)`: the arguments of `stratify-all`
+  and the formats of `display-table`, as `stratify-plan` gives them.
+- `(stratify-explorer-weight explorer)` is the weight column chosen, or `'()`.
+- `(stratify-explorer-chart-column explorer)` is the heading of the summary the charts draw as a line, or `'()` for the
+  first summary.
+- `(stratify-explorer-rows explorer)` is the rows the conditions say to use: the table, filtered.
+- `(stratify-explorer-tables explorer)` is the list of tables, as Make the tables makes them.
+- `(stratify-explorer-code explorer)` is the code that Show the code shows, as text.
+- `(stratify-explorer-settings explorer)` is everything the form says, as the list `stratify-explorer-save` writes.
+
+`examples/stratify_example.lsp` makes a report of eight tables from a
+pool of 5,000 made-up loans, and shows how to load real loan data from
+SQLite instead. The tables are ordinary tables, so `write-columns-csv`
+writes one to a CSV file, and `table-filter` and the rest work on them.
+
+## Income taxes in New York City
+
+`lib/income_tax.lsp` figures the 2026 income taxes of someone who lives in New York City: federal, New York State, and New York
+City. Its arguments are regular income (everything taxed at the ordinary rates: wages, interest, short-term gains), long-term
+capital gains (less any losses), and whether the person is married (filing jointly) or single. The amounts are whole dollars.
+
+```lisp
+(nyc-income-taxes 250000 40000 #f)     ; => (("federal" . 54540) ("state" . 19317) ("city" . 10169))
+(nyc-income-tax-details 250000 40000 #f)
+```
+
+`nyc-income-tax-details` is a table of every step, from income to each tax. How each tax is figured:
+
+- **New York State.** Income less the state's standard deduction ($8,000 single, $16,050 married) is taxed at the state's rates,
+  3.9% to 10.9%, where capital gains are ordinary income. Above an income of $107,650 the state **takes back the benefit of its
+  lower brackets**, a step at a time, each step coming in over $50,000 of income; once it is all in, all of taxable income is taxed
+  at the rate of the bracket it reaches. Above $25 million, all of it is at 10.9%. In the example, $282,000 of taxable income is
+  taxed at 6.85%: $19,317.
+- **New York City.** The same taxable income, at the city's rates (3.078% to 3.876%), less the school tax credit.
+- **Federal.** Income less the larger of the standard deduction ($16,100 single, $32,200 married) and the state and city income
+  taxes (the **SALT deduction**, at most $40,400, less 30% of income above $505,000, but not below $10,000) is taxable income.
+  Its regular-income part is taxed at the ordinary rates (10% to 37%), and the capital gains, on top of it, at 0%, 15% or 20%.
+  Then the net investment income tax (3.8% of the gains above an income of $200,000, or $250,000 married) and the alternative
+  minimum tax, if any. Since the federal tax depends on the state and city taxes, they are figured first.
+
+Left out: credits other than the city's school tax credit, itemized deductions other than the state and city income taxes
+(mortgage interest, gifts, property taxes), the 0.9% additional Medicare tax on wages, dividends, and carried-over losses. New
+York's tax table, which is used for incomes under $65,000, can differ from its rate schedule by a few dollars.
+
+To try different incomes in a notebook, `(define-form tax-form nyc-income-taxes)` and then `(tax-form)` make a form with a box for
+each argument (see "A form for a function" in the language manual).
 
 ## Prices, options, and trades
 
@@ -1509,8 +1999,10 @@ here are longer tours: a series of steps, each with a comment saying what it sho
   options say they should.
 
 Most of these need the market open, for live bids and asks, and credentials; each file's
-header says which. The libraries behind them, and the functions they call, are in the
-[library manual](lisp_library_reference.md).
+header says which. The libraries behind them are in the
+[investment manual](lisp_investment_manual.md#options), the functions that get their data in the
+[library manual](lisp_library_reference.md#getting-data), and paths of rates and prices in the
+[paths manual](lisp_paths_manual.md).
 
 ## Economic data and pictures
 
@@ -1526,15 +2018,15 @@ shared key and charted, as `map_example.lsp` does.
 countries over the years, and maps every country's GDP per person and Africa's forecast inflation.
 
 `bank_economy_backtest.lsp` shows what has happened to jobs and unemployment where one bank lends, then tests, over every bank since 2001, whether
-those and house prices foretold loan losses and profits ("Do they foretell how banks do?" in the [library manual](lisp_library_reference.md#do-they-foretell-how-banks-do)).
+those and house prices foretold loan losses and profits ("Do jobs and house prices foretell how banks do?" in the [investment manual](lisp_investment_manual.md#do-jobs-and-house-prices-foretell-how-banks-do)).
 
 `three_statement_model_example.lsp` makes a spreadsheet of a company's three financial statements, with a
 forecast whose every number is a formula that follows a short list of assumptions -- for an ordinary company, a
 bank (JPMorgan), a property and casualty insurer (Travelers), a REIT (Realty Income), a consumer lender (Synchrony), or an asset manager (T. Rowe Price, with the assets under management you give it); an ordinary company's sheet also has a DCF tab, a discounted-cash-flow valuation; its section in the
-[library manual](lisp_library_reference.md#three-statement-models) says how the forecast works.
+[investment manual](lisp_investment_manual.md#three-statement-models) says how the forecast works.
 
 `compare_companies_example.lsp` puts several companies' latest statements side by side in a spreadsheet, as amounts or as percentages
-of revenue or of assets, with the median of the group (see "Comparing companies" in the [library manual](lisp_library_reference.md#comparing-companies)).
+of revenue or of assets, with the median of the group (see "Comparing companies" in the [investment manual](lisp_investment_manual.md#comparing-companies)).
 
 `sofr_and_mortgage_rates.lsp` puts SOFR's whole history, from the New York Fed (`nyfed-rates`),
 beside Freddie Mac's weekly mortgage rate and the 10-year Treasury yield, from FRED, and fits
@@ -1550,7 +2042,7 @@ the Federal Reserve's fitted curve (`treasury-par-curve`, `gsw-curve`), works ou
 rates of each -- the Treasury's by bootstrapping its par yields, the Fed's from its six-number
 Svensson curve -- and charts them together, then the one-month forward rates a model of interest
 rates starts from. The Treasury's are rougher than the Fed's smooth ones, as the second chart
-shows. The functions are in the library manual's
+shows. The functions are in the paths manual,
 [lisp_paths_manual.md](lisp_paths_manual.md) (Part 6, "Yield curves").
 
 `yield_slope_example.lsp` needs no key either. It splits the slope of the curve, the 10-year

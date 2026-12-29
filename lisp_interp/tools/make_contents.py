@@ -1,6 +1,7 @@
 """Rebuild the "## Contents" list at the top of each document --
 lisp_interpreter_reference.md (the language), lisp_library_reference.md
-(the library), lisp_example_programs.md (the example programs),
+(the library), lisp_investment_manual.md (investment analysis),
+lisp_example_programs.md (the examples and applications),
 lisp_cmo_manual.md (the CMO model), lisp_forecasting_manual.md
 (forecasting questions), lisp_paths_manual.md (yield curves and paths), and
 lisp_regression_manual.md (regression) -- from its
@@ -17,6 +18,7 @@ import re
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../doc")
 
 MANUALS = [os.path.join(HERE, "lisp_interpreter_reference.md"), os.path.join(HERE, "lisp_library_reference.md"),
+           os.path.join(HERE, "lisp_investment_manual.md"),
            os.path.join(HERE, "lisp_example_programs.md"), os.path.join(HERE, "lisp_cmo_manual.md"),
            os.path.join(HERE, "lisp_forecasting_manual.md"), os.path.join(HERE, "lisp_paths_manual.md"),
            os.path.join(HERE, "lisp_regression_manual.md"),

@@ -1,6 +1,6 @@
 ; stratify_plot.lsp
 ;
-; A chart of a stratification table (see "Stratification tables" in lisp_library_reference.md): a bar for each bucket's
+; A chart of a stratification table (see "Stratification tables" in lisp_example_programs.md): a bar for each bucket's
 ; share of the whole, and a line over the bars for what the buckets average -- so that a change from bucket to bucket,
 ; such as a rate that rises with the loans' age, is seen at once, where a table has to be read.
 ;

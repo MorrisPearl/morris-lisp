@@ -30,14 +30,16 @@ and this manual takes them one at a time:
 What every fitting function takes, the data and its weights, comes
 first: "Giving a fit its data".
 
-There are nine documents. The **language manual**,
+There are ten documents. The **language manual**,
 [lisp_interpreter_reference.md](lisp_interpreter_reference.md), covers the
 syntax, the special forms and macros, and the general builtins, including
 the vectors and tables a regression is fit to, and `plot-chart`. The
 **library manual**, [lisp_library_reference.md](lisp_library_reference.md),
-covers getting data, the other models, and investments; its "Models fitted
-to Freddie Mac's loans" are regressions of these kinds. The **example
-programs**, [lisp_example_programs.md](lisp_example_programs.md), say how
+covers getting data, charts, reports, and the other models. The
+**investment manual**, [lisp_investment_manual.md](lisp_investment_manual.md),
+covers companies, banks, bonds, options, and portfolios; its ["Models fitted
+to Freddie Mac's loans"](lisp_investment_manual.md#models-fitted-to-freddie-macs-loans) are regressions of these kinds. The **examples
+manual**, [lisp_example_programs.md](lisp_example_programs.md), says how
 whole programs are put together. The **CMO manual**
 ([lisp_cmo_manual.md](lisp_cmo_manual.md)), the **forecasting manual**
 ([lisp_forecasting_manual.md](lisp_forecasting_manual.md)), the **paths
@@ -1470,12 +1472,12 @@ because rates, the economy, or lenders' rules have changed; this can.
 - `examples/sofr_and_mortgage_rates.lsp`: regressions of time series, the
   mortgage rate on SOFR and on the 10-year, levels and changes, with
   `:lags`.
-- "Models fitted to Freddie Mac's loans", in the
-  [library manual](lisp_library_reference.md#models-fitted-to-freddie-macs-loans):
+- ["Models fitted to Freddie Mac's loans"](lisp_investment_manual.md#models-fitted-to-freddie-macs-loans), in the
+  [investment manual](lisp_investment_manual.md#models-fitted-to-freddie-macs-loans):
   prepayment, default, and loss models fitted to millions of loan-months.
 - `plot-chart`'s `:fit` draws a straight line fitted to a series, by least
   squares, least absolute deviation, or a logistic curve (see "Charting", in
-  the [language manual](lisp_interpreter_reference.md#charting)).
+  the [library manual](lisp_library_reference.md#charting)).
 
 The code is `lisp_interp/lisp_regression.py`: `fit_linear`, `fit_lad` and
 `fit_quantile`, `fit_logistic`, `fit_poisson`, `fit_penalized`, and

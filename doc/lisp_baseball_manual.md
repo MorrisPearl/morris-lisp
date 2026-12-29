@@ -14,11 +14,12 @@ asking for players), so there is nothing to load before calling them: they are l
 
 `(retrosheet-notice)` shows that statement, as the example program does at its end.
 
-There are nine documents. The **language manual**, [lisp_interpreter_reference.md](lisp_interpreter_reference.md), covers the syntax and the
+There are ten documents. The **language manual**, [lisp_interpreter_reference.md](lisp_interpreter_reference.md), covers the syntax and the
 general builtins (the tables and vectors that appear here are described there). The **library manual**,
-[lisp_library_reference.md](lisp_library_reference.md), covers getting data, models, and investments. The **regression manual**,
-[lisp_regression_manual.md](lisp_regression_manual.md), covers fitting models to data. The **example programs**,
-[lisp_example_programs.md](lisp_example_programs.md), say how whole programs are put together; `examples/baseball_example.lsp` is this one's. The
+[lisp_library_reference.md](lisp_library_reference.md), covers getting data, charts, reports, and models. The **investment manual**,
+[lisp_investment_manual.md](lisp_investment_manual.md), covers companies, banks, bonds, options, and portfolios. The **regression manual**,
+[lisp_regression_manual.md](lisp_regression_manual.md), covers fitting models to data. The **examples manual**,
+[lisp_example_programs.md](lisp_example_programs.md), says how whole programs are put together; `examples/baseball_example.lsp` is this one's. The
 **CMO manual**, [lisp_cmo_manual.md](lisp_cmo_manual.md), the **forecasting manual**, [lisp_forecasting_manual.md](lisp_forecasting_manual.md), the
 **paths manual**, [lisp_paths_manual.md](lisp_paths_manual.md), and the **data guide**, [economic_data_guide.md](economic_data_guide.md), cover structured
 deals, forecasting questions, yield curves and paths, and which agency publishes what data. **This one is baseball.** A
