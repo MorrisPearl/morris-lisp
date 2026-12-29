@@ -1509,7 +1509,7 @@ def company_data(credentials_path, company, source, who):
     """A company's CompanyData, from source: "sec" (its statements to the SEC), "fdic" (its banks' Call Reports), or
     "auto" -- the SEC's, or, for a company the SEC hasn't (a bank that reports only to the FDIC, as most small banks
     do), the FDIC's. A certificate number is always the FDIC's. With "auto", a company neither has is an error that
-    says both (and begins as lisp_sec's does, so compare-companies leaves it out)."""
+    says both."""
     import lisp_fdic_facts
     if source not in SOURCES:
         raise LispError('%s: :source is "auto", "sec", or "fdic", not %s' % (who, source))

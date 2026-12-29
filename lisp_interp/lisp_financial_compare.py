@@ -61,6 +61,7 @@ COMPARISON, AS_REPORTED, NOTES = "Comparison", "As reported", "Notes"
 BASES = ("none", "revenue", "assets")
 LABEL_WIDTH = 330
 COMPANY_WIDTH = 105
+LEFT_OUT_WIDTH = 220                   # (wide enough to read why a company was left out)
 FIRST_COMPANY_COLUMN = 1               # (column A has the labels)
 COMPANY_ROW = 3                        # the sheet row (counted from 1) of the companies' names, below the title and the units
 MOST_COMPANIES = 40
@@ -418,24 +419,26 @@ class CompanyColumn:
         self.industry_kind = guess if guess in ROWS else "general"
         self.kind = kind_wanted if kind_wanted != "auto" else self.industry_kind
         template = model.templates()[self.kind]
-        periods = list(reversed(lisp_sec.chosen_periods(facts, {"period": period, "count": 2}, who)))
+        may_use_call_reports = self.kind == "bank" and source == "auto" and not data.fdic_certs
+        try:
+            periods = list(reversed(lisp_sec.chosen_periods(facts, {"period": period, "count": 2}, who)))
+        except lisp_sec.NoPeriods as problem:
+            # (a bank that has just sold its stock has filed no annual report yet)
+            if may_use_call_reports and self.read_call_reports(credentials_path, company, kind_wanted, period, who,
+                                                               "%s: %s" % (self.ticker, why_not(problem, self.ticker))):
+                return
+            raise
         self.reported = model.Reported(facts, periods, template.items)
         latest = len(periods) - 1
         missing = template.lacking(self.reported, latest)
-        if missing and self.kind == "bank" and source == "auto" and not data.fdic_certs:
-            # (a bank whose statements to the SEC lack a bank's lines, as small banks' often do: its Call Reports)
-            try:
-                self.__init__(credentials_path, company, kind_wanted, period, who, "fdic")
-            except LispError as problem:
-                if problem.kind is not None:
-                    raise
-            else:
-                self.note = ("The SEC's facts for %s lack %s, so its banks' Call Reports are used. %s"
-                             % (self.ticker, ", ".join(missing), self.note))
-                return
+        # (small banks' statements to the SEC often lack a bank's lines)
+        if missing and may_use_call_reports and self.read_call_reports(
+                credentials_path, company, kind_wanted, period, who,
+                "The SEC's facts for %s lack %s" % (self.ticker, ", ".join(missing))):
+            return
         if missing:
             raise LispError('%s: %s: a model of %s needs %s, which the %s facts do not have for the latest %s period; '
-                            'compare it as an ordinary company with :kind "general", or leave it out'
+                            'compare it as an ordinary company with :kind "general"'
                             % (who, self.ticker, template.description, ", ".join(missing),
                                "FDIC's" if data.fdic_certs else "SEC's", period))
         self.history = template.history_class(self.reported)
@@ -455,6 +458,18 @@ class CompanyColumn:
         self.facts = facts
         if data.fdic_certs and self.kind == "bank":
             self.use_holding_company(lisp_fed_holding.holding_of_banks(credentials_path, data.fdic_certs, who), periods)
+
+    def read_call_reports(self, credentials_path, company, kind_wanted, period, who, reason):
+        """Make this column again from its banks' Call Reports (the FDIC's), for a bank whose statements to the SEC can't be
+        used, with a note that gives the reason. False if the FDIC's can't be used either."""
+        try:
+            self.__init__(credentials_path, company, kind_wanted, period, who, "fdic")
+        except LispError as problem:
+            if problem.kind is not None:
+                raise
+            return False
+        self.note = "%s, so its banks' Call Reports are used. %s" % (reason, self.note)
+        return True
 
     def use_holding_company(self, holding, periods):
         """For a bank read from the FDIC, use its holding company's equity (at each period's end that its reports to the
@@ -594,13 +609,23 @@ def fraction(percent):
     return None if percent is None else percent / 100
 
 
+class LeftOut:
+    """A company given that can't be compared: its ticker, why, and its place (from 0) among the companies given. Its column
+    is blank but for its ticker and the reason."""
+
+    def __init__(self, ticker, reason, place):
+        self.ticker, self.reason, self.place = ticker, reason, place
+
+
 class Comparison:
     """The comparison: the companies, the kind, the basis, and the tabs they make."""
 
-    def __init__(self, columns, kind, basis, period, peers=False, estimates=False, notes=()):
+    def __init__(self, columns, kind, basis, period, peers=False, estimates=False, notes=(), left_out=()):
         """`peers`: the first column is a company whose peers the others are. `estimates`: the companies have analysts'
-        estimates (some of them). `notes`: more lines for the Notes tab, (text, style)."""
+        estimates (some of them). `notes`: more lines for the Notes tab, (text, style). `left_out`: the companies (LeftOut)
+        that have a blank column."""
         self.columns, self.kind, self.basis, self.period = columns, kind, basis, period
+        self.left_out = list(left_out)
         self.peers, self.extra_notes = peers, list(notes)
         self.rows = list(ROWS[kind])
         self.valued = all(column.price is not None for column in columns)         # (the market's rows need every price)
@@ -614,7 +639,10 @@ class Comparison:
             self.rows += economy_rows()
         if any(column.delinquency for column in columns):
             self.rows += delinquency_rows()
-        self.count = len(columns)
+        self.count = len(columns) + len(self.left_out)
+        blank_places = {company.place for company in self.left_out}
+        places = [place for place in range(self.count) if place not in blank_places]
+        self.placed_columns = list(zip(places, columns))        # (each company compared, with its place on the sheet)
         self.quoted = any(column.has_ask for column in columns)                  # (the quotes are at the top)
         self.quoted_at = lisp_schwab.new_york_now()
         self.row_of = {}                         # the sheet row number (counted from 1) of each key
@@ -634,10 +662,13 @@ class Comparison:
     # --- where things are
 
     def place_header(self):
-        """Put the rows of the header below the companies' names in row_of -- the quotes (a section, with a blank line
-        after it), if there are any, the end of the period, and the fiscal period -- and give the number of rows the
-        header has."""
+        """Put the rows of the header below the companies' names in row_of -- why companies were left out, if any were, the
+        quotes (a section, with a blank line after it), if there are any, the end of the period, and the fiscal period --
+        and give the number of rows the header has."""
         position = COMPANY_ROW + 1
+        if self.left_out:
+            self.row_of["left-out"] = position
+            position += 1
         if self.quoted:
             self.row_of["quotes"] = position
             for key, _, _, _ in QUOTE_ROWS:
@@ -698,10 +729,16 @@ class Comparison:
         companies = rows[COMPANY_ROW - 1]
         period_ends, fiscal_periods = rows[self.row_of["period-end"] - 1], rows[self.row_of["fiscal-period"] - 1]
         companies[0], period_ends[0], fiscal_periods[0] = ("Company", ("bold",)), ("Period ends", ()), ("Fiscal period, currency", ())
-        for j, column in enumerate(self.columns):
+        for j, column in self.placed_columns:
             companies[FIRST_COMPANY_COLUMN + j] = ("%s (%s)" % (column.name, column.ticker), ("header", "wrap"))
             period_ends[FIRST_COMPANY_COLUMN + j] = (column.period.end, ("date",))
             fiscal_periods[FIRST_COMPANY_COLUMN + j] = ("%s, %s" % (column.label, column.currency), ("italic",))
+        if self.left_out:
+            reasons = rows[self.row_of["left-out"] - 1]
+            reasons[0] = ("Left out", ())
+            for company in self.left_out:
+                companies[FIRST_COMPANY_COLUMN + company.place] = (company.ticker, ("header", "wrap"))
+                reasons[FIRST_COMPANY_COLUMN + company.place] = (company.reason, ("italic", "wrap"))
         if with_median:
             companies[self.median_index] = ("Peers' median" if self.peers else "Median", ("header", "wrap"))
             if self.peers:
@@ -718,7 +755,7 @@ class Comparison:
         for key, label, field, number_format in QUOTE_ROWS:
             row = rows[self.row_of[key] - 1]
             row[0] = (label, ())
-            for j, column in enumerate(self.columns):
+            for j, column in self.placed_columns:
                 if not column.has_ask:
                     continue
                 if quotes_tab:
@@ -751,25 +788,25 @@ class Comparison:
                 row = self.section_row(line[1])
             elif kind == "days":
                 row[0] = ("Days in the period", ())
-                for j, column in enumerate(self.columns):
+                for j, column in self.placed_columns:
                     row[FIRST_COMPANY_COLUMN + j] = (float(column.days), ("data", "decimal"))
             elif kind == "options":
                 row[0] = ("Listed options", ())
-                for j, column in enumerate(self.columns):
+                for j, column in self.placed_columns:
                     if column.has_options is not None:
                         row[FIRST_COMPANY_COLUMN + j] = ("yes" if column.has_options else "no", ("data", "right"))
             elif kind == "four-quarters-end":
                 row[0] = (line[2], ())
-                for j, column in enumerate(self.columns):
+                for j, column in self.placed_columns:
                     row[FIRST_COMPANY_COLUMN + j] = (column.four_quarters.end, ("date",))
             elif kind == "formula":
                 row[0] = (line[2], ())
-                for j in range(self.count):
+                for j, column in self.placed_columns:
                     letter = self.column_letter(j)
                     row[FIRST_COMPANY_COLUMN + j] = (line[3](self.cell_function(letter), None), (line[4],))
             elif kind == "lending":
                 row[0] = (line[2], ())
-                for j, column in enumerate(self.columns):
+                for j, column in self.placed_columns:
                     value = line[3](column)
                     if value is not None:
                         row[FIRST_COMPANY_COLUMN + j] = (value, ("data", line[4]))
@@ -778,7 +815,7 @@ class Comparison:
             elif kind in ("money", "absolute", "four-quarters"):
                 row[0] = (line[2], line[4] if kind == "money" else ())
                 number_format = "money" if kind == "money" else line[4]
-                for j, column in enumerate(self.columns):
+                for j, column in self.placed_columns:
                     number = column.value(line)
                     if line[1] == "price" and column.at_the_ask:        # (the ask at the top: change it, and all follows)
                         row[FIRST_COMPANY_COLUMN + j] = ("=%s%d" % (self.column_letter(j), self.row_of["ask"]), (number_format,))
@@ -789,7 +826,7 @@ class Comparison:
                 row[FIRST_COMPANY_COLUMN] = (self.implied_formula(line), self.implied_styles(kind))
             else:                                                       # a ratio
                 row[0] = (line[2], ("italic",))
-                for j in range(self.count):
+                for j, column in self.placed_columns:
                     letter = self.column_letter(j)
                     formula = line[3](self.cell_function(letter), "365/%s%d" % (letter, self.row_of["days"]))
                     row[FIRST_COMPANY_COLUMN + j] = (formula, (self.ratio_format(line[1]),))
@@ -878,17 +915,17 @@ class Comparison:
                 row = self.section_row(line[1])
             elif kind == "days":
                 row[0] = ("Days in the period", ())
-                for j in range(self.count):
+                for j, column in self.placed_columns:
                     row[FIRST_COMPANY_COLUMN + j] = ("=%s!%s%d" % (reported, self.column_letter(j), self.row_of["days"]), ("link", "decimal"))
             elif kind == "options":
                 row[0] = ("Listed options", ())
-                for j, column in enumerate(self.columns):
+                for j, column in self.placed_columns:
                     if column.has_options is not None:
                         row[FIRST_COMPANY_COLUMN + j] = ("=%s!%s%d" % (reported, self.column_letter(j), self.row_of["options"]),
                                                          ("link", "right"))
             elif kind == "lending":
                 row[0] = (line[2], ())
-                for j, column in enumerate(self.columns):
+                for j, column in self.placed_columns:
                     if line[3](column) is not None:
                         row[FIRST_COMPANY_COLUMN + j] = ("=%s!%s%d" % (reported, self.column_letter(j), self.row_of[line[1]]), ("link", line[4]))
                 if line[4] == "percent":
@@ -899,12 +936,12 @@ class Comparison:
                                              self.implied_styles(kind, link=True))
             else:
                 row[0] = (line[2], line[4] if kind == "money" else (("italic",) if kind == "ratio" else ()))
-                for j in range(self.count):
+                for j, column in self.placed_columns:
                     letter = self.column_letter(j)
                     source = "%s!%s%d" % (reported, letter, self.row_of[line[1]])
                     if kind == "money":
                         share = 'IFERROR(%s/%s!%s$%d,"")' % (source, reported, letter, basis_row)
-                        if self.columns[j].value(line) is None:         # (an amount not known is not 0%, unless you type one there)
+                        if column.value(line) is None:         # (an amount not known is not 0%, unless you type one there)
                             share = 'IF(%s="","",%s)' % (source, share)
                         row[FIRST_COMPANY_COLUMN + j] = ("=" + share,
                                                          ("percent",) + tuple(s for s in line[4] if s in ("total", "bold", "italic")))
@@ -999,6 +1036,8 @@ class Comparison:
                 column.name, column.ticker, column.industry or "industry unknown", column.label, column.period.end.isoformat(),
                 column.currency, "" if column.kind == column.industry_kind else
                 "; modeled as %s because you asked" % model.templates()[column.kind].description), "wrap"))
+        for company in self.left_out:
+            lines.append(("%s: left out, and its column is blank: %s." % (company.ticker, company.reason), "wrap"))
         for text, style in self.extra_notes:
             lines.append((text, style))
         return {"name": NOTES, "cells": [[(("Companies side by side"), ("title",))], [None]] + [[(text, (style,))] if text else [None] for text, style in lines],
@@ -1006,13 +1045,17 @@ class Comparison:
 
     def sheets(self):
         width_settings = [(0, 0, LABEL_WIDTH), (1, self.width - 1, COMPANY_WIDTH)]
+        for company in self.left_out:
+            index = FIRST_COMPANY_COLUMN + company.place
+            width_settings.append((index, index, LEFT_OUT_WIDTH))
         if self.basis == "none":
             tabs = [{"name": COMPARISON, "cells": self.reported_cells(True)}]
         else:
             tabs = [{"name": COMPARISON, "cells": self.comparison_cells()},
                     {"name": AS_REPORTED, "cells": self.reported_cells(True)}]
-        # (the header stays in sight as the sheet is scrolled: with quotes in it, it is too tall, and only the names do)
-        frozen = COMPANY_ROW if self.quoted else self.header_count
+        # (the header stays in sight as the sheet is scrolled: with quotes or the reasons companies were left out in it, it
+        # is too tall, and only the names do)
+        frozen = COMPANY_ROW if self.quoted or self.left_out else self.header_count
         for tab in tabs:
             tab.update(frozen_rows=frozen, frozen_columns=1, widths=width_settings)
         return tabs + [self.notes_tab()]
@@ -1022,7 +1065,7 @@ class Comparison:
 # The builtin
 # ---------------------------------------------------------------------------
 
-def build_comparison(columns, kind, basis, period, who, peers=False, estimates=False, notes=()):
+def build_comparison(columns, kind, basis, period, who, peers=False, estimates=False, notes=(), left_out=()):
     """The Comparison of these companies (CompanyColumns): checks that they are one kind and can be compared."""
     kinds = []
     for column in columns:
@@ -1036,53 +1079,41 @@ def build_comparison(columns, kind, basis, period, who, peers=False, estimates=F
     if basis == "none" and len(currencies) > 1:
         raise LispError("%s: these companies report in different currencies (%s), so their amounts cannot be compared "
                         'as they are: give :basis "revenue" or "assets"' % (who, ", ".join(sorted(currencies))))
-    return Comparison(columns, kinds[0], basis, period, peers, estimates, notes)
+    return Comparison(columns, kinds[0], basis, period, peers, estimates, notes, left_out)
 
 
 # ---------------------------------------------------------------------------
 # The companies given
 # ---------------------------------------------------------------------------
 
-# What lisp_sec says of a company it hasn't (company_cik, company_facts).
-NOT_AT_THE_SEC = ("the SEC has no company with the ticker", "the SEC has no XBRL financial data")
-
-
 def given_companies(credentials_path, tickers, kind, period, given_prices, source, who, statements="auto"):
-    """The CompanyColumns of the companies given, the lines for the Notes tab on those left out, and the :prices of
-    those kept. With statements "auto" (the :source), a bank the SEC hasn't is read from the FDIC's Call Reports
-    (model.company_data); a company that neither has -- or, with "sec", the SEC hasn't -- is left out, and the Notes tab
-    and a line printed say so; it is an error if fewer than two are left. Any other problem with a
-    company (the SEC's numbers don't fit its kind, say) is an error that says what to do, as is a network error (the
-    SEC can't be reached: it would leave every company out)."""
+    """The CompanyColumns of the companies given, those left out (LeftOut), and the :prices of those kept. With statements
+    "auto" (the :source), a bank whose statements the SEC hasn't is read from the FDIC's Call Reports. A company whose
+    statements can't be found, or can't be used, is left out: a line printed says why, and it has a blank column. It is an
+    error if fewer than two are left, as is a network error (the SEC can't be reached: it would leave every company out)."""
     if source == "list":
         import lisp_financial_asset_manager
         prices = lisp_financial_asset_manager.number_list(given_prices, who, ":prices")
         if len(prices) != len(tickers):
             raise LispError('%s: :prices is the share price of each company, in the order given (%d numbers), #t to get '
                             'them from Alpha Vantage, or "database" to take them from the database' % (who, len(tickers)))
-    columns, kept_prices, skipped = [], [], []
+    columns, kept_prices, left_out = [], [], []
     for i, ticker in enumerate(tickers):
         try:
             columns.append(CompanyColumn(credentials_path, ticker, kind, period, who, statements))
         except LispError as problem:
-            if problem.kind == NETWORK or not any(words in str(problem) for words in NOT_AT_THE_SEC):
+            if problem.kind == NETWORK:
                 raise
-            skipped.append((ticker, why_not(problem, ticker)))
+            left_out.append(LeftOut(ticker.upper(), reason_of(problem, ticker), i))
             continue
         if source == "list":
             kept_prices.append(prices[i])
     if len(columns) < 2:
-        raise LispError("%s: the statements of fewer than two of the companies were found: %s" % (
-            who, "; ".join("%s: %s" % (ticker, reason) for ticker, reason in skipped)))
-    notes = []
-    if skipped:
-        print("%s: left out %s -- %s statements weren't found (the Notes tab says why)" % (
-            who, ", ".join(ticker for ticker, _ in skipped), "its" if len(skipped) == 1 else "their"))
-        notes = [("", "wrap"), ("Left out", "section"),
-                 ("These companies were given, and left out: their statements weren't found (at the SEC, or, for a "
-                  "bank, the FDIC).", "wrap")]
-        notes += [("%s: %s." % (ticker, reason), "wrap") for ticker, reason in skipped]
-    return columns, notes, (list_to_pairs(kept_prices) if source == "list" else given_prices)
+        raise LispError("%s: fewer than two of the companies can be compared: %s" % (
+            who, "; ".join("%s: %s" % (company.ticker, company.reason) for company in left_out)))
+    for company in left_out:
+        print("%s: left out %s (its column is blank): %s" % (who, company.ticker, company.reason))
+    return columns, left_out, (list_to_pairs(kept_prices) if source == "list" else given_prices)
 
 
 # ---------------------------------------------------------------------------
@@ -1101,13 +1132,14 @@ def peer_count(given, who):
                     % (who, MOST_PEERS, DEFAULT_PEERS))
 
 
+def reason_of(problem, ticker):
+    """What went wrong building a company's column, without the name of the function and the ticker that go with it."""
+    return str(problem).split(": ", 1)[-1].removeprefix(ticker.upper() + ": ")
+
+
 def why_not(problem, ticker):
-    """What went wrong building a company's column, without the name of the function, the ticker, and the advice that go
-    with it."""
-    text = str(problem).split(": ", 1)[-1]
-    if text.startswith(ticker.upper() + ": "):
-        text = text[len(ticker) + 2:]
-    return text.split("; compare it as an ordinary company")[0]
+    """As reason_of, without the advice to compare the company as an ordinary one."""
+    return reason_of(problem, ticker).split("; compare it as an ordinary company")[0]
 
 
 def unfit(column, target, seen, period):
@@ -1506,11 +1538,13 @@ def compare_companies(credentials_path, companies, *options):
         database = peers_module.find_database(options.get("database"), who, credentials_path)        # (an error that says how to name one)
     stocks = peers_module.load_stocks(database, who) if database and (peers is not None or source in ("auto", "database")) else {}
     if peers is not None:
+        left_out = []
         columns, notes = choose_peers(credentials_path, tickers[0], peers, kind, period, stocks, database,
                                       options.get("industry"), who, statements)
     else:
-        columns, notes, given_prices = given_companies(credentials_path, tickers, kind, period, given_prices, source, who,
-                                                       statements)
+        notes = []
+        columns, left_out, given_prices = given_companies(credentials_path, tickers, kind, period, given_prices, source, who,
+                                                          statements)
     from_fdic = [column for column in columns if column.note]
     if from_fdic:
         notes += [("", "wrap"), ("From the FDIC", "section")] + [(column.note, "wrap") for column in from_fdic]
@@ -1535,7 +1569,7 @@ def compare_companies(credentials_path, companies, *options):
         market_notes += add_estimates(credentials_path, columns, who)
     if market_notes:
         notes += [("", "wrap"), ("Share prices and estimates", "section")] + market_notes
-    comparison = build_comparison(columns, kind, basis, period, who, peers is not None, estimates, notes)
+    comparison = build_comparison(columns, kind, basis, period, who, peers is not None, estimates, notes, left_out)
     if options.get("title"):
         title = options["title"]
     elif peers is not None:

@@ -324,6 +324,22 @@ class TestModels(FdicTestCase):
 
 class TestComparison(FdicTestCase):
 
+    def test_a_bank_that_has_filed_no_annual_report_yet_is_read_from_the_fdic(self):
+        new_bank = {"cik": 3, "entityName": "Alpha Bancorp", "facts": {"us-gaap": {
+            name: {"units": {unit: [fact for fact in facts if fact["form"] == "10-Q"] for unit, facts in entry["units"].items()}}
+            for name, entry in made_facts()["facts"]["us-gaap"].items()}}}
+        self.sec["ALPHA"] = new_bank
+        self.sec["BETA"] = {"cik": 2, "entityName": "Beta Bancorp", "facts": made_facts()["facts"]}
+        for period in ("quarterly", "annual"):
+            self.run_lisp('(compare-companies creds \'("ALPHA" "BETA") :period "%s" :prices #f)' % period)
+            self.assertEqual(self.formula_errors(), [])
+            self.assertIn("ALPHA: the SEC has quarterly reports (10-Qs) from this company but no annual report (10-K) yet, and its "
+                          "fiscal years and quarters are worked out from its annual reports, so its banks' Call Reports are used.",
+                          self.notes())
+        # from the SEC alone, it can't be read
+        self.assertLispError('(compare-companies creds \'("ALPHA" "BETA") :source "sec")',
+                             "ALPHA: the SEC has quarterly reports (10-Qs) from this company but no annual report (10-K) yet")
+
     def test_banks_compared_from_the_fdic_with_a_note(self):
         self.sec["BETA"] = {"cik": 2, "entityName": "Beta Bancorp", "facts": made_facts()["facts"]}
         self.run_lisp('(compare-companies creds \'("ALPHA" "BETA") :basis "assets" :prices #f)')

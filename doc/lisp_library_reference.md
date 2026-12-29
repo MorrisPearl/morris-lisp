@@ -5738,11 +5738,15 @@ Makes the spreadsheet and returns its address, as a string. It needs what `three
   may also be an FDIC certificate number.
 - `:source` is where the statements come from, as for `three-statement-model`: `"auto"` (the default) takes a bank's from
   its Call Reports when the SEC hasn't it -- a small bank that reports only to the FDIC (`small-bank-screen`'s column `SEC`
-  is 0 for it) -- or when its SEC facts lack a bank's lines, and the Notes tab says which; `"fdic"` takes every bank's from
+  is 0 for it) -- or when its SEC facts lack a bank's lines, or it is so new that it has filed no annual report with the SEC yet
+  (quarters are worked out from a company's fiscal years), and the Notes tab says which; `"fdic"` takes every bank's from
   its Call Reports, so that all are on the same footing (the SEC's numbers are a holding company's, the Call Reports its
-  banks'); `"sec"` only the SEC's. A company whose statements aren't found is **left out**, with a line printed and a note
-  on the Notes tab; it is an error if fewer than two are left. With `:prices` given as a list, the prices of those left out
-  are left out too.
+  banks'); `"sec"` only the SEC's.
+- A company whose statements aren't found, or can't be used, is **left out**, and the others are compared: its column is blank, with
+  the reason below its ticker (in a row "Left out"), and a line printed gives the reason too. A foreign company has no quarterly
+  reports, for example, so it is left out of a comparison with `:period "quarterly"`. The medians are of the others. It is an error
+  if fewer than two are left; the message names each company and says what is wrong with it. (If `:prices` is a list, give a
+  price for each company all the same.)
 - `:basis` makes the numbers comparable. `"none"` (the default) shows the amounts in millions, which is only a comparison if the
   companies are the same size and report in the same currency (it is an error if they don't). `"revenue"` shows every amount
   as a **percentage of the company's top line** -- its revenue; a bank's *net revenue*, net interest income plus noninterest income;
@@ -5754,7 +5758,7 @@ Makes the spreadsheet and returns its address, as a string. It needs what `three
 - `:kind` is `"general"`, `"bank"`, or `"insurer"`, as for `three-statement-model`, and decides the rows. `"auto"` (the
   default) chooses for each company by the SEC's industry code, and **the companies must be all one kind**, because a bank's rows
   are not an industrial's: it is an error if they are not, and `:kind "general"` compares them all as ordinary companies
-  (a bank's loans are then "other assets"). A company the SEC's numbers do not describe in its kind's lines is named in the error.
+  (a bank's loans are then "other assets"). A company whose numbers lack its kind's lines is left out.
 - `:prices` says where the **share prices** for the valuation rows (below) come from. By default, **while the market is open they
   are the ask prices** from Schwab (below: "The quotes"); when it is closed, or Schwab doesn't answer, the closing prices in the table
   `stock_returns` of the database (see "A database of market history" and `industry_returns.lsp`: the day of

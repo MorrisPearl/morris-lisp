@@ -375,6 +375,17 @@ class TestBanksAndInsurers(CompareTestCase):
 
 class TestWhatCannotBeCompared(CompareTestCase):
 
+    def compare_and_print(self, tickers, options=""):
+        """Compare the companies, and give what was printed."""
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.compare(tickers, options)
+        return out.getvalue()
+
+    def assertColumnIsBlank(self, tab, cells, column, reason_row):
+        """The column has the company's ticker and the reason, and nothing else but the sections' color."""
+        texts = [cell[0] for row in cells if len(row) > column for cell in [row[column]] if cell and cell[0] is not None]
+        self.assertEqual(texts, [cells[2][column][0], cells[reason_row][column][0]], tab)
+
     def test_a_company_without_the_lines_of_its_kind_is_named_with_what_to_do(self):
         self.add("B1", bank_facts(), (6021, "National Commercial Banks"))
         self.add("B2", made_up_facts(), (6021, "National Commercial Banks"))               # (a "bank" without a bank's lines)
@@ -385,17 +396,56 @@ class TestWhatCannotBeCompared(CompareTestCase):
         base = made_up_facts()
         self.add("AAA", scaled(base, 1.0, "Alpha Inc."))
         self.add("BBB", scaled(base, 2.0, "Beta Corp."))
-        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-            self.compare(["AAA", "SRNN", "BBB"], ":prices '(10 20 30)")
-        self.assertIn("left out SRNN", out.getvalue())             # (neither the SEC nor the FDIC has it)
+        printed = self.compare_and_print(["AAA", "SRNN", "BBB"], ":prices '(10 20 30)")
+        reason = "the SEC has no company with the ticker SRNN; and the FDIC has no bank for SRNN"
+        self.assertIn("left out SRNN (its column is blank): " + reason, printed)
         title, tabs, _ = self.worked()
         self.assertEqual(title, "AAA, BBB compared (annual)")
         notes = [row[0][0] for row in tabs["Notes"] if row and row[0]]
-        self.assertIn("SRNN: the SEC has no company with the ticker SRNN; and the FDIC has no bank for SRNN.", notes)
-        # (the prices of those kept: AAA's 10 and BBB's 30)
+        self.assertIn("SRNN: left out, and its column is blank: %s." % reason, notes)
         self.assertIn("Share prices: as given.", notes)
+        cells = tabs["Comparison"]
+        price = self.row(cells, "Share price")
+        self.assertEqual([cells[price][1][0], cells[price][2], cells[price][3][0]], [10.0, None, 30.0])   # (each its own price)
         self.assertLispError("(compare-companies creds '(\"AAA\" \"SRNN\" \"NOPE\"))",
-                             "the statements of fewer than two of the companies were found")
+                             "fewer than two of the companies can be compared: SRNN: the SEC has no company")
+
+    def test_a_company_left_out_has_a_blank_column_with_the_reason_under_its_name(self):
+        base = made_up_facts(quarterly=True)
+        self.add("AAA", scaled(base, 1.0, "Alpha Inc."))
+        self.add("FOREIGN", scaled(made_up_facts(), 1.0, "Foreign SA"))                    # (annual reports only)
+        self.add("BBB", scaled(base, 3.0, "Beta Corp."))
+        for basis, tab_names in (("none", ["Comparison"]), ("revenue", ["Comparison", "As reported"])):
+            printed = self.compare_and_print(["AAA", "FOREIGN", "BBB"],
+                                             ':period "quarterly" :prices \'(10 20 30) :basis "%s"' % basis)
+            self.assertIn("left out FOREIGN (its column is blank): the SEC has no quarterly reports (10-Qs)", printed)
+            _, tabs, sheets = self.worked()
+            for name in tab_names:
+                cells = tabs[name]
+                reason_row = self.row(cells, "Left out")
+                self.assertEqual(reason_row, 3)                                            # (just below the names)
+                self.assertEqual(cells[2][2][0], "FOREIGN")
+                self.assertIn("the SEC has no quarterly reports", cells[reason_row][2][0])
+                self.assertColumnIsBlank(name, cells, 2, reason_row)
+                # the others are in their places, and the median is of the two of them
+                margin = self.row(cells, "Operating margin")
+                values = [sheets.value(name, margin, column) for column in (1, 3)]
+                self.assertAlmostEqual(sheets.value(name, margin, 4), sum(values) / 2)
+                self.assertEqual(cells[2][4][0], "Median")
+
+    def test_with_no_company_left_out_there_is_no_row_for_it(self):
+        base = made_up_facts()
+        self.add("AAA", scaled(base, 1.0, "Alpha Inc."))
+        self.add("BBB", scaled(base, 2.0, "Beta Corp."))
+        self.compare(["AAA", "BBB"])
+        _, tabs, _ = self.worked()
+        self.assertNotIn("Left out", [row[0][0] for row in tabs["Comparison"] if row and row[0]])
+
+    def test_a_bank_without_a_banks_lines_is_left_out_and_the_others_compared(self):
+        self.add("B1", scaled(bank_facts(), 1.0, "First Bank"), (6021, "National Commercial Banks"))
+        self.add("B2", scaled(made_up_facts(), 1.0, "Odd Bank"), (6021, "National Commercial Banks"))
+        self.add("B3", scaled(bank_facts(), 2.0, "Third Bank"), (6021, "National Commercial Banks"))
+        self.assertIn("left out B2 (its column is blank): a model of a bank needs", self.compare_and_print(["B1", "B2", "B3"]))
 
     def test_different_currencies_cannot_be_compared_as_they_are(self):
         base = made_up_facts()

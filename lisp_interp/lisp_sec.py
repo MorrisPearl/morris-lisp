@@ -70,6 +70,7 @@ ANNUAL_FORMS = {"10-K", "10-K/A", "10-KT", "10-KT/A", "20-F", "20-F/A", "40-F", 
 QUARTERLY_FORMS = {"10-Q", "10-Q/A"}
 YEAR_DAYS = (340, 390)        # how long a fiscal year can be, in days (52/53-week years, too)
 QUARTER_DAYS = (80, 100)      # and a quarter
+YEAR_TO_DATE_DAYS = (60, 290)   # and the part of a year, to date, that a quarterly report covers: one to three quarters
 
 
 # ---------------------------------------------------------------------------
@@ -477,7 +478,7 @@ def fiscal_quarters(facts):
     the quarters before it. (A company outside the US files only annual
     reports, and so has no quarters here.)"""
     years = fiscal_years(facts)
-    quarter_ends = {end: labels for end, (start, labels) in main_periods(facts, QUARTERLY_FORMS, (60, 290)).items()}
+    quarter_ends = {end: labels for end, (start, labels) in main_periods(facts, QUARTERLY_FORMS, YEAR_TO_DATE_DAYS).items()}
     quarters = []
     for year in years:
         ends = sorted(end for end in quarter_ends if year.year_start < end < year.end)
@@ -649,7 +650,27 @@ def check_period(period, who):
         raise LispError('%s: :period is "annual", "semiannual" or "quarterly", not %s' % (who, period))
 
 
+class NoPeriods(LispError):
+    """The SEC has no reports of a company for the kind of period asked for."""
+
+
+def why_no_periods(facts, period):
+    """Why no periods of this kind ("annual", "semiannual" or "quarterly") were found in a company's facts."""
+    has_annual_reports = bool(main_periods(facts, ANNUAL_FORMS, YEAR_DAYS))
+    has_quarterly_reports = bool(main_periods(facts, QUARTERLY_FORMS, YEAR_TO_DATE_DAYS))
+    if has_quarterly_reports and not has_annual_reports:
+        return ("the SEC has quarterly reports (10-Qs) from this company but no annual report (10-K) yet, and its fiscal "
+                "years and quarters are worked out from its annual reports")
+    if period == "annual":
+        return "the SEC has no annual reports with XBRL data for this company"
+    if not has_quarterly_reports:
+        return ("the SEC has no quarterly reports (10-Qs) for this company -- a company outside the US files only "
+                "annual reports")
+    return "the SEC's quarterly reports (10-Qs) for this company don't make a complete %s period" % period
+
+
 def chosen_periods(facts, options, who):
+    """The company's latest periods, newest first, as the options :period and :count say. Raises NoPeriods if there are none."""
     period = str(options.get("period", "annual"))
     check_period(period, who)
     find_periods, default_count = PERIOD_KINDS[period]
@@ -657,11 +678,8 @@ def chosen_periods(facts, options, who):
     count = options.get("count", default_count)
     if isinstance(count, bool) or not isinstance(count, int) or count < 1:
         raise LispError("%s: :count is a whole number of periods, 1 or more" % who)
-    if not periods and period != "annual":
-        raise LispError("%s: the SEC has no quarterly reports (10-Qs) for this company -- a company "
-                        "outside the US files only annual reports" % who)
     if not periods:
-        raise LispError("%s: the SEC has no annual reports with XBRL data for this company" % who)
+        raise NoPeriods("%s: %s" % (who, why_no_periods(facts, period)))
     return periods[:count]
 
 
