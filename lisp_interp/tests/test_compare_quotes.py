@@ -35,6 +35,7 @@ class QuotesTestCase(ValuationTestCase):
         self.quotes = {"ABC": quote(39.5, 300, 40.0, 1200, 39.8), "BIG": quote(89.0, 100, 90.0, 7000, 89.5)}
         self.fundamentals = {}                                                    # (what Schwab has of their earnings and debt)
         self.optionable = {"ABC": True, "BIG": False}
+        self.volumes = {}                                                         # symbol -> {day of December 2026: shares traded}
         patcher = mock.patch.object(lisp_schwab, "new_york_now", lambda: NOW)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -45,6 +46,12 @@ class QuotesTestCase(ValuationTestCase):
         if path.endswith("/instruments"):
             return {"instruments": [{"symbol": symbol, "fundamental": self.fundamentals[symbol]}
                                     for symbol in parameters["symbol"].split(",") if symbol in self.fundamentals]}
+        if path.endswith("/pricehistory"):
+            symbol = parameters["symbol"]
+            if symbol not in self.volumes:
+                return {}
+            return {"symbol": symbol, "candles": [{"datetime": milliseconds(1, day=day), "volume": volume}
+                                                  for day, volume in self.volumes[symbol].items()]}
         return {symbol: {"quote": self.quotes[symbol], "reference": {"optionable": self.optionable.get(symbol)}}
                 for symbol in parameters["symbols"].split(",") if symbol in self.quotes}
 
@@ -200,10 +207,39 @@ class TestWithoutQuotes(QuotesTestCase):
         with mock.patch.object(lisp_schwab, "api_get", side_effect=refused), \
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out:
             self.compare(["ABC", "BIG"])
-        self.assertIn("compare-companies: the sheet won't have the bids and asks, or whether options are "
-                      "listed: sign in to Schwab again", out.getvalue())
+        self.assertIn("compare-companies: the sheet won't have the bids and asks, whether options are "
+                      "listed, or the shares traded: sign in to Schwab again", out.getvalue())
         self.assertEqual(self.value("Share price", 1), 50.0)
         self.assertIn("Schwab didn't answer, so the sheet doesn't have the bids and asks", self.notes())
+
+
+class TestSharesTraded(QuotesTestCase):
+    """It is Monday, December 14, 2026: the last full business day is Friday the 11th, and ten of them go back to November 30."""
+
+    LAST_DAY = "Shares traded on 2026-12-11, the last full business day"
+    AVERAGE = "Average shares traded a day, last 10 business days"
+
+    def test_the_last_full_day_and_the_average_in_which_a_day_without_a_trade_counts(self):
+        self.volumes = {"ABC": {1: 700, 10: 200, 11: 100, 14: 5000},             # (today's 5,000 so far aren't counted)
+                        "BIG": {9: 3000}}                                         # (no trade on the 11th)
+        for market_open in (True, False):
+            self.market_open = market_open
+            for options in ("", ':basis "revenue"'):
+                self.compare(["ABC", "BIG"], options)
+                self.assertEqual(self.labels()[-3:], ["Listed options", self.LAST_DAY, self.AVERAGE])
+                self.assertEqual([self.value(self.LAST_DAY, column) for column in (1, 2)], [100, 0])
+                self.assertEqual([self.value(self.AVERAGE, column) for column in (1, 2)], [100, 300])
+                self.assertIn("A day without a trade counts as 0 in the average", self.notes())
+
+    def test_a_stock_schwab_has_no_history_of_has_empty_cells(self):
+        self.volumes = {"ABC": {11: 100}}
+        self.compare(["ABC", "BIG"])
+        row = next(row for row in self.tab() if row and row[0] and row[0][0] == self.LAST_DAY)
+        self.assertEqual((row[1][0], row[2]), (100, None))
+
+    def test_without_any_history_there_are_no_rows(self):
+        self.compare(["ABC", "BIG"])
+        self.assertNotIn(self.AVERAGE, self.labels())
 
 
 class TestWhichQuotesAreReal(unittest.TestCase):

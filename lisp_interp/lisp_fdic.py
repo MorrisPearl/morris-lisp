@@ -23,8 +23,8 @@ builtins put them in tables:
 A bank is its FDIC certificate number (Wells Fargo Bank is 3511), or a name
 that matches just one bank that's open now. The data is for each insured
 bank, not its holding company: Wells Fargo Bank, N.A., not Wells Fargo &
-Company. (fdic-loan-losses also takes a holding company's name, or a list of
-certificate numbers, and adds up its banks.)
+Company. (fdic-loan-losses and fdic-county-deposits also take a holding
+company's name or ticker, or a list of certificate numbers, and add up its banks.)
 
 The FDIC reports dollar amounts in thousands; these give them in dollars
 (or, for the statements, in millions). Ratios are percents, as the FDIC
@@ -42,7 +42,7 @@ import json
 import re
 import urllib.parse
 
-from lisp_core import LispDate, LispError, LispString, NIL, Pair, keyword_options, pairs_to_list
+from lisp_core import NETWORK, LispDate, LispError, LispString, NIL, Pair, keyword_options, pairs_to_list
 from lisp_data_common import credential, records_table
 from lisp_tables import column_vector, make_table_value
 import lisp_http
@@ -467,8 +467,8 @@ def banks_of_company(credentials_path, name, who):
 
 
 def banks_given(credentials_path, given, who):
-    """The banks a function was given: a certificate number, a list of them, or a name -- of a bank open now, or of
-    a holding company (all its banks). A list of (certificate number, name)."""
+    """The banks a function was given: a certificate number, a list of them, a ticker (of a holding company, all its banks,
+    or of a bank), or a name -- of a bank open now, or of a holding company. A list of (certificate number, name)."""
     if isinstance(given, Pair) or given is NIL:
         certs = [int(x) for x in pairs_to_list(given)]
         if not certs:
@@ -477,10 +477,26 @@ def banks_given(credentials_path, given, who):
     if isinstance(given, (int, float)) and not isinstance(given, bool) or str(given).strip().isdigit():
         cert = int(str(given).strip()) if not isinstance(given, (int, float)) else int(given)
         return [(cert, "certificate %d" % cert)]
-    found = banks_of_company(credentials_path, given, who)
-    if found:
-        return found
-    return [(bank_cert(credentials_path, given, who), str(given))]
+    text = str(given).strip()
+    import lisp_fdic_facts                        # (here, because it imports this module)
+    if not lisp_fdic_facts.looks_like_a_ticker(text):
+        return banks_named(credentials_path, text, who)
+    # A short word: a ticker ("KEY"), or a name ("Chase"). In capitals, one that isn't found as a ticker isn't looked up as part
+    # of a name: the FDIC's search would give a bank whose name only looks like it.
+    try:
+        group = lisp_fdic_facts.group_with_ticker(credentials_path, text, who)
+        if group is not None:
+            return [(cert, group.name) for cert in group.certs]
+        return banks_of_company(credentials_path, text, who) or lisp_fdic_facts.banks_of(credentials_path, text, who)[0]
+    except LispError as problem:
+        if text.isupper() or problem.kind == NETWORK:
+            raise
+        return banks_named(credentials_path, text, who)
+
+
+def banks_named(credentials_path, name, who):
+    """The banks of the holding company of this name, or else the bank open now with this name: [(certificate number, name)]."""
+    return banks_of_company(credentials_path, name, who) or [(bank_cert(credentials_path, name, who), name)]
 
 
 # ---------------------------------------------------------------------------
@@ -665,7 +681,7 @@ def fdic_loan_losses(credentials_path, bank):
     noncurrent (the share 90 days or more past due or not accruing interest), losses-last-year (net charge-offs in
     the last 12 months, over the loans a year before), losses-average-5-years, losses-worst-year (since 2001), and
     worst-year (the year it ended). bank is a certificate number, a list of them, the name of a bank open now, or the
-    name of a holding company ("KeyCorp"), whose banks are added up."""
+    name or ticker of a holding company ("KeyCorp" or "KEY"), whose banks are added up."""
     who = "fdic-loan-losses"
     book = loan_book(credentials_path, banks_given(credentials_path, bank, who), who)
     latest = book.latest
@@ -707,7 +723,7 @@ def fdic_county_deposits(credentials_path, bank, *options):
     """(fdic-county-deposits creds bank [:year y]) -- the counties where a bank has branches, from the FDIC's Summary
     of Deposits at June 30: a table of county (its 5-digit FIPS code), name, state, branches (how many), and deposits
     (dollars), most deposits first. bank is a certificate number, a list of them, the name of a bank open now, or the
-    name of a holding company, whose banks are added up. :year is the Summary of Deposits' year (the latest unless
+    name or ticker ("KEY") of a holding company, whose banks are added up. :year is the Summary of Deposits' year (the latest unless
     given). A bank books each account at one branch, so a head office's county can have far more than its neighbors
     deposit there."""
     who = "fdic-county-deposits"

@@ -84,6 +84,8 @@ def today():
 #   ("section", label)
 #   ("money", key, label, getter, styles)      an amount, in millions: getter(history, i) -> number
 #   ("absolute", key, label, getter, format)   a number that is not an amount to scale: shares, earnings per share
+#   ("fact", key, label, getter, format)       something else known of the company: getter(its CompanyColumn) -> a number or
+#                                              text, or None; if the format is "percent" it has a median
 #   ("ratio", key, label, formula)             worked out on the sheet: formula(cell, year) -> text, where cell(key) is
 #                                              the address of a row's cell in this column and year is 365 over the days
 # The row with key "basis-revenue" is what "revenue" means for the kind; "total-assets" is what "assets" means.
@@ -401,7 +403,9 @@ class CompanyColumn:
     def __init__(self, credentials_path, company, kind_wanted, period, who, source="auto"):
         data = model.company_data(credentials_path, company, source, who)
         facts = data.facts
-        self.fdic_certs = data.fdic_certs
+        self.fdic_certs = data.fdic_certs            # the banks' certificate numbers, if its numbers are from the FDIC
+        self.certificates = []          # its banks' certificate numbers, wherever its numbers are from (add_certificates)
+        self.shares_traded = None       # its stock's lisp_schwab.SharesTraded
         self.lending = None             # house prices where a bank lends (lisp_house_prices.LendingReport)
         self.economy = None             # jobs and unemployment there (lisp_local_economy.EconomyReport)
         self.delinquency = None         # mortgages late there (lisp_mortgage_delinquency.DelinquencyReport)
@@ -564,17 +568,17 @@ class CompanyColumn:
 # ---------------------------------------------------------------------------
 
 def lending_rows():
-    """The rows of house prices where banks lend: ("lending", key, label, what gives a bank's column its value (None if not known), number format)."""
+    """The rows of house prices where banks lend: ("fact", key, label, what gives a bank's column its value (None if not known), number format)."""
     def house(value_of):
         return lambda column: value_of(column.lending) if column.lending else None
 
     rows = [("section", "House prices where the banks lend")]
     for years in lisp_house_prices.BANK_YEARS:
-        rows.append(("lending", "house-prices-%dyr" % years, "Change in house prices over %d year%s" % (years, "s" if years > 1 else ""),
+        rows.append(("fact", "house-prices-%dyr" % years, "Change in house prices over %d year%s" % (years, "s" if years > 1 else ""),
                      house(lambda report, years=years: fraction(report.overall.changes.get(years))), "percent"))
-    rows.append(("lending", "house-price-forecast", "Zillow's forecast of the change over the next year",
+    rows.append(("fact", "house-price-forecast", "Zillow's forecast of the change over the next year",
                  house(lambda report: fraction(report.overall.forecast)), "percent"))
-    rows.append(("lending", "house-prices-weighted-by", "Weighted by", house(lambda report: report.source), "right"))
+    rows.append(("fact", "house-prices-weighted-by", "Weighted by", house(lambda report: report.source), "right"))
     return rows
 
 
@@ -586,11 +590,11 @@ def economy_rows():
     rows = [("section", "Jobs and unemployment where the banks lend")]
     for years in lisp_local_economy.YEARS:
         ending = "%d year%s" % (years, "s" if years > 1 else "")
-        rows.append(("lending", "job-growth-%dyr" % years, "Growth of jobs over " + ending, of(lambda c, years=years: c.jobs.get(years)), "percent"))
-        rows.append(("lending", "employment-growth-%dyr" % years, "Growth of employed residents over " + ending,
+        rows.append(("fact", "job-growth-%dyr" % years, "Growth of jobs over " + ending, of(lambda c, years=years: c.jobs.get(years)), "percent"))
+        rows.append(("fact", "employment-growth-%dyr" % years, "Growth of employed residents over " + ending,
                      of(lambda c, years=years: c.employment.get(years)), "percent"))
-    rows.append(("lending", "unemployment-rate", "Unemployment rate", of(lambda c: c.rate), "percent"))
-    rows.append(("lending", "unemployment-change", "Change in the unemployment rate over 1 year", of(lambda c: c.rate_change), "percent"))
+    rows.append(("fact", "unemployment-rate", "Unemployment rate", of(lambda c: c.rate), "percent"))
+    rows.append(("fact", "unemployment-change", "Change in the unemployment rate over 1 year", of(lambda c: c.rate_change), "percent"))
     return rows
 
 
@@ -600,13 +604,36 @@ def delinquency_rows():
         return lambda column: fraction(value_of(column.delinquency.overall)) if column.delinquency else None
 
     return [("section", "Mortgages late where the banks lend (all lenders' mortgages)"),
-            ("lending", "mortgages-30-days-late", "Mortgages 30-89 days late", of(lambda row: row.late_30), "percent"),
-            ("lending", "mortgages-90-days-late", "Mortgages 90+ days late", of(lambda row: row.late_90), "percent"),
-            ("lending", "mortgages-90-days-change", "Change in 90+ days late over 1 year", of(lambda row: row.change_90), "percent")]
+            ("fact", "mortgages-30-days-late", "Mortgages 30-89 days late", of(lambda row: row.late_30), "percent"),
+            ("fact", "mortgages-90-days-late", "Mortgages 90+ days late", of(lambda row: row.late_90), "percent"),
+            ("fact", "mortgages-90-days-change", "Change in 90+ days late over 1 year", of(lambda row: row.change_90), "percent")]
 
 
 def fraction(percent):
     return None if percent is None else percent / 100
+
+
+def stock_and_bank_rows(columns):
+    """The last rows: whether options are listed, the shares traded (if they are known of any of the companies), and the FDIC
+    certificate numbers of the banks (if any are)."""
+    rows = [("fact", "options", "Listed options",
+             lambda column: None if column.has_options is None else "yes" if column.has_options else "no", "right")]
+    traded = next((column.shares_traded for column in columns if column.shares_traded), None)
+    if traded:
+        rows.append(("fact", "shares-traded", "Shares traded on %s, the last full business day" % traded.day.isoformat(),
+                     lambda column: column.shares_traded and column.shares_traded.last, "count"))
+        rows.append(("fact", "average-shares-traded", "Average shares traded a day, last %d business days" % lisp_schwab.AVERAGE_VOLUME_DAYS,
+                     lambda column: column.shares_traded and column.shares_traded.average, "count"))
+    if any(column.certificates for column in columns):
+        rows.append(("fact", "fdic-certificate", "FDIC certificate number", lambda column: certificate_text(column.certificates), "right"))
+    return rows
+
+
+def certificate_text(certificates):
+    """A cell with certificate numbers: one as a number, several as text ("628, 21761"), or None if there are none."""
+    if not certificates:
+        return None
+    return certificates[0] if len(certificates) == 1 else ", ".join(str(number) for number in certificates)
 
 
 class LeftOut:
@@ -681,11 +708,11 @@ class Comparison:
 
     def layout_rows(self):
         """The rows of the tabs below the header and a blank line: a list of (the row, or None for a blank line); their
-        sheet row numbers are put in row_of. The last rows are the days in the period and whether options are listed."""
+        sheet row numbers are put in row_of. The last rows are the days in the period and stock_and_bank_rows."""
         self.implied_keys = []                       # the rows of what the target would be worth, in order
         position = self.header_count + 2
         result = []
-        for row in self.rows + [("days", "days"), ("options", "options")]:
+        for row in self.rows + [("days", "days")] + stock_and_bank_rows(self.columns):
             if row[0] in ("section", "days") and result:
                 result.append(None)
                 position += 1
@@ -790,11 +817,6 @@ class Comparison:
                 row[0] = ("Days in the period", ())
                 for j, column in self.placed_columns:
                     row[FIRST_COMPANY_COLUMN + j] = (float(column.days), ("data", "decimal"))
-            elif kind == "options":
-                row[0] = ("Listed options", ())
-                for j, column in self.placed_columns:
-                    if column.has_options is not None:
-                        row[FIRST_COMPANY_COLUMN + j] = ("yes" if column.has_options else "no", ("data", "right"))
             elif kind == "four-quarters-end":
                 row[0] = (line[2], ())
                 for j, column in self.placed_columns:
@@ -804,7 +826,7 @@ class Comparison:
                 for j, column in self.placed_columns:
                     letter = self.column_letter(j)
                     row[FIRST_COMPANY_COLUMN + j] = (line[3](self.cell_function(letter), None), (line[4],))
-            elif kind == "lending":
+            elif kind == "fact":
                 row[0] = (line[2], ())
                 for j, column in self.placed_columns:
                     value = line[3](column)
@@ -917,13 +939,7 @@ class Comparison:
                 row[0] = ("Days in the period", ())
                 for j, column in self.placed_columns:
                     row[FIRST_COMPANY_COLUMN + j] = ("=%s!%s%d" % (reported, self.column_letter(j), self.row_of["days"]), ("link", "decimal"))
-            elif kind == "options":
-                row[0] = ("Listed options", ())
-                for j, column in self.placed_columns:
-                    if column.has_options is not None:
-                        row[FIRST_COMPANY_COLUMN + j] = ("=%s!%s%d" % (reported, self.column_letter(j), self.row_of["options"]),
-                                                         ("link", "right"))
-            elif kind == "lending":
+            elif kind == "fact":
                 row[0] = (line[2], ())
                 for j, column in self.placed_columns:
                     if line[3](column) is not None:
@@ -1252,24 +1268,41 @@ def add_quotes_and_options(credentials_path, columns, who):
         quotes = lisp_schwab.live_quotes(credentials_path, [column.ticker for column in columns], who)
     except LispError as problem:
         reason = str(problem).removeprefix(who + ": ")
-        missing = "the bids and asks, or whether options are listed" if is_open else "whether options are listed"
+        missing = "whether options are listed, or the shares traded"
+        if is_open:
+            missing = "the bids and asks, " + missing
         print("%s: the sheet won't have %s: %s" % (who, missing, reason))
         return [("Schwab didn't answer, so the sheet doesn't have %s: %s" % (missing, reason), "wrap")]
     for column in columns:
         if column.ticker in quotes:
             column.has_options = quotes[column.ticker].optionable
+    notes = add_shares_traded(credentials_path, [column for column in columns if column.ticker in quotes], who)
     if not is_open:
-        return []
+        return notes
     for column in columns:
         column.quote = quotes.get(column.ticker)
     without = [column.ticker for column in columns if not column.has_ask]
     if len(without) == len(columns):
-        return [("The market was open, but Schwab had no bid and ask for any of the companies.", "wrap")]
+        return notes + [("The market was open, but Schwab had no bid and ask for any of the companies.", "wrap")]
     lines = [("Quotes: the best bid and ask when the sheet was made, from Schwab, and how many shares are wanted and offered at "
               "them. More shares than that cost more than the ask.", "wrap")]
     if without:
         lines.append(("Nobody was quoting %s (or Schwab doesn't know it)." % ", ".join(without), "wrap"))
-    return lines
+    return lines + notes
+
+
+def add_shares_traded(credentials_path, columns, who):
+    """Put in each stock's column how many shares traded lately (column.shares_traded), and give the lines for the Notes tab."""
+    missing = []
+    for column in columns:
+        try:
+            column.shares_traded = lisp_schwab.shares_traded(credentials_path, column.ticker, who)
+        except LispError as problem:
+            missing.append(("How many shares of %s traded isn't known: %s" % (column.ticker, reason_of(problem, column.ticker)), "wrap"))
+    if not any(column.shares_traded for column in columns):
+        return missing
+    return [("Shares traded: from Schwab's daily prices, to the last full business day. A day without a trade counts as 0 in the "
+             "average.", "wrap")] + missing
 
 
 def check_against_schwab(credentials_path, columns, who):
@@ -1428,12 +1461,24 @@ def add_estimates(credentials_path, columns, who):
     return lines
 
 
+def add_certificates(credentials_path, columns, who):
+    """Put in each bank's column its FDIC certificate numbers (column.certificates), if they are found."""
+    for column in columns:
+        if column.industry_kind != "bank":
+            continue
+        try:
+            column.certificates = sorted(lisp_house_prices.company_certs(credentials_path, column.name, column.ticker,
+                                                                         column.fdic_certs, who))
+        except LispError:
+            pass                                   # (its cell is empty, and add_house_prices's note says why)
+
+
 def add_house_prices(credentials_path, columns, who):
     """Give each bank's column the house prices where it lends (column.lending), and give the lines for the Notes tab."""
     banks = [column for column in columns if column.kind == "bank"]
     missing = []
     for column in banks:
-        column.lending, problem = lisp_house_prices.report_for_company(credentials_path, column.name, column.ticker, column.fdic_certs, who)
+        column.lending, problem = lisp_house_prices.report_for_company(credentials_path, column.name, column.ticker, column.certificates, who)
         if problem:
             missing.append((problem, "wrap"))
         column.economy, problem = lisp_local_economy.report_for_company(credentials_path, column.lending, column.ticker, who)
@@ -1493,7 +1538,8 @@ def compare_companies(credentials_path, companies, *options):
     the median is of its peers alone, and the valuation ends with what the company would be worth at their median
     multiples. (comparable-companies lists the candidates.)
     What the valuation rows take from the statements is of the last four quarters reported, whatever :period is. The last
-    row says whether options on the stock are listed (from Schwab). An amount in a filing that the company's own quarters contradict
+    rows say whether options on the stock are listed and how many shares trade in a day (from Schwab), and give a bank's
+    FDIC certificate number. An amount in a filing that the company's own quarters contradict
     isn't used, and a line printed says whose earnings disagree with Schwab's.
     Returns the spreadsheet's address. You need to be signed in to Google: (google-login creds)."""
     who = "compare-companies"
@@ -1551,6 +1597,7 @@ def compare_companies(credentials_path, companies, *options):
         if len(from_fdic) < len(columns):
             notes.append(("The others' numbers are their holding companies' statements to the SEC: to compare all the "
                           "banks on the same footing, their Call Reports, give :source \"fdic\".", "wrap"))
+    add_certificates(credentials_path, columns, who)
     notes += add_house_prices(credentials_path, columns, who)
     market_notes = add_quotes_and_options(credentials_path, columns, who)
     checks = check_against_schwab(credentials_path, columns, who)

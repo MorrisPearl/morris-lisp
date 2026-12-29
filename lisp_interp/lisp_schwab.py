@@ -702,7 +702,7 @@ def schwab_quote_details(credentials_path, symbols):
     as one, "ETF", ...), otc-tier (for a stock traded over the counter, its tier: "OTCQX U.S.", "OTCQB", "Pink Limited",
     "Expert Market", ..., or "unknown"; "" for one listed on an exchange), last (the price), last-trade (the day of the trade it is of),
     recent-price (1 if that is today or the trading day before, 0 if it is older, NaN if not known), bid and ask (NaN outside market hours, when Schwab's are placeholders), average-volume
-    (shares a day, over 10 days), shares (outstanding), payments-a-year and paid-a-year (the dividend or interest a
+    (shares a day, over the last 10 days that it traded), shares (outstanding), payments-a-year and paid-a-year (the dividend or interest a
     year, in dollars a share), ex-date and pay-date (of the latest payment declared, which may be still to come) and
     next-ex-date and next-pay-date (of the one after it): one who buys on or after an ex-date doesn't get that
     payment. A note listed on an exchange (a "baby bond") is one of Schwab's "PRF"s, and its description has its
@@ -845,6 +845,35 @@ def milliseconds(value, who, what):
     return int(datetime.datetime(day.year, day.month, day.day, tzinfo=datetime.timezone.utc).timestamp() * 1000)
 
 
+def candle_day(candle):
+    """The day of one of the candles of Schwab's price history, as a date."""
+    return datetime.datetime.fromtimestamp(candle["datetime"] / MILLISECONDS_PER_SECOND, tz=datetime.timezone.utc).date()
+
+
+AVERAGE_VOLUME_DAYS = 10                # the trading days that SharesTraded's average is over
+
+# How many shares of a stock traded on the last whole trading day (day, a date), and on average a day over the last
+# AVERAGE_VOLUME_DAYS.
+SharesTraded = collections.namedtuple("SharesTraded", "day last average")
+
+
+def shares_traded(credentials_path, symbol, who):
+    """The SharesTraded of a stock, from Schwab's price history, or None if Schwab has no history of it. The last whole trading
+    day is the one before today. A day without a trade isn't in Schwab's history, and counts as 0 shares here. (Schwab's own
+    average, avg10DaysVolume, is over the last 10 days that had trades, so it is too high for a stock that often has none.)"""
+    today = new_york_now().date()
+    days = [lisp_calendar.trading_days_after(today, -n) for n in range(1, AVERAGE_VOLUME_DAYS + 1)]       # (the latest first)
+    answer = api_get(credentials_path, "/marketdata/v1/pricehistory", who,
+                     {"symbol": market_data_symbol(symbol), "periodType": "month", "frequencyType": "daily", "frequency": 1,
+                      "startDate": milliseconds(days[-1].isoformat(), who, "the first day"),
+                      "endDate": milliseconds(today.isoformat(), who, "today")}) or {}
+    if "candles" not in answer:
+        return None
+    volume_on = {candle_day(candle): candle.get("volume") or 0 for candle in answer["candles"]}
+    volumes = [volume_on.get(day, 0) for day in days]
+    return SharesTraded(days[0], volumes[0], sum(volumes) / len(volumes))
+
+
 def schwab_price_history(credentials_path, symbol, *options):
     """(schwab-price-history creds symbol [:start-date d :end-date d
     :frequency f]) -- a stock's (or ETF's, or index's) prices: a table of
@@ -872,7 +901,7 @@ def schwab_price_history(credentials_path, symbol, *options):
         raise LispError("%s: Schwab has no prices for %s in those dates" % (who, symbol))
     rows = []
     for candle in candles:
-        day = datetime.datetime.fromtimestamp(candle["datetime"] / 1000, tz=datetime.timezone.utc).date()
+        day = candle_day(candle)
         rows.append((LispDate(day.year, day.month, day.day),) +
                     tuple(number(candle.get(k)) for k in ("open", "high", "low", "close", "volume")))
     return table_from_tuples(rows, ["date", "open", "high", "low", "close", "volume"])

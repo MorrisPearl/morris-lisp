@@ -776,7 +776,7 @@ else) and one for all loans, with the columns `type`, `loans` (in millions), `sh
 90 days or more past due or not accruing interest), `losses-last-year` (net charge-offs in the 12 months to the latest
 report, over the loans a year before), `losses-average-5-years`, `losses-worst-year` (since 2001), and `worst-year` (the
 date the worst 12 months ended). `bank` is a certificate number, a list of them, the name of a bank open now, or the name
-of a **holding company** ("KeyCorp", "JPMorgan Chase & Co."), whose banks are added up. The bank model's Credit Losses tab
+or ticker of a **holding company** ("KeyCorp", "KEY"), whose banks are added up. The bank model's Credit Losses tab
 ("Three-statement models") is made from the same numbers.
 
 ```lisp
@@ -787,15 +787,17 @@ of a **holding company** ("KeyCorp", "JPMorgan Chase & Co."), whose banks are ad
 #### `(fdic-county-deposits creds bank [:year y])`
 Where a bank's deposits are: the counties in which it has branches, from the FDIC's Summary of Deposits at June 30, as a
 table of `county` (the county's 5-digit FIPS code), `name`, `state`, `branches` (how many), and `deposits` (dollars), most
-deposits first. `bank` is a certificate number, a list of them, the name of a bank open now, or the name of a holding
-company, whose banks are added up. `:year` is the Summary of Deposits' year (the latest unless given).
+deposits first. `bank` is a certificate number, a list of them, the name of a bank open now, or the name or **ticker** of a
+holding company (`"KeyCorp"` or `"KEY"`), whose banks are added up. `:year` is the Summary of Deposits' year (the latest unless
+given). A ticker is one that `small-bank-screen` finds a bank for, so it may be of a small bank that doesn't file with the SEC; the first one
+in a session takes a few seconds. A short word in capitals that isn't a bank's ticker or whole name is an error.
 
 A bank books each account at one of its branches, so the county of its head office, or of the branch that holds large
 companies' accounts, can have far more than the people and businesses there deposit: JPMorgan Chase books over a third of
 its deposits in New York County.
 
 ```lisp
-(define chase (fdic-county-deposits creds "JPMorgan Chase & Co."))
+(define chase (fdic-county-deposits creds "JPMorgan Chase & Co."))          ; or "JPM"
 (display-table (table-head chase 10))
 (plot-county-map chase :title "JPMorgan Chase's deposits")        ; a map of them: see "Maps"
 ```
@@ -3090,7 +3092,7 @@ of `symbol`, `description`, `asset-type` (Schwab's: `"COE"` a common
 stock, `"PRF"` a preferred stock or a note listed as one, `"ETF"`, ...),
 `otc-tier` (see below),
 `last`, `last-trade` and `recent-price` (the price, and how old it is: see
-below), `bid` and `ask`, `average-volume` (shares a day, over 10 days;
+below), `bid` and `ask`, `average-volume` (shares a day, over the last 10 days that it traded;
 Schwab has 0 for many notes, whose daily volumes are in
 `schwab-price-history`), `shares` (outstanding), `payments-a-year` and
 `paid-a-year` (the dividend or interest a year, dollars a share), and
@@ -5859,10 +5861,17 @@ company above or below its peers, not whether it should.
 **The sheet.** With `:basis "none"` the `Comparison` tab has the numbers themselves, in blue. With a basis it has **formulas**
 -- each amount over the basis, such as `='As reported'!B9/'As reported'!B$8` -- and a second tab, `As reported`, has the
 numbers in millions (in blue) and the ratios; change a number there and the comparison follows. Either way the last column is the
-**median** of the companies: what is typical, in every row of percentages and ratios. The last two rows are the days in the period,
-which the ratios use to make a quarter's flows a year's, and **Listed options**: "yes" if options on the stock trade on an
-exchange, "no" if they don't (from Schwab, whether or not the market is open; empty if you aren't signed in, or Schwab doesn't
-know the stock). The `Notes` tab lists the companies, their
+**median** of the companies: what is typical, in every row of percentages and ratios. The last rows are:
+
+- the days in the period, which the ratios use to make a quarter's flows a year's;
+- **Listed options**: "yes" if options on the stock trade on an exchange, "no" if they don't;
+- **Shares traded** on the last full business day (the one before today, even in the evening), and the **average shares traded a
+  day** over the last 10 business days. A day without a trade counts as 0 in the average, which matters for a small bank's stock:
+  Schwab's own 10-day average (`average-volume` in `schwab-quote-details`) leaves those days out, and can be many times too high;
+- for banks, the **FDIC certificate number**, or several, separated by commas, if the company has more than one bank.
+
+The options and the shares traded are from Schwab, whether or not the market is open: empty for a stock it doesn't know, and, if you
+aren't signed in, the shares' rows aren't there. The `Notes` tab lists the companies, their
 industries and periods, where the share prices came from, and (with `:peers`) how the peers were chosen.
 
 **The rows.** The ordinary company's: revenue, cost of revenue, gross profit, research, selling, general and administrative,

@@ -393,6 +393,24 @@ class TestFdic(LispTestCase):
         self.run_lisp('(fdic-county-deposits creds 1234 :year 2019)')
         self.assertEqual(self.requests[-1][1]["filters"], "CERT:1234 AND YEAR:2019")
 
+    def test_deposits_by_county_of_a_ticker(self):
+        """KEY is a holding company's ticker, with two banks; the others are no bank's."""
+        import types
+        import lisp_fdic_facts
+        group = types.SimpleNamespace(ticker="KEY", name="KEYCORP", certs=[1234, 4321], foreign=False)
+        with mock.patch.object(lisp_fdic_facts, "bank_groups_with_tickers", lambda creds, who: [group]), \
+                mock.patch.object(lisp_fdic_facts.lisp_bank_screen, "schwab_quotes", lambda creds, tickers, who: {}):
+            for ticker in ("KEY", "key"):
+                self.run_lisp('(define d (fdic-county-deposits creds "%s"))' % ticker)
+                self.assertEqual([params["filters"] for dataset, params in self.requests if dataset == "sod" and "filters" in params][-2:],
+                                 ["CERT:1234 AND YEAR:2026", "CERT:4321 AND YEAR:2026"])
+                self.assertEqual(self.column("d", "deposits"), [2000000, 1800000])           # (both banks' added up)
+            # a short name in capitals that is no bank's ticker isn't taken for part of a name...
+            self.assertLispError('(fdic-county-deposits creds "TES")', "the FDIC has no bank open now for TES")
+            # ... but one that isn't may be, as it always could
+            self.run_lisp('(fdic-county-deposits creds "West")')                     # (First Test Bank West)
+            self.assertEqual(self.requests[-1][1]["filters"], "CERT:5678 AND YEAR:2026")
+
     def test_quarters_from_year_to_date_figures(self):
         self.run_lisp('(define f (fdic-financials creds 1234 :count 4))')
         self.assertShows('(table-column f "report-date")', "#(2024-03-31 2024-06-30 2024-09-30 2024-12-31)")

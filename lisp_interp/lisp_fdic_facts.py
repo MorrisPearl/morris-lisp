@@ -183,6 +183,18 @@ def bank_groups_with_tickers(credentials_path, who):
     return _groups_with_tickers[0]
 
 
+def looks_like_a_ticker(text):
+    return re.fullmatch(r"[A-Za-z]{1,5}([./][A-Za-z]{1,3})?", text) is not None
+
+
+def group_with_ticker(credentials_path, ticker, who):
+    """The bank screen's group (a holding company's banks, or a bank) whose stock has this ticker, or None."""
+    for group in bank_groups_with_tickers(credentials_path, who):
+        if group.ticker and group.ticker.upper() == ticker.upper():
+            return group
+    return None
+
+
 def is_certificate(value):
     return (isinstance(value, int) and not isinstance(value, bool)) or str(value).strip().isdigit()
 
@@ -199,12 +211,11 @@ def banks_of(credentials_path, company, who):
         name = holder or (reports[0]["NAME"] if reports else banks[0][1])
         return banks, str(name)
     text = str(company).strip()
-    if re.fullmatch(r"[A-Za-z]{1,5}([./][A-Za-z]{1,3})?", text):
-        groups = bank_groups_with_tickers(credentials_path, who)
-        for group in groups:
-            if group.ticker and group.ticker.upper() == text.upper():
-                return [(cert, "") for cert in group.certs], group.name
-        return banks_of_a_ticker(credentials_path, text, groups, who)
+    if looks_like_a_ticker(text):
+        group = group_with_ticker(credentials_path, text, who)
+        if group is not None:
+            return [(cert, "") for cert in group.certs], group.name
+        return banks_of_a_ticker(credentials_path, text, bank_groups_with_tickers(credentials_path, who), who)
     banks = lisp_fdic.banks_of_company(credentials_path, text, who)
     if banks:
         return banks, text
@@ -238,8 +249,8 @@ def banks_of_a_ticker(credentials_path, text, groups, who):
                                                 for field in ("NAME", "NAMEHCR"))]
     if len(named) == 1:
         return [(int(named[0]["CERT"]), text)], text
-    raise LispError("%s: the FDIC has no %s bank open now for %s -- give a certificate number (fdic-find-bank "
-                    "finds it)" % (who, "one" if named else "", text))
+    raise LispError("%s: the FDIC has no %sbank open now for %s -- give a certificate number (fdic-find-bank "
+                    "finds it)" % (who, "one " if named else "", text))
 
 
 def ticker_of_banks(credentials_path, certs, who):

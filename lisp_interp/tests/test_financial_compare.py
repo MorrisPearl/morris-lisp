@@ -60,6 +60,7 @@ class CompareTestCase(LispTestCase):
                         mock.patch.object(fm, "company_industry", lambda creds, company, who: self.companies[str(company)][1]),
                         mock.patch.object(lisp_cloud_database, "default_database", None),      # (until make_database)
                         mock.patch.object(lisp_fdic_facts, "fdic_company", self.fdic_company),
+                        mock.patch.object(lisp_house_prices, "company_certs", self.company_certs),
                         mock.patch.object(lisp_schwab, "market_is_open", lambda: self.market_open),
                         mock.patch.object(lisp_schwab, "api_get", self.schwab_answer),
                         mock.patch.object(fc, "today", lambda: datetime.date(2024, 6, 1)),
@@ -76,6 +77,13 @@ class CompareTestCase(LispTestCase):
         if str(company) not in self.fdic_banks:
             raise lisp_core.LispError("%s: the FDIC has no bank for %s" % (who, company))
         return self.fdic_banks[str(company)]
+
+    certificates = {}                            # ticker -> the certificate numbers of its banks, for those the fake FDIC has
+
+    def company_certs(self, credentials_path, name, ticker, certs, who):
+        if ticker not in self.certificates:
+            raise lisp_core.LispError("%s: the FDIC has no bank for %s" % (who, ticker))
+        return set(self.certificates[ticker])
 
     def schwab_answer(self, credentials_path, path, who, parameters):
         return {}                                # (Schwab knows none of the stocks)
@@ -288,6 +296,21 @@ class TestBanksAndInsurers(CompareTestCase):
         deposits = sheets.value("Comparison", self.row(cells, "Deposits"), 1)
         self.assertAlmostEqual(deposits, 1740 / sheets.value("As reported", self.row(tabs["As reported"], "Total assets"), 1))
         self.assertAlmostEqual(sheets.value("Comparison", self.row(cells, "Loans / deposits"), 2), 1200 / 1740)
+
+    def test_banks_have_their_certificate_numbers_in_the_last_row(self):
+        self.add("B1", scaled(bank_facts(), 1.0, "First Bank"), (6021, "National Commercial Banks"))
+        self.add("B2", scaled(bank_facts(), 4.0, "Second Bank"), (6022, "State Commercial Banks"))
+        self.add("B3", scaled(bank_facts(), 2.0, "Third Bank"), (6022, "State Commercial Banks"))
+        self.certificates = {"B1": {29170}, "B2": {21761, 628}}                      # (and none is found for B3)
+        for basis in ("none", "assets"):
+            self.compare(["B1", "B2", "B3"], ':basis "%s"' % basis)
+            _, tabs, sheets = self.worked()
+            cells = tabs["Comparison"]
+            row = self.row(cells, "FDIC certificate number")
+            self.assertEqual(row, len(cells) - 1)
+            self.assertEqual([sheets.value("Comparison", row, column) for column in (1, 2)], [29170, "628, 21761"])
+            self.assertIsNone(cells[row][3])
+            self.assertIsNone(cells[row][4])                                         # (no median)
 
     def test_banks_have_the_unrealized_gains_on_their_securities(self):
         self.add("B1", scaled(bank_facts(), 1.0, "First Bank"), (6021, "National Commercial Banks"))
