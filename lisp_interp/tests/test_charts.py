@@ -1,6 +1,7 @@
 """Charts and maps: plot-chart, plot-histogram, plot-panels, and plot-map.
 support.py says how to run them."""
 
+import warnings
 import zipfile
 
 from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
@@ -90,7 +91,7 @@ class TestPlotChart(LispTestCase):
         self.assertLispError('(plot-chart (list (list "a" #(1 2) #(1 2 3))))', "has 2 X values but 3 Y values")
         self.assertLispError('(plot-chart (list (list "a" #(1 1) #(1 2) :bars #t)))',
                              "can have only one Y value for each X")
-        self.assertLispError('(plot-chart (list (list "a" #(1) #(1) :symbol "hexagon")))', "there's no symbol")
+        self.assertLispError('(plot-chart (list (list "a" #(1) #(1) :symbol "heptagon")))', "there's no symbol")
         self.assertLispError('(plot-chart (list (list "a" #(1) #(1) :line "wavy")))', "there's no line style")
         self.assertLispError('(plot-chart (list (list "a" #(1) #(1) :size 3)))', ":size isn't an option")
         self.assertLispError('(plot-chart (list (list "a" #(1) #(1))) :bars "piled")', ':bars must be "grouped"')
@@ -589,6 +590,26 @@ class TestMaps(LispTestCase):
         self.assertAlmostEqual(self.lisp_maps.area_correction("circle"), 1.0)
         self.assertAlmostEqual(self.lisp_maps.area_correction("square"), math.pi / 4, places=2)
         self.assertEqual(self.lisp_maps.area_correction("plus"), 1.0)
+
+    def test_the_colors_and_shapes_of_many_lists(self):
+        maps = self.lisp_maps
+        count = len(maps.LIST_SYMBOLS)
+        chosen = [maps.list_color_and_symbol(number) for number in range(count * len(maps.LIST_COLORS))]
+        self.assertEqual(len(set(chosen)), len(chosen))                         # no two lists look the same
+        self.assertEqual(chosen[0], ("tab:blue", "circle"))
+        self.assertEqual(chosen[count], ("tab:orange", "circle"))               # a shape used again has a new color
+
+    @unittest.skipUnless(lisp_charts.MATPLOTLIB_AVAILABLE, "needs matplotlib")
+    def test_every_symbol_is_drawn_without_a_warning(self):
+        self.run_lisp('(define c (census-shapes "county"))'
+                      '(define d (make-table "GEOID" #("36003" "06001") "n" #(9 4)))')
+        for symbol in self.lisp_maps.SYMBOLS:
+            self.run_lisp('(plot-map c :data d :symbols "n" :symbol "%s")' % symbol)
+            fig = lisp_charts.Figure()
+            lisp_charts.FigureCanvasAgg(fig)
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", UserWarning)
+                lisp_charts.draw_chart_on_axes(fig, fig.add_subplot(111), self.specs[-1])
 
     def test_major_cities(self):
         fields = [("name", "C", 20), ("adm0_a3", "C", 3), ("pop_max", "N", 10), ("latitude", "N", 10),

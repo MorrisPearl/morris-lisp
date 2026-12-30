@@ -3176,7 +3176,7 @@ A series' line connects its points from left to right.
 
 | Option | Values |
 |---|---|
-| `:symbol` | a name: `"circle"`, `"square"`, `"triangle"`, `"diamond"`, `"down-triangle"`, `"plus"`, `"x"`, `"star"`, `"dot"`. `#t` means the next one in that order (the first series gets a circle, the second a square, ...). `#f` (the default) means none. |
+| `:symbol` | a name: `"circle"`, `"square"`, `"triangle"`, `"diamond"`, `"down-triangle"`, `"plus"`, `"x"`, `"star"`, `"thick-plus"`, `"thick-x"`, `"pentagon"`, `"left-triangle"`, `"right-triangle"`, `"four-point-star"`, `"hexagon"`, `"octagon"`, `"thin-diamond"`, `"dot"`. `#t` means the next one in that order, up to `"four-point-star"` (the first series gets a circle, the second a square, ...). `#f` (the default) means none. |
 | `:line` | `#t` (solid), `"solid"`, `"dashed"`, `"dotted"`, `"dash-dot"`, or `#f` (none) |
 | `:bars` | `#t` for bars from 0 to each Y: up and down, or across on a horizontal chart. A series with bars can have only one Y for each X. |
 | `:fill` | `#t` fills the area between the series and 0 (an area chart). A vector or list of values, one for each X, fills the band between the series and those values: a high–low range, or a confidence band around a fitted line. A point is left out where one of these values is missing. The fill is see-through, so what's behind it shows. |
@@ -3680,7 +3680,7 @@ up, and an amount of 0 or less has no symbol.
 
 | List option | What it does |
 |---|---|
-| `:color`, `:symbol` | The list's color and shape (`"circle"`, `"square"`, `"triangle"`, `"diamond"`, `"star"`, ...). By default each list gets the next of each. |
+| `:color`, `:symbol` | The list's color and shape (any of `plot-chart`'s symbols: `"circle"`, `"square"`, `"thick-plus"`, ...). By default each list gets the next of 12 colors and 12 shapes. After 12 lists the shapes start over with different colors, so no two of the first 144 lists look the same. |
 | `:key`, `:value` | The table's columns of county codes and of amounts, if they aren't the ones above |
 
 | Option | What it does |

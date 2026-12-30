@@ -36,10 +36,14 @@ try:
 except ImportError:
     pass        # (lisp_charts checks for matplotlib before anything is drawn)
 
-# The symbols a series can be drawn with, by name: matplotlib's marker codes.
+# The symbols a series can be drawn with, by name: matplotlib's marker codes. (A code of three numbers is a star: how
+# many points it has, 1 for a star, and how far it is turned.)
 SYMBOLS = {"circle": "o", "square": "s", "triangle": "^", "diamond": "D", "down-triangle": "v",
-           "plus": "+", "x": "x", "star": "*", "dot": "."}
-SYMBOL_ORDER = ["circle", "square", "triangle", "diamond", "down-triangle", "plus", "x", "star"]   # for :symbol #t
+           "plus": "+", "x": "x", "star": "*", "thick-plus": "P", "thick-x": "X", "pentagon": "p",
+           "left-triangle": "<", "right-triangle": ">", "four-point-star": (4, 1, 0), "hexagon": "h", "octagon": "8",
+           "thin-diamond": "d", "dot": "."}
+SYMBOL_ORDER = ["circle", "square", "triangle", "diamond", "down-triangle", "plus", "x", "star", "thick-plus", "thick-x",
+                "pentagon", "left-triangle", "right-triangle", "four-point-star"]                  # for :symbol #t
 LINE_STYLES = {"solid": "-", "dashed": "--", "dotted": ":", "dash-dot": "-."}
 LEGEND_PLACES = ["best", "upper right", "upper left", "lower left", "lower right", "right",
                  "center left", "center right", "lower center", "upper center", "center"]

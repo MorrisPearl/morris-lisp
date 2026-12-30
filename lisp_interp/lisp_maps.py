@@ -1226,9 +1226,12 @@ COUNTY_MAP_OPTIONS = ["area", "title", "amount-label", "symbol-size", "format", 
                       "symbol-color", "symbol", "data", "fill", "key"]
 LIST_OPTIONS = ["color", "symbol", "key", "value"]
 AREAS = ["us", "lower-48", "states"]
-# The lists' colors and shapes, in turn, unless they say otherwise
-LIST_COLORS = ["tab:blue", "tab:orange", "tab:green", "tab:red", "tab:purple", "tab:brown", "tab:pink", "tab:olive"]
-LIST_SYMBOLS = ["circle", "square", "triangle", "diamond", "down-triangle", "star", "plus", "x"]
+# The lists' colors and shapes, unless they say otherwise (see list_color_and_symbol). The shapes are solid ones, since a
+# "plus" or an "x" is only lines, which are hard to see on a map.
+LIST_COLORS = ["tab:blue", "tab:orange", "tab:green", "tab:red", "tab:purple", "tab:brown", "magenta", "tab:olive",
+               "black", "turquoise", "blue", "lime"]
+LIST_SYMBOLS = ["circle", "square", "triangle", "diamond", "down-triangle", "star", "thick-plus", "thick-x", "pentagon",
+                "left-triangle", "four-point-star", "right-triangle"]
 NOT_LOWER_48 = {"02", "15", "60", "66", "69", "72", "78"}   # Alaska, Hawaii, Puerto Rico, and the island areas
 # Counties that have since been replaced (Connecticut's, in 2022) aren't in the newest boundaries: they're looked for
 # in these years', the first that has them. (2021's has Connecticut's counties; 2014's also has a few in Alaska and
@@ -1237,6 +1240,14 @@ RETIRED_COUNTIES_YEARS = [2021, 2014]
 COUNTY_MAP_WIDTH = 11.0                                     # inches
 COUNTY_SYMBOL_SIZE = 40                                     # the largest symbol's width, in points
 COUNTY_STATISTIC_SIZE = 16                                  # smaller for :size-by, which has a symbol on every county
+
+
+def list_color_and_symbol(number):
+    """The color and shape of a map's list, by its number (from 0). The first lists each get the next color and the next
+    shape. Each time the shapes start over, the colors move along by one, so that a shape used again has a new color:
+    first a blue circle and an orange square, and the next time an orange circle and a green square."""
+    times_through = number // len(LIST_SYMBOLS)
+    return LIST_COLORS[(number + times_through) % len(LIST_COLORS)], LIST_SYMBOLS[number % len(LIST_SYMBOLS)]
 
 
 def county_list(entry, number, who):
@@ -1263,11 +1274,11 @@ def county_list(entry, number, who):
         if value is not None and value > 0:
             code = normalized_code(code, 5)
             amounts[code] = amounts.get(code, 0.0) + value
-    symbol = str(options.get("symbol") or LIST_SYMBOLS[number % len(LIST_SYMBOLS)])
+    default_color, default_symbol = list_color_and_symbol(number)
+    symbol = str(options.get("symbol") or default_symbol)
     if symbol not in SYMBOLS:
         raise LispError("%s: there's no symbol %r -- the symbols are %s" % (who, symbol, ", ".join(SYMBOLS)))
-    return {"name": name, "color": str(options.get("color") or LIST_COLORS[number % len(LIST_COLORS)]),
-            "symbol": symbol, "amounts": amounts}
+    return {"name": name, "color": str(options.get("color") or default_color), "symbol": symbol, "amounts": amounts}
 
 
 def county_names(option, lists, on_map, resolution, who):
@@ -1491,9 +1502,24 @@ def area_correction(symbol):
     different shapes compare truly."""
     return marker_area("circle") / (marker_area(symbol) or marker_area("circle"))
 
+
+SYMBOL_OPACITY = 0.6
+SYMBOL_EDGE_WIDTH = 0.5         # in points
+LINE_SYMBOL_WIDTH = 2.0         # in points
+LIST_KEY_SHARE = 0.5            # the width of a list's symbol in the legend, of the largest symbol's on the map
+LIST_KEY_ROOM = 1.5             # the room it gets there, of a circle's: a star with the same area is that much wider
 PLAIN_COLOR = "#eeeeee"         # a place, on a map that isn't colored by a value
 NO_DATA_COLOR = "#c8c8c8"       # a place with no value, on one that is
 BORDER_COLOR = "#333333"
+
+
+def symbol_style(color, symbol):
+    """How matplotlib's scatter draws a symbol: see-through, with a thin white edge -- or for a symbol that is only
+    lines, such as "plus", which has no inside to put an edge around, with lines thick enough to see."""
+    style = dict(marker=SYMBOLS[symbol], color=color, alpha=SYMBOL_OPACITY)
+    if matplotlib.markers.MarkerStyle(SYMBOLS[symbol]).is_filled():
+        return dict(style, edgecolors="white", linewidths=SYMBOL_EDGE_WIDTH)
+    return dict(style, linewidths=LINE_SYMBOL_WIDTH)
 
 
 def outline_path(rings):
@@ -1554,23 +1580,21 @@ def draw(fig, ax, spec):
         def area(value, symbol):                # in points squared: in proportion to the value
             return symbols["size"] ** 2 * value / symbols["largest"] * area_correction(symbol)
 
-        def style(color, symbol):
-            return dict(marker=SYMBOLS[symbol], color=color, alpha=0.6, edgecolors="white", linewidths=0.5)
         # the list with the largest total underneath, and in each list the largest first
         for layer in sorted(symbols["layers"], key=lambda one: -sum(p[2] for p in one["points"])):
             points = sorted(layer["points"], key=lambda p: -p[2])
             ax.scatter([p[0] for p in points], [p[1] for p in points], s=[area(p[2], layer["symbol"]) for p in points],
-                       zorder=3, **style(layer["color"], layer["symbol"]))
+                       zorder=3, **symbol_style(layer["color"], layer["symbol"]))
         for layer in symbols["layers"]:
             if layer["name"] is not None:
-                key_size = (symbols["size"] / 2) ** 2 * area_correction(layer["symbol"])
-                list_entries.append((ax.scatter([], [], s=key_size, **style(layer["color"], layer["symbol"])),
+                key_size = (symbols["size"] * LIST_KEY_SHARE) ** 2 * area_correction(layer["symbol"])
+                list_entries.append((ax.scatter([], [], s=key_size, **symbol_style(layer["color"], layer["symbol"])),
                                      layer["name"]))
         first = symbols["layers"][0]
         several = len(symbols["layers"]) > 1          # then the sizes are shown in gray circles
         for value in symbols["legend_values"]:
             color, symbol = ("gray", "circle") if several else (first["color"], first["symbol"])
-            key = ax.scatter([], [], s=area(value, symbol), **style(color, symbol))
+            key = ax.scatter([], [], s=area(value, symbol), **symbol_style(color, symbol))
             legend_entries.append((key, value_text(value, symbols)))
 
     left, right, bottom, top = spec["extent"]
@@ -1598,9 +1622,11 @@ def draw(fig, ax, spec):
                 ax.add_artist(sizes)
                 sizes.set_clip_on(False)        # (add_artist clips to the map, and tight_layout leaves clipped things out)
             ax.set_title("")
+            key_room = LIST_KEY_ROOM * symbols["size"] * LIST_KEY_SHARE / rcParams["font.size"]     # (in letter heights)
             ax.legend([drawn for drawn, _ in list_entries], [label for _, label in list_entries],
                       title=spec["title"] or None, loc="lower center", bbox_to_anchor=(0.5, 1.0),
-                      ncol=min(len(list_entries), 4), frameon=False, title_fontsize="large")
+                      ncol=min(len(list_entries), 4), frameon=False, title_fontsize="large",
+                      handleheight=max(0.7, key_room), handlelength=max(2.0, key_room))
     fig.tight_layout()
     fig.tight_layout()          # (again: the first only then knows the shape the map's equal aspect leaves it)
     # Names, the most important first, since a name that would cover an earlier one is left out
