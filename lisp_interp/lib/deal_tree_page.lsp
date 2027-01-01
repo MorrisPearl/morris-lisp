@@ -12,10 +12,18 @@
 ; what it asks for. "Calculate the sizes" shows what the tranches would be, and "Add the tranches to the deal" can be pressed once that
 ; has been done for the fields as they are: what is added is what was looked at.
 ;
+; What is clicked is in the deal, not in the notebook, which is saved without it. There are two ways to have the deal again when the cells
+; are run another day:
+;
+;   (deal-tree-page deal :file "demo.deal")       ; opens the deal in the file, if there is one, and saves each change there
+;
+; and the button "Show the code", which writes the Lisp code that makes the deal (see deal_code.lsp), to put in a cell.
+;
 ; What the page does to the deal, it does with the functions of deal_tree.lsp and deal_builder.lsp, as the window does. The page is an
 ; application (see application.lsp), and the tree is a picture whose parts are clicked (see svg.lsp).
 
 (require "deal_tree.lsp")
+(require "deal_code.lsp")
 (require "application.lsp")
 
 ; Sizes in the picture, in pixels
@@ -301,8 +309,29 @@ can't be divided) or bond (it can)."
                           (lambda () (display (format "{}\n" (deal-tree--open! deal (deal-tree-page--file app)))))
                           :yes "Yes, open it" :style "" :forget-when '(file)))))
 
+(define (deal-tree-page--show-code deal)
+  "Displays the code that makes the deal, and where it goes."
+  (display "; Put this in the cell that makes the deal, in place of what is there:\n")
+  (display (deal-code deal)))
+
 ; ---------------------------------------------------------------------------
-; 5. The page
+; 5. Keeping the deal in a file (:file)
+; ---------------------------------------------------------------------------
+
+(define (deal-tree-page--save-change app file)
+  "Saves the deal in the file that it is kept in. If it can't be, the page says so: the change is in the deal all the same."
+  (catch-error (widget-capture (application-messages app) (lambda () (save-deal (app-ref app 'deal) file)))
+    (message)
+    (app-say app (format "This change is not saved in {}: {}\n" file message))))
+
+(define (deal-tree-page--keep-in-file app file)
+  "Saves the deal in the file now, and after each change to it, in this page or anywhere else."
+  (let ((save (lambda () (deal-tree-page--save-change app file))))
+    (save)
+    (deal-add-view! (app-ref app 'deal) '(collateral tranches info index prices) save)))
+
+; ---------------------------------------------------------------------------
+; 6. The page
 ; ---------------------------------------------------------------------------
 
 (define (deal-tree-page--scrolling picture)
@@ -312,11 +341,14 @@ can't be divided) or bond (it can)."
     (widget-set! layout "max_height" deal-tree-page--most-height))
   picture)
 
-(define (deal-tree-page deal &key (forms (standard-split-forms)))
+(define (deal-tree-page deal &key (forms (standard-split-forms)) (file '()))
   "The deal drawn as a tree, in a notebook, to click a tranche and divide it, or change or take away its split: see the top of the file.
 :forms are the kinds of split to choose from, split-forms (see deal_builder.lsp). It is a widget: the value of a cell shows it. It
-shows the changes made to the deal elsewhere, in a cell or in another view of it."
-  (let* ((app (make-application))
+shows the changes made to the deal elsewhere, in a cell or in another view of it.
+:file is the name of a file to keep the deal in. If there is one, the deal becomes the one in it, and every change is saved there, so that
+running the notebook's cells another day gives the deal as it was left."
+  (let* ((opened (if (and (not (null? file)) (file-exists? file)) (deal-tree--open! deal file) #f))
+         (app (make-application))
          (changed (lambda ()                                    ; the deal has changed, so what was being done to it is put away
                     (app-set! app 'kind '())
                     (app-set! app 'chosen '())
@@ -335,6 +367,13 @@ shows the changes made to the deal elsewhere, in a cell or in another view of it
                   (app-text app '(deal chosen) (lambda () (deal-tree-page--prompt app forms)) :html #t)
                   (deal-tree-page--actions app forms)
                   (app-box app '(kind) (lambda () (deal-tree-page--split-form app forms)))
-                  (deal-tree-page--file-row app))))
+                  (if (null? file)
+                      (deal-tree-page--file-row app)
+                      (widget-html (format "The deal is kept in <b>{}</b>: each change is saved there." file)))
+                  (app-button app "Show the code" (lambda () (deal-tree-page--show-code deal))))))
       (deal-add-view! deal '(tranches) changed)
+      (unless (null? file)
+        (when opened
+          (app-say app (format "{}\n" opened)))
+        (deal-tree-page--keep-in-file app file))
       page)))

@@ -1596,6 +1596,44 @@ It does to the deal what the window does, and in the same way, but what comes up
 - **Save and open** with the box at the bottom, which takes the name of a file in the notebook's folder (or a path), and offers the files of deals that are there. `.deal`
   is added to a name that has no ending. **Save** asks before it writes over a file, and **Open** before it takes the place of the deal.
 
+**Saving the notebook does not save the deal.** A notebook is saved with the text of its cells, and what you build by clicking is in the deal, not in a cell: when the
+cells are run another day, or on another computer, `new-deal` makes the collateral again, and nothing is divided. There are two ways to have the whole deal again.
+
+*Keep it in a file.* With `:file`, the deal in the file is opened, if there is one, and every change to the deal, in the tree, in another view or in a cell, is saved
+in it at once:
+
+<!-- not run by the tests: it would leave a file -->
+```lisp
+(deal-tree-page deal :file "demo.deal")
+```
+
+The same cells then give the deal as it was left. Take the file with the notebook to another computer, in the same folder. What is in the file takes the place of what
+the cells above made, so when there is a file, a change to the `new-deal` in the cell does nothing: make the change with `(info deal)` or `(collateral deal)`, or delete the
+file to begin again. The box and the buttons to save and open are not shown, since the deal has its file.
+
+*Put its code in the notebook.* **Show the code** writes the Lisp code that makes the deal, to copy into the cell that makes it, in place of what is there. The notebook
+then has everything, and no file is needed, but the code is of the deal as it was when you pressed the button: press it again after a change. It is the string that
+`(deal-code deal)` returns, for any deal, however it was built (`lib/deal_code.lsp`):
+
+```lisp
+(define deal (new-deal "Demo 2026-1" :first-payment (date 2026 12 25) :collateral '((100000000.0 6.5 6.0 360))))
+(deal-sequential! deal "POOL" '(("A" 60000000.0) ("B" 40000000.0)))
+(deal-io-po! deal "A" "A-IO" "A-PO")
+(display (deal-code deal))
+```
+
+```text
+(define deal
+  (new-deal "Demo 2026-1"
+            :first-payment (date 2026 12 25)
+            :collateral '((100000000 6.5 6 360))))
+(deal-sequential! deal "POOL" '(("A" 60000000) ("B" 40000000)))
+(deal-io-po! deal "A" "A-IO" "A-PO")
+```
+
+The prices and the settings of the deal are in the code too. What can't be written as code is a comment that says so: a function that is a closure (see "Saving a deal, and
+loading it"), and a tranche's OAS, which needs the paths of rates to be run first.
+
 A tree that is too big for the page scrolls. Other views of the deal in the notebook, such as `(bonds deal)`, show what is done in the tree, and the tree shows what is
 done in them. `:forms` adds kinds of split of your own, as it does for `deal-tree`.
 

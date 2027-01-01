@@ -314,6 +314,10 @@
   deal-tree deal-tree--nodes deal-tree--nodes-below deal-tree--title-of-split deal-tree--asking deal-tree--sizes deal-tree--delete!
   deal-tree--save deal-tree--open!)
 
+; The Lisp code that makes a deal
+(lazy-load "deal_code.lsp"
+  deal-code)
+
 ; The same tree, in the notebook
 (lazy-load "deal_tree_page.lsp"
   deal-tree-page)

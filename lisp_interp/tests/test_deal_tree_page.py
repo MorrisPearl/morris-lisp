@@ -37,7 +37,7 @@ class DealTreePageTest(LispTestCase):
 
     def open_page(self, source="(deal-tree-page deal)"):
         self.page = self.run_lisp(source)
-        self.title, self.picture, self.prompt, actions, self.form, self.file_row = self.page.children[:6]
+        self.title, self.picture, self.prompt, actions, self.form, self.file_row, self.show_code = self.page.children[:7]
         self.kinds, self.for_divided = actions.children
 
     # -- doing what the user does ---------------------------------------------
@@ -259,6 +259,61 @@ class DealTreePageTest(LispTestCase):
         self.assertIn("There is no file nothing.deal", self.press(self.button("Open", open_file)))
         box.value = " "
         self.assertIn("Type the name of a file first.", self.press(self.button("Save", save)))
+
+    # -- having the deal again when the notebook's cells are run another day ---------------
+
+    def new_deal(self):
+        """Makes the deal as the first cell of the notebook does: the collateral alone."""
+        self.run_lisp("(define deal %s)" % psa_deal("demo", 100000000.0, 6.5, psa=150))
+
+    def test_a_deal_kept_in_a_file_is_there_again_when_the_cells_are_run_again(self):
+        self.open_page('(deal-tree-page deal :file "kept.deal")')
+        self.assertTrue(os.path.exists("kept.deal"))
+        self.assertIn("The deal is kept in <b>kept.deal</b>", self.file_row.value)
+        self.divide("POOL", "Sequential", Tranches="A 60000000\nB")
+        self.divide("A", "IO/PO")
+        self.new_deal()
+        self.open_page('(deal-tree-page deal :file "kept.deal")')
+        self.assertEqual(set(self.boxes()), {"POOL", "A", "B", "A-IO", "A-PO"})
+        self.click("A")                                                                         # and it goes on being saved
+        self.press(self.button("Take away the split", self.for_divided))
+        self.press(self.button("Yes, take it away", self.for_divided))
+        self.assertEqual(self.show('(deal-names (load-deal "kept.deal"))'), '("POOL" "A" "B")')
+
+    def test_changes_made_elsewhere_are_saved_too(self):
+        self.open_page('(deal-tree-page deal :file "kept.deal")')
+        self.run_lisp("""(deal-sequential! deal "POOL" (list (list "A" 60000000) (list "B" 40000000)))
+                         (deal-set-first-payment! deal (date 2026 12 25))
+                         (deal-set-closing-date! deal (date 2026 11 20))
+                         (deal-set-price! deal "A" 101.5)
+                         (define kept (load-deal "kept.deal"))""")
+        self.assertEqual(self.run_lisp('(node-price (get-node kept "A"))'), 101.5)
+        self.assertEqual(self.show("(deal-closing-date kept)"), self.show("(date 2026 11 20)"))
+
+    def test_a_file_that_is_not_a_deal_is_an_error_and_is_not_written_over(self):
+        with open("kept.deal", "w") as file:
+            file.write("something else")
+        with self.assertRaisesRegex(lisp_core.LispError, "kept.deal"):
+            self.run_lisp('(deal-tree-page deal :file "kept.deal")')
+        with open("kept.deal") as file:
+            self.assertEqual(file.read(), "something else")
+
+    def test_a_change_that_cannot_be_saved_is_said_and_is_in_the_deal(self):
+        os.mkdir("folder")
+        self.open_page('(deal-tree-page deal :file "folder/kept.deal")')
+        shutil.rmtree("folder")
+        printed = self.divide("POOL", "Sequential", Tranches="A 60000000\nB")
+        self.assertIn("This change is not saved in folder/kept.deal: ", printed)
+        self.assertEqual(set(self.boxes()), {"POOL", "A", "B"})
+
+    def test_the_code_that_is_shown_makes_the_deal(self):
+        self.divide("POOL", "Sequential", Tranches="A 60000000\nB")
+        code = self.press(self.show_code).split("\x1b")[0]          # (without what IPython prints to clear a line, outside a notebook)
+        self.assertTrue(code.startswith("; Put this in the cell that makes the deal"))
+        self.assertIn("""(deal-sequential! deal "POOL" '(("A" 60000000) ("B" 40000000)))""", code)
+        self.new_deal()
+        self.run_lisp(code)
+        self.assertEqual(self.show("(deal-names deal)"), '("POOL" "A" "B")')
 
     def test_the_name_suggested_for_a_file_is_one_a_file_can_have(self):
         self.run_lisp('(define other (new-deal "Demo: 2026/1" :first-payment (date 2026 12 25)))')
