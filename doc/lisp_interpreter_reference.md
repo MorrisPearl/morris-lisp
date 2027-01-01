@@ -7254,6 +7254,7 @@ The Python files:
 | `lisp_maps.py` | `census-shapes`, `plot-map`: the Census's boundaries of states, counties, tracts, ZIP code areas, ..., and maps of them with an equal-area projection |
 | `lisp_shapefiles.py` | `read-shapefile`: any shapefile as a table, its projection undone |
 | `lisp_map_layers.py` | `map-layer`, `clickable-map`, `clickable-map-set!`, `plot-map-layers`: maps of several layers, whose places can be clicked and have tooltips |
+| `lisp_map_classes.py` | `map-layer`'s `:categories` and `:classes`: a color for each kind of place, and the legend that lists them |
 | `lisp_map_zoom.py` | Zooming and panning a `clickable-map`: the script in the page, and the buttons |
 | `lisp_csv.py` | `load-csv`, `write-columns-csv` |
 | `lisp_sqlite.py` | `sqlite-open`, `sqlite-query`, `sqlite-write-table`, ... |

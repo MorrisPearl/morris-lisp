@@ -10,6 +10,7 @@ import zipfile
 from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
 
 import lisp_jupyter
+import lisp_map_classes
 import lisp_map_layers
 import lisp_map_zoom
 import lisp_maps
@@ -291,6 +292,78 @@ class TestLayers(LayerTestCase):
         sizes = self.spec('(list towns (map-layer wells :size "people" :symbol-size 10))')["layers"][1]["sizes"]
         self.assertEqual(sizes, [10, 0, 5])                                 # 4, 0 and 1: a quarter of the area is half as wide
 
+    def kinds_legend(self, source):
+        """(title, the words of each entry) of the legend beside the map."""
+        axes = self.draw(self.spec(source))
+        legend, = [one for one in axes.artists if type(one).__name__ == "Legend"]
+        return legend.get_title().get_text(), [text.get_text() for text in legend.get_texts()]
+
+    def test_a_color_for_each_category(self):
+        gray, no_data = lisp_map_classes.OTHER_COLOR, lisp_maps.NO_DATA_COLOR
+        self.define("shops", POINT, [([[(-75 + number / 10, 42)]], [name, number % 2])
+                                     for number, name in enumerate(["Tea", "Books", "Tea", "", "Cheese"])],
+                    fields=[("KIND", "C", 10), ("SIDE", "N", 5)])
+        layer, = self.spec('(map-layer shops :fill "KIND")')["layers"]                  # (words, so they are categories)
+        books, cheese, tea = lisp_map_classes.CATEGORY_COLORS[:3]                       # (in the order of the alphabet)
+        self.assertEqual(layer["colors"], [tea, books, tea, no_data, cheese])
+        self.assertEqual(self.kinds_legend('(map-layer shops :fill "KIND")'), ("KIND", ["Books", "Cheese", "Tea", "no data"]))
+        self.assertEqual(self.kinds_legend('(map-layer shops :fill "KIND" :label "shops" :fill-label "what")')[0], "shops: what")
+        # numbers are, if they are said to be
+        self.assertIsNone(self.spec('(map-layer shops :fill "SIDE")')["layers"][0]["kinds"])
+        self.assertEqual(self.kinds_legend('(map-layer shops :fill "SIDE" :categories #t)'), ("SIDE", ["0", "1"]))
+        # a list of them: in its order, with its colors and words; the rest are "other"
+        source = """(map-layer shops :fill "KIND" :categories '(("Tea" "red" "tea rooms") "Books"))"""
+        self.assertEqual(self.spec(source)["layers"][0]["colors"], ["red", "tab:blue", "red", no_data, gray])
+        self.assertEqual(self.kinds_legend(source)[1], ["tea rooms", "Books", "other", "no data"])
+        self.assertEqual(self.spec("""(map-layer shops :fill "KIND" :colors '("navy" "gold" "teal"))""")["layers"][0]["colors"][:2],
+                         ["teal", "navy"])
+        # two such layers share the legend, each with a heading
+        title, words = self.kinds_legend("""(list (map-layer towns :fill "NAME" :label "towns") (map-layer shops :fill "KIND"))""")
+        self.assertEqual((title, words), ("", ["towns: NAME", "Alba", "Bree & Co", "Cork", "KIND", "Books", "Cheese", "Tea", "no data"]))
+        # beside a color bar there is no room, so it goes under the map
+        axes = self.draw(self.spec('(list (map-layer towns :fill "people") (map-layer shops :fill "KIND"))'))
+        self.assertEqual([text.get_text() for text in axes.get_legend().get_texts()],
+                         ["KIND: Books", "KIND: Cheese", "KIND: Tea", "KIND: no data"])
+
+    def test_more_categories_than_colors(self):
+        most = len(lisp_map_classes.CATEGORY_COLORS)
+        values = [lisp_core.LispString("kind %02d" % number) for number in range(most + 5) for _ in range(1 if number < 5 else 2)]
+        found = lisp_map_classes.category_colors(values, {}, "K", "test")
+        self.assertEqual([words for words, _ in found["entries"]], ["kind %02d" % number for number in range(5, most + 5)] + ["other"])
+        self.assertEqual(found["colors"].count(lisp_map_classes.OTHER_COLOR), 5)        # (the rarest)
+
+    def test_classes(self):
+        def classes(values, **options):
+            options = {name.replace("_", "-"): value for name, value in options.items()}
+            found = lisp_map_classes.class_colors(values, dict({"colors": "viridis"}, **options), "K", "test")
+            order = {color: number for number, (_, color) in enumerate(found["entries"])}
+            return [order[color] for color in found["colors"]], [words for words, _ in found["entries"]]
+        numbers = [1.0, 2.0, 3.0, 4.0, 100.0, 200.0, 300.0, 400.0]
+        # as many places in each; and the limits are easy to read
+        self.assertEqual(classes(numbers, classes=4), ([0, 0, 1, 1, 2, 2, 3, 3], ["under 2.8", "2.8 to 52", "52 to 220", "220 or more"]))
+        self.assertEqual(classes([0.0, 10.0, 40.0, 60.0, 90.0, 100.0], classes=4, class_method="equal"),
+                         ([0, 0, 1, 2, 3, 3], ["under 25", "25 to 50", "50 to 75", "75 or more"]))
+        # limits of one's own: a number that is a limit is in the class above it; and one with no value is gray
+        self.assertEqual(classes([1, 10, 99, None, float("nan")], classes=lisp_core.list_to_pairs([10, 50]), format="${:,.0f}"),
+                         ([0, 1, 2, 3, 3], ["under $10", "$10 to $50", "$50 or more", "no data"]))
+        # fewer, when there aren't so many different numbers
+        self.assertEqual(classes([0.0] * 9 + [5.0] * 6 + [9.0], classes=4)[1], ["under 5", "5 or more"])
+        self.assertEqual(classes([7.0, 7.0], classes=3), ([0, 0], ["7"]))
+        self.assertEqual(classes([None, None], classes=3), ([0, 0], ["no data"]))
+        layer, = self.spec("""(map-layer towns :fill "people" :classes '(20) :colors (list "white" "navy"))""")["layers"]
+        self.assertEqual(layer["colors"], ["white", "navy", lisp_maps.NO_DATA_COLOR])
+        # as quantiles should, they put about as many in each, for any numbers
+        many = np.random.default_rng(1).lognormal(10, 2, 1000)
+        counts = np.bincount(classes(list(many), classes=5)[0])
+        self.assertTrue((abs(counts - 200) <= 10).all(), counts)
+
+    def test_a_layer_that_is_not_shown(self):
+        source = '(list (map-layer towns :fill "people" :label "towns" %s) (map-layer wells :label "wells" :fill "NAME")) :cities \'()'
+        both, one = self.spec(source % ""), self.spec(source % ":shown #f")
+        self.assertEqual(both["extent"], one["extent"])                     # (the map is fitted to it all the same)
+        self.assertEqual([len(self.draw(spec).figure.axes) for spec in (both, one)], [2, 1])            # (no color bar)
+        self.assertIn("towns: 3 places, 2 colored by people, not shown", lisp_map_layers.summary_text(one))
+
     def test_a_symbol_on_each_place(self):
         """As plot-map's symbols are: at the middle of each place, its area in proportion to the value."""
         layer, = self.spec('(map-layer towns :size "people" :symbol "square" :symbol-size 10)')["layers"]
@@ -412,6 +485,18 @@ class TestLayers(LayerTestCase):
         self.assertGreater(os.path.getsize(path), 1000)
 
     def test_mistakes(self):
+        for options, message in (
+                (':categories #t', "give the column with :fill"),
+                (':fill "people" :categories #t :classes 3', "give :categories or :classes, not both"),
+                (':fill "people" :classes 3 :log #t', ":log is for a color bar"),
+                (':fill "people" :classes 1', ":classes is how many, 2 or more, or a list of the limits"),
+                (":fill \"people\" :classes '(5 3)", "numbers from the smallest up"),
+                (':fill "people" :classes 3 :class-method "best"', ':class-method is "quantiles" or "equal"'),
+                (':fill "NAME" :classes 3', ":classes are of numbers, and NAME has none"),
+                (':fill "NAME" :colors (list "red")', ":colors has 1 colors, and 3 are needed"),
+                (':fill "NAME" :colors "rainbows"', "one of matplotlib's color maps"),
+                (":fill \"NAME\" :categories '((\"Alba\" \"no color\"))", "in :categories, no color isn't a color")):
+            self.assertLispError("(plot-map-layers (map-layer towns %s))" % options, message)
         self.assertLispError('(map-layer roads :symbol "star")', "symbols are for places or points, and this is a layer of lines")
         self.assertLispError('(map-layer wells :symbol-color "red")', "a layer of points has :color")
         self.assertLispError('(map-layer towns :symbol-color 5)', ":symbol-color is a color or a function of a row")
@@ -424,7 +509,7 @@ class TestLayers(LayerTestCase):
                 ('(map-layer towns :fill "peeple")', "no column named 'peeple'"),
                 ('(map-layer towns :tooltip "nmae")', "no column named 'nmae'"),
                 ('(map-layer towns :click "NAME")', 'map-layer: :click expected a function to call, not "NAME"'),
-                ('(map-layer towns :color "red" :fill "people")', "give :color (a color) or :fill (a column of numbers), not both"),
+                ('(map-layer towns :color "red" :fill "people")', "give :color (a color) or :fill (a column), not both"),
                 ("(map-layer towns :colour 5)", ":colour isn't an option"),
                 ("(map-layer wells :opacity 2)", ":opacity is from 0"),
                 ("(map-layer wells :symbol \"blob\")", "there's no symbol blob"),
@@ -690,6 +775,34 @@ class TestClickableMap(LayerTestCase):
             self.assertIn("'.%s'" % name if name != lisp_map_zoom.VIEW_CLASS else "'%s'" % name, script)
         for left_over in ("_CLASS", "_FUNCTION", "_PIXELS", "_TURN", "_ZOOM", "_DECIMALS", "_MILLISECONDS"):
             self.assertNotIn(left_over, script)
+
+    def test_checkboxes_turn_layers_on_and_off(self):
+        self.make("""(list (map-layer towns :label "towns" :click list) (map-layer roads)
+                           (map-layer wells :label "wells" :click list :shown #f)) :checkboxes #t""")
+        checkboxes, self.picture, _, _ = self.map.children
+        boxes = checkboxes.children
+        self.assertEqual([(box.description, box.value) for box in boxes], [("towns", True), ("wells", False)])  # (roads has no label)
+
+        def clickable():
+            return sorted({part.getAttribute("data-click").split(":")[0] for tag in ("path", "g", "circle") for part in self.parts(tag)
+                           if part.hasAttribute("data-click")})
+        self.assertEqual(clickable(), ["0"])
+        self.zoom(0, 0.2, 0.6)
+        before = self.svg()
+        boxes[1].value = True
+        boxes[0].value = False
+        self.assertEqual(clickable(), ["2"])
+        for name in ("data-view", "data-fit", "data-layers"):               # what is seen, and what was clicked, stay
+            self.assertEqual(self.svg().getAttribute(name), before.getAttribute(name))
+        self.zoom(0, 0, 1)
+        self.assertEqual(clickable(), ["2"])
+        # other layers: one that has the same label stays as the user left it
+        self.run_lisp('(clickable-map-set! the-map (list (map-layer towns :label "towns" :color "red" :click list) (map-layer wells :label "new" :click list)))')
+        self.assertEqual([(box.description, box.value) for box in checkboxes.children], [("towns", False), ("new", True)])
+        self.assertEqual(clickable(), ["1"])
+        checkboxes.children[0].value = True
+        self.assertEqual(clickable(), ["0", "1"])
+        self.assertLispError("(clickable-map towns :checkboxes #t)", "one for each layer that has a :label, and none has")
 
     def test_output_of_ones_own(self):
         self.run_lisp("(define out (widget-output))")

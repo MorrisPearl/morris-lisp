@@ -27,6 +27,7 @@ from lisp_tables import column_values, find_column, is_table, table_columns, tab
 from lisp_maps import (BORDER_COLOR, BORDER_WIDTH, NAME_FONT_SIZE, NO_DATA_COLOR, PLAIN_COLOR, Labels, area_correction, center_of, color_by_values,
                        color_scale, draw_cities, draw_color_bar, fitted_projection, has_insets, legend_values, map_cities, number_or_none,
                        outline_path, overlay_projection, projected_shapes, symbol_style, value_text, write_names)
+from lisp_map_classes import colors_by_kind, in_kinds
 from lisp_map_zoom import (BUTTONS_HEIGHT, BUTTONS_WIDTH, FRAME_CLASS, MAP_CLASS, VIEW_CLASS, WHOLE_MAP, WINDOW_CLASS, ZOOM_STYLE, ZOOMED_CLASS,
                            typed_view, view_text, zoom_buttons)
 from lisp_pictures import CHOSEN_CLASS, hidden_text_box, picture_widget, tooltip_text, without_time
@@ -38,6 +39,7 @@ try:
     import matplotlib
     import matplotlib.collections
     import matplotlib.colors
+    import matplotlib.legend
     import matplotlib.lines
     import matplotlib.patches
     import matplotlib.path
@@ -50,11 +52,11 @@ except ImportError:
 
 LAYER_OPTIONS = ["color", "fill", "fill-label", "colors", "log", "fill-min", "fill-max", "format", "edge-color", "edge-width",
                  "line-width", "symbol", "symbol-size", "symbol-color", "size", "size-max", "size-label", "size-format", "opacity", "names",
-                 "label", "click", "tooltip"]
+                 "label", "click", "tooltip", "categories", "classes", "class-method", "shown"]
 # Any of these puts a symbol on each place of a layer of areas
 SYMBOL_OPTIONS = ["symbol", "symbol-size", "symbol-color", "size"]
 MAP_OPTIONS = ["title", "width", "height", "legend", "cities", "area", "insets"]
-WIDGET_OPTIONS = MAP_OPTIONS + ["output"]
+WIDGET_OPTIONS = MAP_OPTIONS + ["output", "checkboxes"]
 
 # The colors of layers of lines or points that don't say (the layer's number picks one), dark enough to see over places
 LAYER_COLORS = ["tab:blue", "tab:red", "tab:green", "tab:purple", "tab:orange", "tab:brown"]
@@ -64,6 +66,8 @@ LINE_WIDTH = 1.0                # points
 SYMBOL_SIZE = 6.0               # points: the symbols' width
 LARGEST_SYMBOL_SIZE = 20.0      # points: the largest symbol's width, when :size makes them differ
 PLACE_SYMBOL_COLOR = "tab:red"  # a symbol on an area, unless :symbol-color says
+LAYOUT_TIMES = 4                # how often the map is fitted around its legends: each time it starts from the shape that the one
+                                # before left it, since the map's height follows from its width
 LEGEND_COLUMNS = 4              # how many entries are side by side in the legend
 LEAST_KEY_ROOM = 0.7            # of an entry in the legend, in letter heights: what matplotlib gives it
 KEY_SYMBOL_SIZE = 7.0           # points: a symbol in the legend
@@ -76,6 +80,7 @@ DOTS_PER_PIXEL = 2              # the map has more dots than the page has pixels
 STEPS_PER_PIXEL = 2             # the outlines over it are in half pixels: finer than that would only make the page slower
 LINE_REACH = 9                  # pixels: how wide a line is to the mouse, since a thin one is hard to point at
 POINT_REACH = 5                 # pixels: the least radius of a point to the mouse
+CHECKBOX_GAP = 20               # pixels: between two of the layers' checkboxes
 PAGE_MARGIN = 6                 # pixels: around the map, its title, and its legends
 CLIP_MARGIN = 20                # pixels: how far past the edge of the map an outline goes before it is cut off
 # What the mouse being on a place looks like, and the last one clicked: an outline, since a tint would change the color that stands
@@ -122,9 +127,10 @@ def map_layer(table, *options):
     """(map-layer table [options]) -- a layer for clickable-map or plot-map-layers: the places, lines, or points of a table with a
     shape column, such as read-shapefile's.
     How it looks: :color, a color, or a function of a row that returns one; or :fill, a column of numbers, with :colors, :log,
-    :fill-min, :fill-max, :format, and :fill-label as for plot-map; :edge-color and :edge-width of places; :line-width of lines;
-    :symbol, :symbol-size, and :size (a column) of points, or to put a symbol, of :symbol-color, on each place; :opacity; :names, a column to write on the map (#t for NAME);
-    :label, its name in the legend.
+    :fill-min, :fill-max, :format, and :fill-label as for plot-map; or :fill, a column of words, or :categories, for a color for each
+    value, or :classes, how many classes to put numbers in, with :class-method; :edge-color and :edge-width of places; :line-width of lines;
+    :symbol, :symbol-size, and :size (a column) of points, or to put a symbol, of :symbol-color, on each place; :opacity; :names, a column to
+    write on the map (#t for NAME); :label, its name in the legend and beside its checkbox; :shown, #f to leave it off the map.
     What the mouse does, on a clickable-map: :click, a function that is called with the row that was clicked; and :tooltip, a
     column to show when the mouse rests on a place, or a function of the row that returns the text."""
     who = "map-layer"
@@ -150,8 +156,11 @@ def map_layer(table, *options):
         check_function(options["tooltip"], "%s: :tooltip is a column's name or a function of a row:" % who)
     if "color" in options and not isinstance(options["color"], str):
         check_function(options["color"], "%s: :color is a color or a function of a row:" % who)
+    for name in ("categories", "classes"):
+        if name in options and "fill" not in options:
+            raise LispError("%s: :%s says how to color by a column: give the column with :fill" % (who, name))
     if "color" in options and "fill" in options:
-        raise LispError("%s: give :color (a color) or :fill (a column of numbers), not both" % who)
+        raise LispError("%s: give :color (a color) or :fill (a column), not both" % who)
     kind = kinds.pop() if kinds else "places"
     if kind == "lines" and any(name in options for name in SYMBOL_OPTIONS):
         raise LispError("%s: symbols are for places or points, and this is a layer of lines" % who)
@@ -246,23 +255,29 @@ def layer_spec(layer, number, project, who):
     on_map = projected_shapes(layer.shapes, project)
     drawn = [row for row, rings in enumerate(on_map) if rings]
     columns = table_columns(layer.table, who)
-    fill = None
+    fill = kinds = None                                     # colors along a scale, or for each kind: see lisp_map_classes.py
     if "fill" in options:
         column = str(options["fill"])
         values = column_values(find_column(columns, column, who))
-        fill = color_scale(options, column, column, [number_or_none(values[row]) for row in drawn], "viridis", None, who)
+        values = [values[row] for row in drawn]
+        if in_kinds(values, options):
+            kinds = colors_by_kind(values, options, column, who)
+        else:
+            fill = color_scale(options, column, column, [number_or_none(value) for value in values], "viridis", None, who)
     names = None
     if "names" in options and not is_off(options["names"]):
         column = "NAME" if options["names"] is True else str(options["names"])
         values = column_values(find_column(columns, column, who))
         names = [(row, cell_text(values[row])) for row in drawn if cell_text(values[row])]
-    over_another = number > 0 and fill is None
+    filled = fill is not None or kinds is not None
+    over_another = number > 0 and not filled
     scale = symbol_scale(layer, drawn, who)
     sizes = symbol_sizes(layer, drawn, scale)
     return {"layer": layer, "kind": layer.kind, "rows": drawn, "on_map": [on_map[row] for row in drawn],
-            "fill": fill, "colors": None if fill else layer_colors(layer, number, drawn, who),
-            "edge_color": str(options.get("edge-color", "white" if fill else BORDER_COLOR if over_another else "gray")),
-            "edge_width": float(options.get("edge-width", 0.3 if fill else BORDER_WIDTH if over_another else 0.5)),
+            "shown": not is_off(options.get("shown", True)), "fill": fill, "kinds": kinds,
+            "colors": None if fill else kinds["colors"] if kinds else layer_colors(layer, number, drawn, who),
+            "edge_color": str(options.get("edge-color", "white" if filled else BORDER_COLOR if over_another else "gray")),
+            "edge_width": float(options.get("edge-width", 0.3 if filled else BORDER_WIDTH if over_another else 0.5)),
             "line_width": float(options.get("line-width", LINE_WIDTH)),
             "symbol": str(options.get("symbol", "circle")),
             "sizes": sizes if layer.kind == "points" else None,
@@ -409,7 +424,7 @@ def symbol_color(one):
     """The color of a layer's symbols in the legend: its first one's."""
     if one["symbols"]:
         return one["symbols"][0][4]
-    return NO_DATA_COLOR if one["fill"] else next((color for color in one["colors"] if color is not None), "none")
+    return NO_DATA_COLOR if one["fill"] or one["kinds"] else next((color for color in one["colors"] if color is not None), "none")
 
 
 def same_scales(layers):
@@ -431,14 +446,49 @@ def size_keys(ax, layers):
             for value in scale["legend_values"]]
 
 
+def plain_title(text):
+    """A legend's title, in which matplotlib would take a $ for the start of mathematics."""
+    return text.replace("$", "\\$")
+
+
+def kinds_heading(one):
+    """What the legend calls the colors of a layer's kinds: "roads: type", or just "type" if the layer has no :label."""
+    return one["kinds"]["label"] if one["label"] is None else "%s: %s" % (one["label"], one["kinds"]["label"])
+
+
+def draw_kinds_legend(ax, layers):
+    """The legend of the layers that are colored by kind, beside the map, where a color bar would be. One layer's has a title, and
+    several layers' parts have a heading each."""
+    entries = []
+    for one in layers:
+        if len(layers) > 1:
+            entries.append((matplotlib.patches.Patch(facecolor="none", edgecolor="none"), kinds_heading(one)))
+        entries += [(kind_key(one, color), words) for words, color in one["kinds"]["entries"]]
+    legend = matplotlib.legend.Legend(ax, [key for key, _ in entries], [words for _, words in entries], loc="center left",
+                                      title=plain_title(kinds_heading(layers[0])) if len(layers) == 1 else None,
+                                      bbox_to_anchor=(1.01, 0.5), frameon=False, fontsize=rcParams["font.size"])
+    for text in legend.get_texts():
+        text.set_parse_math(False)
+    ax.add_artist(legend)
+    legend.set_clip_on(False)           # (add_artist clips to the map, and tight_layout leaves clipped things out)
+
+
 def draw_legend(ax, spec):
     """The legend, under the map: the layers that have a :label, and the sizes of the symbols of those that have a :size. If there
-    is nothing in it but one layer's sizes, what they are is its title; otherwise each size says it."""
-    entries = [(legend_key(one), one["label"]) for one in spec["layers"] if one["label"] is not None]
-    sized = same_scales(spec["layers"])
+    is nothing in it but one layer's sizes, what they are is its title; otherwise each size says it. What the colors of kinds mean
+    is beside the map, but if a color bar is there, it is here too."""
+    layers = [one for _, one in shown_layers(spec)]
+    entries = [(legend_key(one), one["label"]) for one in layers if one["label"] is not None and not one["kinds"]]
+    in_kind = [one for one in layers if one["kinds"]]
+    if in_kind and not any(one["fill"] for one in layers):
+        draw_kinds_legend(ax, in_kind)
+    else:
+        entries += [(kind_key(one, color), "%s: %s" % (kinds_heading(one), words))
+                    for one in in_kind for words, color in one["kinds"]["entries"]]
+    sized = same_scales(layers)
     title = None
     if len(sized) == 1 and not entries:
-        title = sized[0][0]["scale"]["label"].replace("$", "\\$")              # (not matplotlib's mathematics)
+        title = plain_title(sized[0][0]["scale"]["label"])
         entries = size_keys(ax, sized[0])
     else:
         for layers in sized:
@@ -456,12 +506,8 @@ def draw_legend(ax, spec):
         text.set_parse_math(False)
 
 
-def legend_key(one):
-    """A layer's entry in the legend: a patch of its color, a line, or its symbol -- of its first row's color."""
-    if one["symbols"]:
-        return matplotlib.lines.Line2D([], [], color=symbol_color(one), marker=SYMBOLS[one["symbol"]], markersize=KEY_SYMBOL_SIZE,
-                                       linestyle="none")
-    color = NO_DATA_COLOR if one["fill"] else next((color for color in one["colors"] if color is not None), "none")
+def kind_key(one, color):
+    """A color in the legend, as the layer's places, lines, or points have it."""
     if one["kind"] == "places":
         return matplotlib.patches.Patch(facecolor=color, edgecolor=one["edge_color"])
     if one["kind"] == "lines":
@@ -469,12 +515,25 @@ def legend_key(one):
     return matplotlib.lines.Line2D([], [], color=color, marker=SYMBOLS[one["symbol"]], markersize=KEY_SYMBOL_SIZE, linestyle="none")
 
 
+def legend_key(one):
+    """A layer's entry in the legend: a patch of its color, a line, or its symbol -- of its first row's color."""
+    if one["symbols"]:
+        return matplotlib.lines.Line2D([], [], color=symbol_color(one), marker=SYMBOLS[one["symbol"]], markersize=KEY_SYMBOL_SIZE,
+                                       linestyle="none")
+    return kind_key(one, symbol_color(one))
+
+
+def shown_layers(spec):
+    """(number, layer) of each layer that isn't turned off. The number is its place among them all, by which the page knows it."""
+    return [(number, one) for number, one in enumerate(spec["layers"]) if one["shown"]]
+
+
 def draw_layers(ax, spec):
-    """Draw the layers in order on ax, which is fitted to the spec's extent. Returns what matplotlib calls each one."""
+    """Draw the layers in order on ax, which is fitted to the spec's extent. Returns (layer, what matplotlib calls it) of each one."""
     ax.set_aspect("equal")
     ax.set_axis_off()
-    drawn = [add_layer(ax, one, number) for number, one in enumerate(spec["layers"])]
-    for number, one in enumerate(spec["layers"]):
+    drawn = [(one, add_layer(ax, one, number)) for number, one in shown_layers(spec)]
+    for number, one in shown_layers(spec):
         add_symbols(ax, one, number)
     left, right, bottom, top = spec["extent"]
     ax.set_xlim(left, right)
@@ -492,7 +551,7 @@ def draw_names(fig, ax, spec):
     labels = Labels(fig, ax)
     if spec["cities"]:
         draw_cities(labels, dict(spec["cities"], places=shown(spec["cities"]["places"])))
-    for one in reversed(spec["layers"]):                    # the layer on top has its names written first
+    for _, one in reversed(shown_layers(spec)):             # the layer on top has its names written first
         if one["names"]:
             write_layer_names(labels, one, shown(one["names"]))
 
@@ -500,14 +559,14 @@ def draw_names(fig, ax, spec):
 def draw(fig, ax, spec):
     """Draw a map-layers spec on ax: the layers, the title and the legends, and then the names."""
     ax.clear()
-    for one, drawn in zip(spec["layers"], draw_layers(ax, spec)):
+    for one, drawn in draw_layers(ax, spec):
         if one["fill"] and spec["legend"]:
             draw_color_bar(fig, ax, drawn, one["fill"])
     ax.set_title(spec["title"])
     if spec["legend"]:
         draw_legend(ax, spec)
-    fig.tight_layout()
-    fig.tight_layout()          # (again: the first only then knows the shape the map's equal aspect leaves it)
+    for _ in range(LAYOUT_TIMES):
+        fig.tight_layout()
     draw_names(fig, ax, spec)
 
 
@@ -531,6 +590,10 @@ def summary_text(spec):
             line = "  %s: %s" % (one["label"], line.strip())
         if one["fill"]:
             line += ", %d colored by %s" % (sum(1 for v in one["fill"]["values"] if v is not None), one["fill"]["column"])
+        if one["kinds"]:
+            line += ", colored by %s" % one["kinds"]["column"]
+        if not one["shown"]:
+            line += ", not shown"
         if one["symbols"] is not None:
             line += ", symbols on %d" % len(one["symbols"])
         if one["scale"]:
@@ -583,7 +646,7 @@ def mouse_attributes(one, number):
     if isinstance(options.get("tooltip"), str):
         column = str(options["tooltip"])
         # (the numbers that color the places, or size their symbols, are written as the legend writes them)
-        written = [scale["format"] for scale in (one["fill"], one["scale"]) if scale and scale["column"] == column and scale["format"]]
+        written = [scale["format"] for scale in (one["fill"], one["kinds"], one["scale"]) if scale and scale["column"] == column and scale["format"]]
         number_format = written[0] if written else None
         values = column_values(find_column(table_columns(one["layer"].table, "map-layer"), column, "map-layer"))
         tooltips = [cell_text(value, number_format) for value in values]
@@ -706,9 +769,9 @@ def map_svg(spec, whole, view=WHOLE_MAP, fit=1, layers=1):
     def to_page(points):
         return np.column_stack([left + (points[:, 0] - x0) / (x1 - x0) * width, top + (y1 - points[:, 1]) / (y1 - y0) * height])
     parts = []
-    for number, one in enumerate(spec["layers"]):
+    for number, one in shown_layers(spec):
         parts += layer_parts(one, number, to_page, frame)
-    for number, one in enumerate(spec["layers"]):           # (over all the places, as they are drawn)
+    for number, one in shown_layers(spec):                  # (over all the places, as they are drawn)
         parts += symbol_parts(one, number, to_page, frame)
 
     name = "morris-lisp-map-" + uuid.uuid4().hex            # (the image is shown twice, but is in the page once)
@@ -746,10 +809,13 @@ class ClickableMap:
         self.view = WHOLE_MAP
         self.fit = self.layers = 0                          # numbers that change when what the map is fitted to, or its layers, do
         self.picture = self.answer = self.output = None     # the widgets
+        self.checkboxes = None                              # the widget that has one for each layer, if it was asked for
 
     def show(self, layers, options, who):
         self.options = dict(self.options, **options)
         spec = build_layers_spec(layers, self.options, who)
+        if self.checkboxes is not None:
+            self.make_checkboxes(spec, who)
         whole = WholeMap(spec)
         self.layers += 1
         if self.whole is None or whole.extent != self.whole.extent:         # a map of somewhere else: all of it
@@ -757,6 +823,28 @@ class ClickableMap:
             self.view = WHOLE_MAP
         self.spec, self.whole = spec, whole
         spec["extent"] = whole.view_extent(self.view)
+
+    def make_checkboxes(self, spec, who):
+        """A checkbox for each layer that has a :label. One that was there before, by its label, stays as the user left it."""
+        import ipywidgets as widgets
+        before = {box.description: box.value for box in self.checkboxes.children}
+        boxes = []
+        for number, one in enumerate(spec["layers"]):
+            if one["label"] is None:
+                continue
+            one["shown"] = before.get(one["label"], one["shown"])
+            box = widgets.Checkbox(value=one["shown"], description=one["label"], indent=False, layout=widgets.Layout(width="auto"))
+            box.observe(lambda change, number=number: self.switch(number, change["new"]), names="value")
+            boxes.append(box)
+        if not boxes:
+            raise LispError("%s: :checkboxes has one for each layer that has a :label, and none has" % who)
+        self.checkboxes.children = boxes
+
+    def switch(self, number, shown):
+        """Turns a layer on or off. What the map is fitted to, and the part of it that is seen, stay as they are."""
+        self.spec["layers"][number]["shown"] = shown
+        self.whole = WholeMap(dict(self.spec, extent=self.whole.extent))
+        self.picture.children[0].value = self.svg()
 
     def svg(self):
         return map_svg(self.spec, self.whole, self.view, self.fit, self.layers)
@@ -807,22 +895,28 @@ class ClickableMap:
 
 
 def clickable_map(layers, *options):
-    """(clickable-map layers [:title t :width w :height h :legend #f :cities n :area places :output out]) -- a widget: a map of the
+    """(clickable-map layers [:title t :width w :height h :legend #f :cities n :area places :insets #f :checkboxes #t :output out])
+    -- a widget: a map of the
     layers, which map-layer makes, the first at the bottom. Clicking a place of a layer that has :click calls that function with
     the place's row; what it displays, and the widget or text it returns, are shown under the map until the next click. The map is
     fitted to the first layer, or to the places of :area: "all" the layers, a table or layer, or a list
-    of them. The buttons beside it zoom, as a pinch does, and dragging moves it."""
+    of them. The buttons beside it zoom, as a pinch does, and dragging moves it. :checkboxes #t puts one
+    over the map for each layer that has a :label, to turn it on and off."""
     who = "clickable-map"
     widgets = _ipywidgets(who)
     options = keyword_options(options, WIDGET_OPTIONS, who)
     output = output_widget(options.pop("output", NIL), who)
     shown = ClickableMap({})
+    if not is_off(options.pop("checkboxes", False)):
+        shown.checkboxes = widgets.HBox(layout=widgets.Layout(flex_flow="row wrap", grid_gap="0 %dpx" % CHECKBOX_GAP))
     shown.show(layers, options, who)
     shown.picture = picture_widget(shown.svg(), shown.clicked, shown.tooltip)
     shown.picture.children += (hidden_text_box(widgets, VIEW_CLASS, shown.moved),)
     shown.answer = widgets.VBox()
     shown.output = output or widgets.Output()
-    box = widgets.VBox(children=[shown.picture, shown.answer] + ([] if output else [shown.output]))
+    over_map = [shown.checkboxes] if shown.checkboxes else []
+    under_map = [shown.answer] if output else [shown.answer, shown.output]
+    box = widgets.VBox(children=over_map + [shown.picture] + under_map)
     box._clickable_map = shown
     return box
 

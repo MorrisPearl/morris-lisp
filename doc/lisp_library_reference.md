@@ -3807,7 +3807,7 @@ and gray for "no data", are shown below it. Returns `'()`.
 
 ### Maps of your own layers, and maps to click
 
-(In `lisp_shapefiles.py` and `lisp_map_layers.py`.) Most maps that cities, states, and federal agencies publish are
+(In `lisp_shapefiles.py`, `lisp_map_layers.py`, and `lisp_map_classes.py`.) Most maps that cities, states, and federal agencies publish are
 *shapefiles*. `read-shapefile` makes a table of any of them, and `map-layer` makes a layer of a map from any table with a
 `shape` column: `read-shapefile`'s, `census-shapes`', `world-shapes`', or `world-lines`'. `clickable-map` draws the layers in a
 notebook, and calls a function of yours when you click a place:
@@ -3867,6 +3867,49 @@ find the data in the row, too:
 (define with-income (table-join counties income "GEOID" 'left))       ; 'left keeps the places that have no data
 (clickable-map (map-layer with-income :fill "income" :format "${:,.0f}" :tooltip "income"))
 ```
+
+**A color for each kind of place, or for classes of a number.** `:fill` draws a color bar for a column of numbers. For anything else
+the legend, beside the map, lists what each color means:
+
+- **Categories.** A column of words has a color for each of them: the bank that leads in a county, say. `:categories #t` does the same
+  for numbers that are really names, such as districts. There are 18 colors; if there are more categories than that, the commonest have
+  them, and the rest are gray, "other". To choose which are colored, in what order, and how, give a list: each is a value,
+  `(value color)`, or `(value color "words for the legend")`.
+- **Classes.** `:classes 5` puts numbers in five classes, with as many places in each (quantiles), or with `:class-method "equal"`,
+  equally wide ones. The limits are rounded so that they can be read. To choose them, give a list of the limits between the classes:
+  `'(50000 75000 100000)` makes four. A number that is just a limit is in the class above it.
+
+Classes show differences that a color bar hides when a few places have far more than the rest. But with quantiles, two places with
+different colors may have nearly the same number: look at the limits in the legend.
+
+<!-- not run by the tests: it goes with the map above -->
+```lisp
+(clickable-map (map-layer with-income :fill "income" :classes 5 :colors "YlGnBu" :format "${:,.0f}" :tooltip "income"))
+```
+
+**Turning layers on and off.** `:checkboxes #t` puts a checkbox over a clickable map for each layer that has a `:label`. A layer with
+`:shown #f` is off to begin with. The same part of the map stays in view, zoomed or not. A layer that is turned off is out of the
+mouse's way, and out of the legend, so the map may grow into the room that its legend or color bar had.
+
+**Streets.** They are a layer of lines, from a shapefile like any other, so they can be clicked and have tooltips, and are as sharp
+as the rest at any zoom. The Census publishes every street of each county, in a file named for the year and the county's `GEOID` (New
+York County, which is Manhattan, is 36061). `MTFCC` says what kind of road each is:
+
+<!-- not run by the tests: it needs the Census's files -->
+```lisp
+(define streets (read-shapefile "https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_36061_roads.zip"))
+(define tracts (table-where (census-shapes "tract" :state "NY") "COUNTYFP" "061"))
+
+(clickable-map
+  (list (map-layer tracts :label "tracts" :tooltip "NAME")
+        (map-layer streets :label "streets" :tooltip "FULLNAME" :line-width 0.5
+                   :fill "MTFCC" :fill-label "kind"
+                   :categories '(("S1100" "crimson" "highways") ("S1200" "darkorange" "main roads") ("S1400" "gray" "streets"))))
+  :checkboxes #t)
+```
+
+A big county has 50,000 streets or more. Such a map takes a few seconds to draw, and about half a second after each zoom. For a whole
+state, the Census has a file of only the highways and main roads: `TIGER2025/PRISECROADS/tl_2025_36_prisecroads.zip` (36 is New York).
 
 **Changing the map.** `(clickable-map-set! map layers)` draws other layers in the same widget, so a menu, or a slider beside the map,
 can color it by something else. In an application (see "An application of your own" in the
@@ -3943,7 +3986,11 @@ not have: use `table-join` and `:fill` then.
 | `:click` | A function that is called with the row of the place that was clicked (on a `clickable-map`) |
 | `:tooltip` | A column to show when the mouse rests on a place, or a function of its row that returns the text |
 | `:color` | A color (`"steelblue"`, `"#b58863"`), `"none"`, or a function of a row that returns one (`'()` for none). By default the first layer's places are light gray, and those of a layer over it are outlines. |
-| `:fill` | A column of numbers to color by, with a color bar. `:colors`, `:log`, `:fill-min`, `:fill-max`, `:fill-label`, and `:format` are as for `plot-map`. |
+| `:fill` | A column to color by: numbers, with a color bar, or words, with a color for each. `:colors`, `:log`, `:fill-min`, `:fill-max`, `:fill-label`, and `:format` are as for `plot-map`. |
+| `:categories` | `#t` for a color for each value of `:fill`, though they are numbers; or a list of those to color: a value, `(value color)`, or `(value color words)` |
+| `:classes` | How many classes to put the numbers of `:fill` in, each with a color; or a list of the limits between them |
+| `:class-method` | How `:classes` finds the limits: `"quantiles"` (as many places in each), or `"equal"` (as wide) |
+| `:colors` | With categories or classes, also a list of colors, `'("navy" "gold")` |
 | `:edge-color`, `:edge-width` | The places' outlines, the width in points |
 | `:line-width` | The lines' width, in points (1) |
 | `:symbol`, `:symbol-size` | The symbols' shape (`"circle"`, `"triangle"`, `"star"`, ... as for `plot-chart`), and its width in points (6) |
@@ -3953,7 +4000,8 @@ not have: use `table-join` and `:fill` then.
 | `:symbol-color` | The color of the symbols on places (red), or a function of a row that returns one (`'()` for no symbol) |
 | `:opacity` | From 0, which can't be seen, to 1, which is solid |
 | `:names` | `#t` to write each one's `NAME` on the map, or another column. A name that would cover another is left out. |
-| `:label` | The layer's name, for the legend |
+| `:label` | The layer's name, for the legend and its checkbox |
+| `:shown` | `#f` to leave the layer off the map, until its checkbox is checked. The map is fitted to it all the same. |
 
 A layer with neither `:click` nor `:tooltip` isn't in the way of those under it.
 
@@ -3984,15 +4032,17 @@ A widget with the map: the value of a cell shows it. `layers` is a list of layer
 | `:area` | What to fit the map to, instead of the first layer: `"all"` the layers, or a table of places, a layer, or a list of them, which needn't be on the map |
 | `:cities` | `#t` or how many: name the major cities, as `plot-map` does. Zoomed in, that many are named in the part that is seen. |
 | `:insets` | `#f` draws Alaska, Hawaii, and Puerto Rico at the scale of the rest, and where they are on the earth |
+| `:checkboxes` | `#t` for a checkbox over the map for each layer that has a `:label`, which turns it on and off |
 | `:output` | An Output widget for what the clicks display, instead of under the map |
 
 #### `(clickable-map-set! map layers [options])`
 Draws other layers in a widget that `clickable-map` made. Its options stay as they were, but for those given here. What is under the
-map stays, and so does the zoom, unless the new map is fitted to other places.
+map stays, and so does the zoom, unless the new map is fitted to other places. With `:checkboxes`, a layer whose `:label` was there
+before stays on or off, as you left it.
 
 #### `(plot-map-layers layers [options])`
 The same map as an ordinary chart, which can't be clicked: inline in a notebook, or a summary at the console. The options are
-`clickable-map`'s, without `:output`.
+`clickable-map`'s, without `:output` and `:checkboxes`.
 
 ### Population and economic statistics on maps
 
