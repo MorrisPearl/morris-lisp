@@ -5681,10 +5681,11 @@ too, from any cell:
 | `(app-text app names f [:html #t])` | a line of text, the string `(f)` returns, which follows the values in `names` |
 | `(app-rows app name row-of)` | a column with a row for each item of a list: `(row-of item)` makes it, once for each item, so what is typed in a row stays there as others come and go |
 | `(app-show-when app names shown? widget)` | the widget, shown only while `(shown?)` is true |
+| `(app-box app names make)` | a column with the widgets that `(make)` returns, a list, which are made again when a value in `names` changes. Use it when what is shown depends on a value, such as a form for the kind of thing chosen |
 | `(app-picture app names draw on-click)` | a picture that follows the values in `names`, whose parts can be clicked (see below) |
-| `(app-button app "label" f [:style "primary"] [:clear #f])` | a button. What `f` displays takes the place of the messages that are there, or goes after them with `:clear #f` |
+| `(app-button app "label" f [:style "primary"] [:clear #f])` | a button. What `f` displays, or an error's message, takes the place of the messages that are there, or goes after them with `:clear #f`. With `:output out` it goes in the Output widget `out` instead |
 | `(app-remove-button app name item [:label "x"])` | the small button of a row, which takes its item out of the list |
-| `(app-confirm-button app "label" question f [:yes "Yes"] [:no "No"] [:forget-when names])` | a button that asks the question (a string, or a function that returns one) before it calls `f`. Put in `:forget-when` the name of what the question is about, such as the thing chosen: when it changes, the question is put away |
+| `(app-confirm-button app "label" question f [:yes "Yes"] [:no "No"] [:forget-when names])` | a button that asks the question (a string, or a function that returns one, or `#f` when there is no need to ask) before it calls `f`. Put in `:forget-when` the name of what the question is about, such as the thing chosen: when it changes, the question is put away |
 | `(app-page app w1 w2 ...)` | the page: the widgets, one above the other, and the place for messages under them. `(app-of page "who")` is the application of a page |
 
 `(app-say app "text")` adds to the messages. An error in a button, or in something that follows a value, is shown there as its message
@@ -5693,7 +5694,8 @@ alone. While you are writing an application, `(make-application :tracebacks #t)`
 The interpreter does one thing at a time: while a button's function runs, the page shows what it changes, but a click waits until
 it has finished. Kernel > Interrupt stops it.
 
-`filter-builder` (`lib/filter_builder.lsp`) is an application made this way, and so is the chess board of `examples/chess_board.lsp`.
+`filter-builder` (`lib/filter_builder.lsp`) is an application made this way, and so are the chess board of `examples/chess_board.lsp` and
+the tree of a deal (`lib/deal_tree_page.lsp`).
 
 #### Pictures to click
 `lib/svg.lsp` draws pictures, a part at a time, and its functions load themselves when called. `svg-picture` puts the parts together,
@@ -5718,7 +5720,8 @@ part that has a name, its `:click`:
 | `(svg-box x y width height [:fill "white"] [:border "black"] [:border-width 1] [:corner 0] [:text ""] [:text-size 14] [:text-color "black"])` | a box whose top left corner is at `x`, `y`, with the text in the middle; `:corner` is the radius of rounded corners |
 | `(svg-circle x y radius ...)` | a circle whose middle is at `x`, `y`, with the same options as a box, except `:corner` |
 | `(svg-line x1 y1 x2 y2 [:color c] [:width 1])` | a line |
-| `(svg-text x y text [:size 14] [:color c] [:align "left"])` | a line of text: `y` is its middle, and `x` is its `"left"` end, its `"middle"`, or its `"right"` end |
+| `(svg-group parts)` | nothing of its own: it makes one part of a list of them, so that a click anywhere on it is a click on it |
+| `(svg-text x y text [:size 14] [:color c] [:align "left"] [:bold #t] [:italic #t])` | a line of text: `y` is its middle, and `x` is its `"left"` end, its `"middle"`, or its `"right"` end |
 
 Places and sizes are in pixels from the top left corner, and `y` goes down. Every part can have `:click "name"`, and
 `:tooltip "text"`, which is shown when the mouse rests on it.

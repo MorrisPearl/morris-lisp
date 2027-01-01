@@ -15,6 +15,8 @@
 ; before it. A color is a name ("steelblue") or a code ("#b58863"); "currentColor", which lines and text have unless you say
 ; otherwise, is the color of the text around the picture, so they can be seen in a dark notebook too.
 ;
+; svg-group makes one part of several, so that a click anywhere on it is a click on it.
+;
 ; :click gives a part a name, and clicking it then calls the function that clickable-picture was given, with that name. :tooltip
 ; is shown when the mouse rests on the part.
 ;
@@ -48,6 +50,10 @@ returns, or a list of parts."
   "The text of the parts, a list whose items are parts or lists of them."
   (string-join (map (lambda (part) (if (string? part) part (svg--together part))) parts) ""))
 
+(define (svg-group parts &key click tooltip)
+  "One part made of several, a list of them."
+  (svg--part (svg--together parts) click tooltip))
+
 (define (svg-box x y width height &key (fill "white") (border "black") (border-width 1) (corner 0) (text "") (text-size 14)
                  (text-color "black") click tooltip)
   "A box, whose top left corner is at x, y, with the text, if there is one, in the middle. :corner rounds its corners: it is their
@@ -72,16 +78,19 @@ radius."
   (svg--part (format "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>" x1 y1 x2 y2 color width)
              click tooltip))
 
-(define (svg-text x y text &key (size 14) (color "currentColor") (align "left") click tooltip)
+(define (svg-text x y text &key (size 14) (color "currentColor") (align "left") (bold #f) (italic #f) click tooltip)
   "A line of text. y is its middle, and x its left end, its middle or its right end, as :align says: \"left\", \"middle\" or \"right\"."
   (let ((anchor (assoc align '(("left" . "start") ("middle" . "middle") ("right" . "end")))))
     (unless anchor
       (error (format "svg-text: :align is \"left\", \"middle\" or \"right\", not {}" align)))
-    (svg--part (svg--text x y text size color (cdr anchor)) click tooltip)))
+    (svg--part (svg--text x y text size color (cdr anchor) (string-append (if bold "font-weight=\"bold\" " "")
+                                                                          (if italic "font-style=\"italic\" " "")))
+               click tooltip)))
 
-(define (svg--text x y text size color anchor)
-  "A line of text whose middle is at the height y, as SVG; anchor is what of it is at x, as SVG says it."
+(define (svg--text x y text size color anchor &optional (style ""))
+  "A line of text whose middle is at the height y, as SVG; anchor is what of it is at x, as SVG says it, and style is attributes that
+make it bold or italic."
   (if (equal? text "")
       ""
-      (format "<text x=\"{}\" y=\"{}\" font-size=\"{}\" fill=\"{}\" text-anchor=\"{}\" dominant-baseline=\"central\" {}>{}</text>"
-              x y size color anchor svg--font (svg--escape text))))
+      (format "<text x=\"{}\" y=\"{}\" font-size=\"{}\" fill=\"{}\" text-anchor=\"{}\" dominant-baseline=\"central\" {}{}>{}</text>"
+              x y size color anchor style svg--font (svg--escape text))))

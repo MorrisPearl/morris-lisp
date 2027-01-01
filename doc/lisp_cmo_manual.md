@@ -62,6 +62,7 @@ The **baseball manual**, [lisp_baseball_manual.md](lisp_baseball_manual.md), cov
 - [The deal object, and its views in a notebook](#the-deal-object-and-its-views-in-a-notebook)
 - [Building a deal by clicking](#building-a-deal-by-clicking)
 - [Building a deal on its tree](#building-a-deal-on-its-tree)
+  - [The tree in the notebook](#the-tree-in-the-notebook)
 - [An example program](#an-example-program)
 
 ## A deal in a few lines
@@ -1576,6 +1577,32 @@ divided by a split of the form's kind). The window draws a field of each kind: `
 ```lisp
 (deal-tree deal :forms (append (standard-split-forms) (list halves)))      ; halves: the form of "Building a deal by clicking"
 ```
+
+### The tree in the notebook
+
+`deal-tree-page` (`lib/deal_tree_page.lsp`) is the same tree on the notebook's page, and does not need PyQt6. The value of a cell shows it:
+
+```lisp
+(define deal (new-deal "Demo 2026-1" :first-payment (date 2026 12 25) :collateral '((100000000.0 6.5 6.0 360))))
+(deal-tree-page deal)
+```
+
+It does to the deal what the window does, and in the same way, but what comes up in the window as a menu or a pop-up is under the tree:
+
+- **Click a tranche**, and its border is thick, and under the tree are buttons: a kind of split each, if it is not divided, or **Change the split** and **Take away
+  the split** (which asks first), if it is.
+- **Choose a kind of split**, and its fields are shown, filled in to begin with. **Calculate the sizes** shows what the tranches would be, or what is wrong, and then
+  **Add the tranches to the deal** can be pressed, until a field is changed.
+- **Save and open** with the box at the bottom, which takes the name of a file in the notebook's folder (or a path), and offers the files of deals that are there. `.deal`
+  is added to a name that has no ending. **Save** asks before it writes over a file, and **Open** before it takes the place of the deal.
+
+A tree that is too big for the page scrolls. Other views of the deal in the notebook, such as `(bonds deal)`, show what is done in the tree, and the tree shows what is
+done in them. `:forms` adds kinds of split of your own, as it does for `deal-tree`.
+
+To keep the tree in sight while you work in other cells, right-click it in JupyterLab and choose **Create New View for Cell Output**: it gets a tab of its own, which can
+be dragged beside the notebook and clicked there.
+
+Use `deal-tree`, the window, to build a deal from a Lisp file without a notebook, or to have the tree in a window on another screen.
 
 ## An example program
 

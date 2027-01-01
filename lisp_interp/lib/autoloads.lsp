@@ -109,11 +109,11 @@
 
 ; Pictures of boxes, lines, circles and text, whose parts can be clicked (see "Pictures to click" in lisp_interpreter_reference.md)
 (lazy-load "svg.lsp"
-  svg-picture svg-box svg-line svg-circle svg-text)
+  svg-picture svg-group svg-box svg-line svg-circle svg-text)
 
 ; What a program with a form of its own needs (see "An application of your own" in lisp_interpreter_reference.md)
 (lazy-load "application.lsp"
-  make-application app-ref app-set! app-add! app-remove! app-watch! app-say app-field app-widget app-text app-show-when app-picture app-rows
+  make-application app-ref app-set! app-add! app-remove! app-watch! app-say app-field app-widget app-text app-show-when app-box app-picture app-rows
   app-button app-remove-button app-confirm-button app-page app-of)
 
 ; A form in a notebook for making a function that chooses rows of a table, one clause at a time
@@ -297,7 +297,7 @@
   split-form? standard-split-forms deal-gui--apply! deal-gui--button
   deal-gui--delete! deal-gui-delete-row deal-gui-delete-row-set!
   deal-gui--form-for deal-gui--offer-to-change! deal-gui--offer-to-divide! deal-gui--put-away!
-  deal-gui--show-delete! deal-gui--delete-question deal-gui-app deal-gui-app-set! deal-builder--form-children-text deal-builder--form-decimal-to-percent deal-builder--show-plan-effect split-form-describe
+  deal-gui--show-delete! deal-builder--delete-question deal-gui-app deal-gui-app-set! deal-builder--form-children-text deal-builder--form-decimal-to-percent deal-builder--show-plan-effect split-form-describe
   split-form-describe-set! split-form-label deal-builder--without-traceback deal-builder--average-lives-of deal-builder--form-lives
   deal-builder--form-lives-text bonds deal-gui-flows deal-gui-flows-set! deal-gui--show-flows! deal-gui--table deal-builder--show-node-flows
   deal-gui--type-number deal-gui--typed! deal-gui--update-prices! deal-builder--priced-column-texts deal-builder--balance-charts split-form-inputs deal-builder--plan-effect deal-builder--plan-effect-heading)
@@ -313,6 +313,10 @@
 (lazy-load "deal_tree.lsp"
   deal-tree deal-tree--nodes deal-tree--nodes-below deal-tree--title-of-split deal-tree--asking deal-tree--sizes deal-tree--delete!
   deal-tree--save deal-tree--open!)
+
+; The same tree, in the notebook
+(lazy-load "deal_tree_page.lsp"
+  deal-tree-page)
 
 ; Views of a deal in a notebook: its collateral, and its dates and pricing speed (see lisp_cmo_manual.md)
 (lazy-load "deal_views.lsp"

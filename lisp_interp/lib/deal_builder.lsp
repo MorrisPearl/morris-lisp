@@ -587,12 +587,11 @@ below the chosen one would be is shown."
   (let ((said (split-form-apply! (split-form-named (deal-gui-forms gui) title) (deal-gui-deal gui) (node-name (deal-gui--parent gui)) answers)))
     (deal-gui--say gui (format "{} Click a tranche to divide it, or to change its split.\n" said))))
 
-(define (deal-gui--delete-question gui)
-  "What the button that takes away the split asks: it says what would go."
-  (let* ((parent (deal-gui--parent gui))
-         (below (cdr (deal--tree-names (deal-gui-deal gui) (node-name parent)))))
+(define (deal-builder--delete-question deal name)
+  "What is asked before the split of the node called name is taken away: it says what would go."
+  (let ((below (cdr (deal--tree-names deal name))))
     (format "Take away the split of {}, and {}, {}? That cannot be undone."
-            (node-name parent)
+            name
             (if (= (length below) 1) "the tranche under it" (format "the {} tranches under it" (length below)))
             (string-join below ", "))))
 
@@ -632,7 +631,7 @@ of it can make at the same time."
                                                      (lambda (title answers) (deal-builder--without-traceback (lambda () (deal-gui--apply! gui title answers))))))))
          (chosen (app-set! app 'chosen '()))
          (delete-row (app-confirm-button app "Take away this split, and all under it"
-                                         (lambda () (deal-gui--delete-question gui))
+                                         (lambda () (deal-builder--delete-question deal (node-name (deal-gui--parent gui))))
                                          (lambda () (deal-gui--delete! gui))
                                          :yes "Yes, take them away" :no "No, keep them" :forget-when '(chosen))))
     (deal-gui-grid-set! gui grid)

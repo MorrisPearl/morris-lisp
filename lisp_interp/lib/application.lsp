@@ -83,17 +83,17 @@ numbers or strings are the same item, and one of them goes.)"
     (when (member name (car watcher))
       (app--run app (cdr watcher)))))
 
-(define (app--run app action)
-  "Calls (action). An error is shown as its message alone, or, if the application has :tracebacks, is left for the notebook to
-show with the calls that led to it."
+(define (app--run app action &optional (output (application-messages app)))
+  "Calls (action). An error is shown in output as its message alone, or, if the application has :tracebacks, is left for the notebook
+to show with the calls that led to it."
   (if (application-tracebacks app)
       (action)
       (catch-error (action) (message)
-        (app-say app (format "{}\n" message)))))
+        (app-say app (format "{}\n" message) output))))
 
-(define (app-say app text)
-  "Shows the text in the application's place for messages, after what is there."
-  (widget-capture (application-messages app) (lambda () (display text))))
+(define (app-say app text &optional (output (application-messages app)))
+  "Shows the text in the application's place for messages (or in output, an Output widget), after what is there."
+  (widget-capture output (lambda () (display text))))
 
 ; ---------------------------------------------------------------------------
 ; 2. Parts of the form that hold a value, or follow one
@@ -122,6 +122,13 @@ show with the calls that led to it."
   "Shows the widget only while (shown?) is true, which is asked again when one of the values in names changes. Returns the widget."
   (app-watch! app names (lambda () (widget-visible widget (if (shown?) #t #f))))
   widget)
+
+(define (app-box app names make)
+  "A place on the page for widgets that are made again when one of the values in names changes: (make) returns them, a list, which is
+empty for nothing. Use app-show-when instead for a widget that only comes and goes, since what is typed in it is kept."
+  (let ((box (widget-column)))
+    (app-watch! app names (lambda () (widget-set! box "children" (make))))
+    box))
 
 (define (app-picture app names draw on-click)
   "A picture, the SVG text that (draw) returns (see svg.lsp), which is drawn again when one of the values in names changes.
@@ -153,12 +160,12 @@ called once for each item, when the item is added, so what the user has typed in
 ; ---------------------------------------------------------------------------
 
 (define (app-button app label action &key (style "") (output (application-messages app)) (clear #t))
-  "A button as wide as its label that calls (action). What the action displays goes in the application's place for messages (or in
-:output), in place of what was there, or after it with :clear #f. :style is as widget-button's :button-style."
+  "A button as wide as its label that calls (action). What the action displays, or an error's message, goes in the application's place
+for messages (or in :output), in place of what was there, or after it with :clear #f. :style is as widget-button's :button-style."
   (let ((button (widget-button label
                                (lambda ()
                                  (when clear (widget-clear output))
-                                 (app--run app action))
+                                 (app--run app action output))
                                :output output :button-style style)))
     (widget-natural-size button)))
 
@@ -169,10 +176,10 @@ called once for each item, when the item is added, so what the user has typed in
     button))
 
 (define (app-confirm-button app label question action &key (yes "Yes") (no "No") (style "danger") forget-when)
-  "A button for something that can't be undone. Pressing it shows the question (a string, or a function that returns one) and two
-more buttons: :yes, which calls (action), and :no, which doesn't. :forget-when is a list of names of values: when one of them
-changes, a question that was not answered is put away. Name what the question is about, such as the thing chosen, so that Yes
-can't be pressed for another."
+  "A button for something that can't be undone. Pressing it shows the question (a string, or a function that returns one, or #f if
+there is nothing to ask this time, and (action) is then called) and two more buttons: :yes, which calls (action), and :no, which
+doesn't. :forget-when is a list of names of values: when one of them changes, a question that was not answered is put away. Name what
+the question is about, such as the thing chosen, so that Yes can't be pressed for another."
   (let* ((question-text (widget-html ""))
          (ask '())                                              ; the button, and the row that asks: made below
          (asking '())
@@ -181,8 +188,11 @@ can't be pressed for another."
                         (widget-visible asking on))))
     (set! ask (app-button app label
                           (lambda ()
-                            (widget-set! question-text "value" (if (procedure? question) (question) question))
-                            (show-asking #t))
+                            (let ((text (if (procedure? question) (question) question)))
+                              (if text
+                                  (begin (widget-set! question-text "value" text)
+                                         (show-asking #t))
+                                  (action))))
                           :style style))
     (set! asking (widget-row question-text
                              (app-button app yes (lambda () (show-asking #f) (action)) :style style)

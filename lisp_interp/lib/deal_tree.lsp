@@ -25,6 +25,8 @@
 ; The window is drawn by lisp_deal_tree.py, with PyQt6. In a notebook, the cell finishes and the window stays open beside it: the deal is
 ; the notebook's, so what the window adds is in the deal, and what the notebook (or another view, such as (bonds deal)) changes is drawn in
 ; the window. Run from a Lisp file at the command line, (deal-tree deal) returns when the window is closed.
+;
+; deal_tree_page.lsp draws the same tree on a notebook's page, without PyQt6: (deal-tree-page deal).
 
 (require "deal_builder.lsp")
 (require "deal_save.lsp")

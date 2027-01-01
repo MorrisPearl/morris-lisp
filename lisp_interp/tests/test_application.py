@@ -73,7 +73,7 @@ class TestValues(ApplicationTestCase):
         self.run_lisp("""(app-set! app 'rate 1)
                          (define seen '())
                          (define said '())
-                         (define (app-say app text) (push text said))
+                         (define (app-say app text &optional output) (push text said))
                          (app-watch! app '(rate) (lambda () (when (= (app-ref app 'rate) 2) (error "two is not a rate"))))
                          (app-watch! app '(rate) (lambda () (push (app-ref app 'rate) seen)))
                          (app-set! app 'rate 2)""")
@@ -100,6 +100,13 @@ class TestPartsOfAForm(ApplicationTestCase):
         self.assertEqual(box.layout.display, "none")
         kind.value = "number"
         self.assertIsNone(box.layout.display)
+
+    def test_a_box_is_filled_again_when_a_value_changes(self):
+        self.run_lisp("(app-set! app 'kind '())")
+        box = self.run_lisp("""(app-box app '(kind) (lambda () (if (null? (app-ref app 'kind)) '() (list (widget-html (app-ref app 'kind))))))""")
+        self.assertEqual(len(box.children), 0)
+        self.run_lisp("(app-set! app 'kind \"PAC\")")
+        self.assertEqual([child.value for child in box.children], ["PAC"])
 
     def rows_of(self, items):
         self.run_lisp("(app-set! app 'names %s)" % items)
@@ -154,7 +161,7 @@ class TestButtons(ApplicationTestCase):
 
     def setUp(self):
         super().setUp()
-        self.run_lisp("(define said '()) (define done 0) (define (app-say app text) (push text said))")
+        self.run_lisp("(define said '()) (define done 0) (define (app-say app text &optional output) (push text said))")
 
     def test_a_button_calls_its_action(self):
         button = self.run_lisp('(app-button app "Go" (lambda () (incf done)) :style "primary")')
@@ -165,6 +172,15 @@ class TestButtons(ApplicationTestCase):
     def test_an_error_is_shown_as_its_message_alone(self):
         self.run_lisp('(app-button app "Go" (lambda () (error "type a number first")))').click()
         self.assertEqual(self.show("said"), '("type a number first\n")')
+
+    def test_an_error_goes_where_the_buttons_output_goes(self):
+        self.run_lisp("(define results (widget-output))")
+        button = self.run_lisp('(app-button app "Go" (lambda () (error "type a number first")) :output results)')
+        entered = []                                                    # the Output widgets that something was displayed in
+        enter = ipywidgets.Output.__enter__
+        with mock.patch.object(ipywidgets.Output, "__enter__", lambda output: (entered.append(output), enter(output))[1]):
+            button.click()
+        self.assertEqual({id(output) for output in entered}, {id(self.run_lisp("results"))})
 
     def test_with_tracebacks_an_error_is_left_to_the_notebook(self):
         self.run_lisp("(define app (make-application :tracebacks #t))")
@@ -185,6 +201,11 @@ class TestButtons(ApplicationTestCase):
         ask.click()
         yes.click()
         self.assertEqual((self.run_lisp("done"), ask.layout.display, asking.layout.display), (1, None, "none"))
+
+    def test_a_question_that_need_not_be_asked(self):
+        ask, asking = self.run_lisp("""(app-confirm-button app "Save" (lambda () #f) (lambda () (incf done)))""").children
+        ask.click()
+        self.assertEqual((self.run_lisp("done"), asking.layout.display), (1, "none"))
 
     def test_a_question_is_put_away_when_what_it_is_about_changes(self):
         self.run_lisp("(app-set! app 'chosen \"A\")")

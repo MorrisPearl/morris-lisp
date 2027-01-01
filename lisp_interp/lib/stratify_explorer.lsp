@@ -469,9 +469,9 @@ a cell shows it. stratify-explorer-plan reads what is chosen."
                                  :children (loop for column in columns for row from 0
                                                  collect (stratify-explorer--section state column profile row))))
          (form (widget-column
-                 (widget-row (stratify-explorer--state-weight state) (stratify-explorer--state-chart-column state)
-                             (stratify-explorer--state-charts state) (stratify-explorer--state-total state)
-                             (stratify-explorer--state-grids state))
+                 (widget-wrapping-row (stratify-explorer--state-weight state) (stratify-explorer--state-chart-column state)
+                                      (stratify-explorer--state-charts state) (stratify-explorer--state-total state)
+                                      (stratify-explorer--state-grids state))
                  (make-widget "HTML" :value "<b>The rows to use</b> (a row must meet every condition; none: every row)")
                  condition-rows
                  (app-button app "+ add a condition" (lambda () (stratify-explorer--add-condition state (car names) "=" "")) :clear #f)

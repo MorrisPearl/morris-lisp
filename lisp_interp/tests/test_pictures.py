@@ -54,6 +54,11 @@ class TestSvg(LispTestCase):
         self.assertEqual(part.getAttribute("data-click"), 'a "b" & c')
         self.assertEqual((part.firstChild.tagName, part.firstChild.firstChild.data), ("title", "what it is"))
 
+    def test_a_group_is_one_part(self):
+        group = self.picture('(svg-group (list (svg-box 0 0 10 10) (svg-text 0 0 "a" :bold #t) (svg-text 0 0 "b" :italic #t)) :click "both")').firstChild
+        self.assertEqual((group.getAttribute("data-click"), [part.tagName for part in group.childNodes]), ("both", ["rect", "text", "text"]))
+        self.assertEqual((group.childNodes[1].getAttribute("font-weight"), group.childNodes[2].getAttribute("font-style")), ("bold", "italic"))
+
     def test_parts_may_come_in_lists(self):
         picture = self.picture("(svg-line 0 0 1 1) (list (svg-line 0 0 2 2) (list (svg-line 0 0 3 3))) '()")
         self.assertEqual([line.getAttribute("x2") for line in picture.childNodes], ["1", "2", "3"])
