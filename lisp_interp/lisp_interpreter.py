@@ -44,6 +44,7 @@ HOW THE CODE IS ORGANIZED
     lisp_maps.py          census-shapes, plot-map, plot-county-map  (maps, from the Census's boundary files)
     lisp_shapefiles.py    read-shapefile  (any shapefile as a table, its projection undone)
     lisp_map_layers.py    map-layer, clickable-map, plot-map-layers  (maps of several layers, whose places can be clicked)
+    lisp_map_zoom.py      zooming and panning a clickable-map
     lisp_world_maps.py    world-shapes, world-lines  (countries, provinces, districts, roads, and rivers)
     lisp_map_measures.py  map-measures  (the Census and World Bank statistics a map can color or size by)
     lisp_csv.py           load-csv, write-columns-csv

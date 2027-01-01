@@ -10,20 +10,26 @@ How a map that can be clicked is made. matplotlib draws the map, as it draws eve
 it goes an SVG picture of the places alone, in the same positions, which can't be seen until the mouse is on one of them. Each has a
 name, its layer's number and its row's ("0:15"), and lisp_pictures.py brings that name back from the page when it is clicked. So a
 map that can be clicked has whatever any other map can have, and looks the same.
+
+Zooming and panning are in lisp_map_zoom.py, which says what a "view" is. For one that isn't the whole map, matplotlib draws that
+part alone, as large as the whole was, and it is put in the same place, with the title and the legends of the whole map around it.
 """
 
 import base64
 import html
 import io
+import uuid
 
 import numpy as np
 
 from lisp_core import LispError, LispString, NIL, apply_proc, keyword_options, pairs_to_list, to_display_string
 from lisp_tables import column_values, find_column, is_table, table_columns, table_row
 from lisp_maps import (BORDER_COLOR, BORDER_WIDTH, NAME_FONT_SIZE, NO_DATA_COLOR, PLAIN_COLOR, Labels, center_of, color_by_values,
-                       color_scale, draw_cities, draw_color_bar, fitted_projection, map_cities, number_or_none, outline_path,
+                       color_scale, draw_cities, draw_color_bar, fitted_projection, has_insets, map_cities, number_or_none, outline_path,
                        overlay_projection, projected_shapes, write_names)
-from lisp_pictures import CHOSEN_CLASS, picture_widget, tooltip_text, without_time
+from lisp_map_zoom import (BUTTONS_HEIGHT, BUTTONS_WIDTH, FRAME_CLASS, MAP_CLASS, VIEW_CLASS, WHOLE_MAP, WINDOW_CLASS, ZOOM_STYLE, ZOOMED_CLASS,
+                           typed_view, view_text, zoom_buttons)
+from lisp_pictures import CHOSEN_CLASS, hidden_text_box, picture_widget, tooltip_text, without_time
 from lisp_plot_chart import SYMBOLS, formatted_number, is_number, is_off
 from lisp_shapefiles import LineShape, PointShape, Shape
 from lisp_widgets import _brief, _ipywidgets, callback, check_function, check_widget, is_widget, output_widget
@@ -34,6 +40,8 @@ try:
     import matplotlib.colors
     import matplotlib.lines
     import matplotlib.patches
+    import matplotlib.path
+    import matplotlib.transforms
     from matplotlib import rcParams
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
@@ -42,7 +50,7 @@ except ImportError:
 
 LAYER_OPTIONS = ["color", "fill", "fill-label", "colors", "log", "fill-min", "fill-max", "format", "edge-color", "edge-width",
                  "line-width", "symbol", "symbol-size", "size", "opacity", "names", "label", "click", "tooltip"]
-MAP_OPTIONS = ["title", "width", "height", "legend", "cities", "area"]
+MAP_OPTIONS = ["title", "width", "height", "legend", "cities", "area", "insets"]
 WIDGET_OPTIONS = MAP_OPTIONS + ["output"]
 
 # The colors of layers of lines or points that don't say (the layer's number picks one), dark enough to see over places
@@ -62,11 +70,12 @@ STEPS_PER_PIXEL = 2             # the outlines over it are in half pixels: finer
 LINE_REACH = 9                  # pixels: how wide a line is to the mouse, since a thin one is hard to point at
 POINT_REACH = 5                 # pixels: the least radius of a point to the mouse
 PAGE_MARGIN = 6                 # pixels: around the map, its title, and its legends
+CLIP_MARGIN = 20                # pixels: how far past the edge of the map an outline goes before it is cut off
 # What the mouse being on a place looks like, and the last one clicked: an outline, since a tint would change the color that stands
 # for the place's value. A line is instead drawn over, wide and see-through.
 PLACE_CLASS = "morris-lisp-place"
 PLACE_STYLE = """
-.PLACE { fill: transparent; stroke: transparent; stroke-width: 2; pointer-events: all; }
+.PLACE { fill: transparent; stroke: transparent; stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: all; }
 .PLACE-line { fill: none; stroke-width: LINE_REACH; pointer-events: stroke; }
 .PLACE[data-click] { cursor: pointer; }
 .PLACE:hover, .PLACE.CHOSEN { stroke: #111111; }
@@ -260,8 +269,8 @@ def build_layers_spec(layers, options, who):
     outlined = [shape for shape in area.shapes if shape.rings]
     if not outlined:
         raise LispError("%s: %s has no places to fit the map to" % (who, ":area" if area is not layers[0] else "the first layer"))
-    project, extent = fitted_projection(outlined)
-    project_others = overlay_projection(outlined, project)
+    project, extent = fitted_projection(outlined, has_insets(options))
+    project_others = overlay_projection(outlined, project, has_insets(options))
     fitted = [rings for rings in projected_shapes(outlined, project) if rings]
     if extent is None:
         points = np.vstack([ring for rings in fitted for ring in rings])
@@ -280,17 +289,19 @@ def build_layers_spec(layers, options, who):
             "extent": extent, "legend": not is_off(options.get("legend", True)),
             "layers": [layer_spec(layer, number, project if layer is area else project_others, who)
                        for number, layer in enumerate(layers)],
-            "cities": cities_on_map(options.get("cities"), area, outlined, project, who)}
+            "cities": cities_on_map(options, area, outlined, project, who)}
 
 
-def cities_on_map(option, area, outlined, project, who):
+def cities_on_map(options, area, outlined, project, who):
     """:cities, as plot-map has it: the cities in the places that the map is fitted to."""
+    option = options.get("cities")
     if option is None or is_off(option):
         return None
     if area.kind != "places":
         raise LispError("%s: :cities names the cities in places, and the map is fitted to %s: give places as :area" % (who, area.kind))
     shown = [(shape, rings) for shape, rings in zip(outlined, projected_shapes(outlined, project)) if rings]
-    return map_cities(option, [shape for shape, _ in shown], [rings for _, rings in shown], project, who)
+    return map_cities(option, [shape for shape, _ in shown], [rings for _, rings in shown], project, who,
+                      has_insets(options))
 
 
 def add_layer(ax, one, number):
@@ -332,18 +343,38 @@ def legend_key(one):
     return matplotlib.lines.Line2D([], [], color=color, marker=SYMBOLS[one["symbol"]], markersize=KEY_SYMBOL_SIZE, linestyle="none")
 
 
-def draw(fig, ax, spec):
-    """Draw a map-layers spec on ax: the layers in order, the legend, and then the names."""
-    ax.clear()
+def draw_layers(ax, spec):
+    """Draw the layers in order on ax, which is fitted to the spec's extent. Returns what matplotlib calls each one."""
     ax.set_aspect("equal")
     ax.set_axis_off()
+    drawn = [add_layer(ax, one, number) for number, one in enumerate(spec["layers"])]
     left, right, bottom, top = spec["extent"]
-    for number, one in enumerate(spec["layers"]):
-        drawn = add_layer(ax, one, number)
-        if one["fill"] and spec["legend"]:
-            draw_color_bar(fig, ax, drawn, one["fill"])
     ax.set_xlim(left, right)
     ax.set_ylim(bottom, top)
+    return drawn
+
+
+def draw_names(fig, ax, spec):
+    """Write the names of cities and places, once everything else is on the map. Those that aren't in the part of the map that is
+    drawn are left out first, so that as many cities as were asked for are named in it."""
+    left, right, bottom, top = spec["extent"]
+
+    def shown(places):
+        return [(x, y, name) for x, y, name in places if left <= x <= right and bottom <= y <= top]
+    labels = Labels(fig, ax)
+    if spec["cities"]:
+        draw_cities(labels, dict(spec["cities"], places=shown(spec["cities"]["places"])))
+    for one in reversed(spec["layers"]):                    # the layer on top has its names written first
+        if one["names"]:
+            write_layer_names(labels, one, shown(one["names"]))
+
+
+def draw(fig, ax, spec):
+    """Draw a map-layers spec on ax: the layers, the title and the legends, and then the names."""
+    ax.clear()
+    for one, drawn in zip(spec["layers"], draw_layers(ax, spec)):
+        if one["fill"] and spec["legend"]:
+            draw_color_bar(fig, ax, drawn, one["fill"])
     ax.set_title(spec["title"])
     labeled = [one for one in spec["layers"] if one["label"] is not None]
     if labeled and spec["legend"]:
@@ -351,22 +382,17 @@ def draw(fig, ax, spec):
                   bbox_to_anchor=(0.5, 0.0), ncol=min(len(labeled), 4), frameon=False, fontsize=rcParams["font.size"])
     fig.tight_layout()
     fig.tight_layout()          # (again: the first only then knows the shape the map's equal aspect leaves it)
-    labels = Labels(fig, ax)
-    if spec["cities"]:
-        draw_cities(labels, spec["cities"])
-    for one in reversed(spec["layers"]):                    # the layer on top has its names written first
-        if one["names"]:
-            write_layer_names(labels, one)
+    draw_names(fig, ax, spec)
 
 
-def write_layer_names(labels, one):
-    """A layer's names: on its places or lines, or beside its points (right of the symbol, or else left, above, or below it)."""
+def write_layer_names(labels, one, names):
+    """A layer's names, (x, y, name): on its places or lines, or beside its points (right of the symbol, or else left, above, or below it)."""
     if one["kind"] != "points":
-        write_names(labels, one["names"], None, NAME_FONT_SIZE)
+        write_names(labels, names, None, NAME_FONT_SIZE)
         return
     gap = one["name_gap"]
     positions = [(gap, 0, "left", "center"), (-gap, 0, "right", "center"), (0, gap, "center", "bottom"), (0, -gap, "center", "top")]
-    for x, y, name in one["names"]:
+    for x, y, name in names:
         labels.write(x, y, name, positions, NAME_FONT_SIZE)
 
 
@@ -399,6 +425,18 @@ def path_text(rings, closed):
         if len(steps) >= (4 if closed else 2):              # (a triangle has 4: the last point is the first again)
             pieces.append("M" + "L".join("%g,%g" % (x, y) for x, y in (steps / STEPS_PER_PIXEL).tolist()) + ("Z" if closed else ""))
     return "".join(pieces) or None
+
+
+def cut_to_box(ring, box):
+    """A place's ring, in pixels, without what is far outside the box (left, top, right, bottom): zoomed in, the rest of a place may
+    reach for miles of pixels. The same ring, if it is all near it."""
+    left, top, right, bottom = box[0] - CLIP_MARGIN, box[1] - CLIP_MARGIN, box[2] + CLIP_MARGIN, box[3] + CLIP_MARGIN
+    (low_x, low_y), (high_x, high_y) = ring.min(axis=0), ring.max(axis=0)
+    if low_x >= left and high_x <= right and low_y >= top and high_y <= bottom:
+        return ring
+    if high_x < left or low_x > right or high_y < top or low_y > bottom:
+        return ring[:0]
+    return matplotlib.path.Path(ring).clip_to_bbox(matplotlib.transforms.Bbox([[left, top], [right, bottom]])).vertices
 
 
 def dot_text(x, y, radius, attributes):
@@ -439,7 +477,12 @@ def layer_parts(one, number, to_page, page_box):
             radius = max(POINT_REACH, one["sizes"][position] / 72 * PIXELS_PER_INCH / 2)
             parts.append("<g %s>%s</g>" % (attributes, "".join(dot_text(x, y, radius, "") for x, y in points)))
             continue
-        path = path_text(on_page, one["kind"] == "places")
+        closed = one["kind"] == "places"
+        if closed:
+            on_page = [cut_to_box(ring, page_box) for ring in on_page]
+            if not any(len(ring) for ring in on_page):
+                continue                                    # only the box around it reaches the map
+        path = path_text(on_page, closed)
         if path is None:                                    # too small to have an outline: a dot, so that it can still be found
             parts.append(dot_text((low_x + high_x) / 2, (low_y + high_y) / 2, 1.0, attributes))
         else:
@@ -447,53 +490,124 @@ def layer_parts(one, number, to_page, page_box):
     return parts
 
 
-def map_svg(spec):
-    """The picture of a map whose places can be clicked: an <svg> element, as text."""
-    fig = Figure(figsize=(spec["width"], spec["height"]), dpi=PIXELS_PER_INCH * DOTS_PER_PIXEL)
-    FigureCanvasAgg(fig)
-    ax = fig.add_subplot(111)
-    draw(fig, ax, spec)
+def png_text(fig):
+    """A figure's picture, as the text that a page can have in it."""
     buffer = io.BytesIO()
     fig.savefig(buffer, format="png")
-    image = base64.b64encode(buffer.getvalue()).decode("ascii")
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
-    width, height = spec["width"] * PIXELS_PER_INCH, spec["height"] * PIXELS_PER_INCH
 
-    def to_page(points):                                    # (matplotlib's pixels are counted up from the bottom)
-        pixels = ax.transData.transform(points) / DOTS_PER_PIXEL
-        return np.column_stack([pixels[:, 0], height - pixels[:, 1]])
+class WholeMap:
+    """The picture of a whole map, with its title and legends: the image, its width and height in pixels; frame, the part of it that
+    the map itself is in, (left, top, right, bottom); and page, the part that has something in it, which is what the page shows."""
+
+    def __init__(self, spec):
+        fig = Figure(figsize=(spec["width"], spec["height"]), dpi=PIXELS_PER_INCH * DOTS_PER_PIXEL)
+        FigureCanvasAgg(fig)
+        ax = fig.add_subplot(111)
+        draw(fig, ax, spec)
+        self.image = png_text(fig)
+        self.extent = spec["extent"]
+        self.width, self.height = spec["width"] * PIXELS_PER_INCH, spec["height"] * PIXELS_PER_INCH
+        left, right, bottom, top = self.extent
+        # (matplotlib's pixels are counted up from the bottom)
+        (x0, y0), (x1, y1) = ax.transData.transform([(left, bottom), (right, top)]) / DOTS_PER_PIXEL
+        self.frame = (x0, self.height - y1, x1, self.height - y0)
+        drawn = fig.get_tightbbox()                         # (in inches, up from the bottom)
+        self.page = (max(0, drawn.x0 * PIXELS_PER_INCH - PAGE_MARGIN), max(0, self.height - drawn.y1 * PIXELS_PER_INCH - PAGE_MARGIN),
+                     min(self.width, drawn.x1 * PIXELS_PER_INCH + PAGE_MARGIN),
+                     min(self.height, self.height - drawn.y0 * PIXELS_PER_INCH + PAGE_MARGIN))
+
+    def view_extent(self, view):
+        """The (left, right, bottom, top), on the map, of a view: its upper left corner and size, as shares of the whole."""
+        x, y, size = view
+        left, right, bottom, top = self.extent
+        return (left + x * (right - left), left + (x + size) * (right - left),
+                top - (y + size) * (top - bottom), top - y * (top - bottom))
+
+
+def view_image(spec, frame):
+    """The picture of a part of a map, the spec's extent, to fill the frame: nothing but the layers and the names."""
+    left, top, right, bottom = frame
+    fig = Figure(figsize=((right - left) / PIXELS_PER_INCH, (bottom - top) / PIXELS_PER_INCH), dpi=PIXELS_PER_INCH * DOTS_PER_PIXEL)
+    FigureCanvasAgg(fig)
+    ax = fig.add_axes([0, 0, 1, 1])
+    draw_layers(ax, spec)
+    draw_names(fig, ax, spec)
+    return png_text(fig)
+
+
+def map_svg(spec, whole, view=WHOLE_MAP, fit=1, layers=1):
+    """The picture of a map whose places can be clicked: an <svg> element, as text. spec's extent is what a view of the whole map (a
+    WholeMap) shows; fit and layers are the numbers that lisp_map_zoom.py's script goes by."""
+    left, top, right, bottom = frame = whole.frame
+    width, height = right - left, bottom - top
     x0, x1, y0, y1 = spec["extent"]
-    (left, bottom), (right, top) = to_page(np.array([[x0, y0], [x1, y1]]))
+
+    def to_page(points):
+        return np.column_stack([left + (points[:, 0] - x0) / (x1 - x0) * width, top + (y1 - points[:, 1]) / (y1 - y0) * height])
     parts = []
     for number, one in enumerate(spec["layers"]):
-        parts += layer_parts(one, number, to_page, (left, top, right, bottom))
-    # the page shows the part of the picture that has something in it
-    drawn = fig.get_tightbbox()                             # (in inches, up from the bottom)
-    view_left, view_right = max(0, drawn.x0 * PIXELS_PER_INCH - PAGE_MARGIN), min(width, drawn.x1 * PIXELS_PER_INCH + PAGE_MARGIN)
-    view_top = max(0, height - drawn.y1 * PIXELS_PER_INCH - PAGE_MARGIN)
-    view_bottom = min(height, height - drawn.y0 * PIXELS_PER_INCH + PAGE_MARGIN)
-    view = (view_right - view_left, view_bottom - view_top, view_left, view_top, view_right - view_left, view_bottom - view_top)
-    # the inner <svg> is as big as the map itself, and keeps what is over it from reaching past its edges
-    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%.1f" height="%.1f" viewBox="%.1f %.1f %.1f %.1f" '
-            'style="max-width:100%%;height:auto">'
-            '<style>%s</style><image href="data:image/png;base64,%s" width="%g" height="%g"/>'
-            '<svg x="%.1f" y="%.1f" width="%.1f" height="%.1f" viewBox="%.1f %.1f %.1f %.1f">%s</svg></svg>'
-            % (*view, PLACE_STYLE, image, width, height,
-               left, top, right - left, bottom - top, left, top, right - left, bottom - top, "".join(parts)))
+        parts += layer_parts(one, number, to_page, frame)
+
+    name = "morris-lisp-map-" + uuid.uuid4().hex            # (the image is shown twice, but is in the page once)
+    box = 'x="%.3f" y="%.3f" width="%.3f" height="%.3f"' % (left, top, width, height)
+    # the whole map, as large as it would be at this view's scale: seen at the edges, until they are drawn too
+    x, y, size = view
+    inside = ('<svg x="%.3f" y="%.3f" width="%.3f" height="%.3f" viewBox="%.3f %.3f %.3f %.3f"><use href="#%s"/></svg>'
+              % (left - x / size * width, top - y / size * height, width / size, height / size, left, top, width, height, name))
+    zoomed = view != WHOLE_MAP
+    if zoomed:
+        inside += '<image href="%s" %s preserveAspectRatio="none"/>' % (view_image(spec, frame), box)
+    page_left, page_top, page_right, page_bottom = whole.page
+    page_left -= BUTTONS_WIDTH                              # (beside the map, so that they cover none of it)
+    buttons_top = max(page_top, top)
+    page_bottom = max(page_bottom, buttons_top + BUTTONS_HEIGHT)
+    page_width, page_height = page_right - page_left, page_bottom - page_top
+    return ('<svg xmlns="http://www.w3.org/2000/svg" class="%s%s" data-view="%s" data-fit="%d" data-layers="%d" '
+            'width="%.1f" height="%.1f" viewBox="%.1f %.1f %.1f %.1f" style="max-width:100%%;height:auto">'
+            '<style>%s</style><image id="%s" href="%s" width="%g" height="%g"/><rect class="%s" %s fill="white"/>'
+            '<svg class="%s" %s viewBox="%.3f %.3f %.3f %.3f">%s%s</svg>%s</svg>'
+            % (MAP_CLASS, " " + ZOOMED_CLASS if zoomed else "", view_text(view), fit, layers,
+               page_width, page_height, page_left, page_top, page_width, page_height,
+               PLACE_STYLE + ZOOM_STYLE, name, whole.image, whole.width, whole.height, FRAME_CLASS, box,
+               WINDOW_CLASS, box, left, top, width, height, inside, "".join(parts), zoom_buttons(page_left, buttons_top)))
 
 
 class ClickableMap:
-    """What a clickable-map widget shows now: its spec, and the options it was made with. The widget is a column of the picture, a
+    """What a clickable-map widget shows now: its spec, whose extent is the part of the map that is seen; the whole map's picture; the
+    view, which says what part that is; and the options it was made with. The widget is a column of the picture, a
     box for the widget that the last click returned, and, unless it was given another :output, a place for what it displayed."""
 
     def __init__(self, options):
         self.options = options
-        self.spec = None
+        self.spec = self.whole = None
+        self.view = WHOLE_MAP
+        self.fit = self.layers = 0                          # numbers that change when what the map is fitted to, or its layers, do
         self.picture = self.answer = self.output = None     # the widgets
 
     def show(self, layers, options, who):
         self.options = dict(self.options, **options)
-        self.spec = build_layers_spec(layers, self.options, who)
+        spec = build_layers_spec(layers, self.options, who)
+        whole = WholeMap(spec)
+        self.layers += 1
+        if self.whole is None or whole.extent != self.whole.extent:         # a map of somewhere else: all of it
+            self.fit += 1
+            self.view = WHOLE_MAP
+        self.spec, self.whole = spec, whole
+        spec["extent"] = whole.view_extent(self.view)
+
+    def svg(self):
+        return map_svg(self.spec, self.whole, self.view, self.fit, self.layers)
+
+    def moved(self, change):
+        """The user has zoomed or panned: draws the part of the map that is seen now."""
+        view, fit = typed_view(without_time(change["new"]))
+        if fit != self.fit:                                 # (the map was changed in the meantime)
+            return
+        self.view = view
+        self.spec["extent"] = self.whole.view_extent(view)
+        self.picture.children[0].value = self.svg()
 
     def layer_and_row(self, name):
         """The layer, and the row of its table, of the place that the page calls name ("0:15"); None if it isn't on the map any
@@ -535,14 +649,15 @@ def clickable_map(layers, *options):
     """(clickable-map layers [:title t :width w :height h :legend #f :cities n :area places :output out]) -- a widget: a map of the
     layers, which map-layer makes, the first at the bottom. Clicking a place of a layer that has :click calls that function with
     the place's row; what it displays, and the widget or text it returns, are shown under the map until the next click. The map is
-    fitted to the first layer, or to the places of :area."""
+    fitted to the first layer, or to the places of :area. The buttons beside it zoom, as a pinch does, and dragging moves it."""
     who = "clickable-map"
     widgets = _ipywidgets(who)
     options = keyword_options(options, WIDGET_OPTIONS, who)
     output = output_widget(options.pop("output", NIL), who)
     shown = ClickableMap({})
     shown.show(layers, options, who)
-    shown.picture = picture_widget(map_svg(shown.spec), shown.clicked, shown.tooltip)
+    shown.picture = picture_widget(shown.svg(), shown.clicked, shown.tooltip)
+    shown.picture.children += (hidden_text_box(widgets, VIEW_CLASS, shown.moved),)
     shown.answer = widgets.VBox()
     shown.output = output or widgets.Output()
     box = widgets.VBox(children=[shown.picture, shown.answer] + ([] if output else [shown.output]))
@@ -563,7 +678,7 @@ def clickable_map_set(widget, layers, *options):
     if shown is None:
         raise LispError("%s: expected a widget made by clickable-map, not a %s" % (who, type(widget).__name__))
     shown.show(layers, keyword_options(options, MAP_OPTIONS, who), who)
-    shown.picture.children[0].value = map_svg(shown.spec)
+    shown.picture.children[0].value = shown.svg()
     return NIL
 
 

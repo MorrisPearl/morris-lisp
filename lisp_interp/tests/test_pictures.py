@@ -114,8 +114,8 @@ class TestClickablePicture(PictureTestCase):
         with mock.patch.object(lisp_jupyter, "_ipy_display", side_effect=shown.append):
             lisp_jupyter._notebook_widget(self.run_lisp("(widget-column picture)"))
             lisp_jupyter._notebook_widget(self.run_lisp('(widget-html "no picture")'))
-        # (the first script is the one for grids, since a click may bring one up)
-        self.assertEqual([type(thing).__name__ for thing in shown], ["Javascript", "Javascript", "VBox", "HTML"])
+        # (the first script is the one for grids, and the last the one that zooms maps, since a click may bring one up)
+        self.assertEqual([type(thing).__name__ for thing in shown], ["Javascript", "Javascript", "Javascript", "VBox", "HTML"])
         for name in (lisp_pictures.PICTURE_CLASS, lisp_pictures.CLICKED_CLASS, lisp_pictures.HOVERED_CLASS, lisp_pictures.ANSWER_CLASS,
                      lisp_pictures.CHOSEN_CLASS, "data-click", "data-tooltip"):
             self.assertIn(name, shown[1].data)

@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lisp_builtins import markdown_table, print_table
 from lisp_runner import new_environment
 from lisp_charts import chart_summary_text, draw_chart_on_axes
+from lisp_map_zoom import ZOOM_SCRIPT
 from lisp_pictures import CLICK_SCRIPT, is_clickable_picture
 
 try:
@@ -127,7 +128,7 @@ def _notebook_widget(widget):
     """display-widget -- the widget drawn in the output of the cell (an ipywidgets widget; the notebook's frontend
     draws it). One that has a grid is sent with GRID_KEYBOARD_SCRIPT, so that typing in the grid does not run the notebook's
     shortcuts, and one that has a clickable picture with CLICK_SCRIPT, which tells the kernel of the clicks -- and with the grid's
-    too, since a click may bring up a grid."""
+    too, and the one that zooms a map, since a click may bring up a grid or a map."""
     if _IPYTHON_AVAILABLE:
         from IPython.display import Javascript
         has_picture = _holds(widget, is_clickable_picture)
@@ -135,6 +136,7 @@ def _notebook_widget(widget):
             _ipy_display(Javascript(GRID_KEYBOARD_SCRIPT))
         if has_picture:
             _ipy_display(Javascript(CLICK_SCRIPT))
+            _ipy_display(Javascript(ZOOM_SCRIPT))
     _ipy_display(widget)
 
 

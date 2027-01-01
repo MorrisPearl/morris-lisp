@@ -9,7 +9,9 @@ import zipfile
 
 from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
 
+import lisp_jupyter
 import lisp_map_layers
+import lisp_map_zoom
 import lisp_maps
 import lisp_shapefiles
 
@@ -319,6 +321,42 @@ class TestLayers(LayerTestCase):
         self.assertEqual([len(part) for part in lines["on_map"][0]], [2, 2])            # what is outside is cut out of the line
         self.assertEqual(lands["rows"], [1])
 
+    def test_a_map_of_the_whole_country_without_insets(self):
+        """Alaska, Hawaii, and Puerto Rico at the scale of the rest, and where they are on the earth; and so is what is around them."""
+        self.define("states", POLYGON, [([square(-120, 30, 10)], ["west"]), ([square(-80, 30, 10)], ["east"]),
+                                        ([square(-150, 60, 2)], ["Alaska"]), ([square(-157, 20)], ["Hawaii"]),
+                                        ([square(-66.6, 18, 0.5)], ["Puerto Rico"]), ([square(144.5, 13.2, 0.5)], ["Guam"])])
+        self.define("abroad", POINT, [([[(-100, 25)]], ["Mexico"]), ([[(-114, 62)]], ["Canada"]), ([[(144.8, 13.4)]], ["Guam"])])
+
+        def middles(layer):
+            return {row: np.vstack(rings).mean(axis=0) for row, rings in zip(layer["rows"], layer["on_map"])}
+
+        def area(rings):
+            return abs(lisp_maps.ring_area(rings[0]))
+        inset, apart = self.spec("(list states abroad)"), self.spec("(list states abroad) :insets #f")
+        west, east, alaska, hawaii, puerto_rico = range(5)
+        at = middles(apart["layers"][0])
+        self.assertEqual(sorted(at), [west, east, alaska, hawaii, puerto_rico])             # (Guam would make the map reach across the Pacific)
+        self.assertLess(at[hawaii][0], at[west][0] - 2000)                                  # kilometers
+        self.assertGreater(at[alaska][1], at[west][1] + 2000)
+        self.assertGreater(at[puerto_rico][0], at[east][0])
+        self.assertAlmostEqual(at[west][1], at[east][1], delta=50)                          # the contiguous states are upright
+
+        # areas are what they are on the earth: the sphere between two parallels and two meridians
+        def area_on_earth(south, size):
+            return lisp_maps.EARTH_RADIUS_KM ** 2 * math.radians(size) * (math.sin(math.radians(south + size)) - math.sin(math.radians(south)))
+        self.assertAlmostEqual(area(apart["layers"][0]["on_map"][alaska]) / area_on_earth(60, 2), 1, delta=0.01)
+        self.assertLess(area(inset["layers"][0]["on_map"][alaska]) / area_on_earth(60, 2), 0.2)
+        # Mexico and Canada have a place on this map, and with insets they don't
+        self.assertEqual((inset["layers"][1]["rows"], apart["layers"][1]["rows"]), ([0], [0, 1]))
+        abroad = middles(apart["layers"][1])
+        self.assertLess(abroad[0][1], at[west][1])
+        self.assertTrue(at[alaska][0] < abroad[1][0] < at[east][0])
+        # plot-map has the option too, and it changes nothing on a map that has no insets
+        shown = lisp_maps.build_map_spec(self.run_lisp("states"), [lisp_core.Keyword(":insets"), False])
+        np.testing.assert_allclose(shown["places"][alaska]["rings"][0], apart["layers"][0]["on_map"][alaska][0])
+        self.assertEqual(self.spec("towns :insets #f")["extent"], self.spec("towns")["extent"])
+
     def test_the_consoles_summary_and_saving(self):
         self.env = lisp_builtins.make_global_env(output=self.out.append)
         self.run_lisp("""(define towns (read-shapefile "%s"))""" % os.path.join(self.folder, "towns.zip"))
@@ -462,6 +500,123 @@ class TestClickableMap(LayerTestCase):
         path = os.path.join(self.folder, "map.png")
         self.run_lisp('(save-chart "%s")' % path)                           # the map in the widget can be saved
         self.assertTrue(os.path.exists(path))
+
+    def zoom(self, x, y, size, fit=1):
+        """Zooms as the script in the page does, once the view has stayed the same for a moment."""
+        TestClickableMap.clicks += 1
+        self.picture.children[4].value = "%.8f %.8f %.8f %d %d" % (x, y, size, fit, self.clicks)
+
+    def frame(self):
+        """(x, y, width, height) of the map on the page."""
+        frame, = [one for one in self.svg().getElementsByTagName("rect") if one.getAttribute("class") == lisp_map_zoom.FRAME_CLASS]
+        return [float(frame.getAttribute(name)) for name in ("x", "y", "width", "height")]
+
+    def points(self, part):
+        return np.array([pair.split(",") for pair in part.getAttribute("d").strip("MZ").split("L")], dtype=float)
+
+    def test_zooming_draws_the_part_that_is_seen(self):
+        import matplotlib.path
+        self.make('(map-layer towns :tooltip "NAME" :click (lambda (town) (row-ref town "NAME"))) :title "Towns"')
+        whole, frame = self.svg(), self.frame()
+        before = {part.getAttribute("data-tooltip"): self.points(part) for part in self.parts()}
+        self.assertEqual(whole.getAttribute("data-view"), lisp_map_zoom.view_text((0, 0, 1)))
+        self.assertEqual(len(whole.getElementsByTagName("image")), 1)
+        # a view around the middle of Alba, a quarter as wide
+        corner = (before["Alba"].mean(axis=0) - frame[:2]) / frame[2:] - 0.125
+        x, y = np.clip(corner, 0, 0.75)
+        self.zoom(x, y, 0.25)
+        self.assertEqual(self.svg().getAttribute("data-view"), lisp_map_zoom.view_text((x, y, 0.25)))
+        np.testing.assert_allclose(self.frame(), frame)                     # the map has the same place on the page
+        self.assertEqual(len(self.svg().getElementsByTagName("image")), 2)  # the whole map, and this part of it
+        self.assertEqual(self.svg().getElementsByTagName("image")[0].getAttribute("href"),
+                         whole.getElementsByTagName("image")[0].getAttribute("href"))
+        alba, = [part for part in self.parts() if part.getAttribute("data-tooltip") == "Alba"]
+        stretched = matplotlib.path.Path((before["Alba"] - frame[:2] - np.array([x, y]) * frame[2:]) * 4 + frame[:2])
+        drawn = matplotlib.path.Path(self.points(alba))
+        spots = [np.array(frame[:2]) + np.array([across, down]) * frame[2:]
+                 for across in np.linspace(0, 1, 21) for down in np.linspace(0, 1, 21)]
+        spots = [spot for spot in spots if stretched.contains_point(spot, radius=5) == stretched.contains_point(spot, radius=-5)]
+        self.assertGreater(len(spots), 300)                                 # (those that aren't on its edge)
+        self.assertEqual([drawn.contains_point(spot) for spot in spots], [stretched.contains_point(spot) for spot in spots])
+        # its name is the same, so a click on it means the same row
+        self.assertEqual(alba.getAttribute("data-click"), "0:0")
+        self.zoom(0, 0, 1)
+        self.assertEqual(len(self.parts()), len(before))
+        self.assertEqual(len(self.svg().getElementsByTagName("image")), 1)
+
+    def test_a_zoomed_places_outline_is_over_it(self):
+        """All over a zoomed map, the picture has the color of the place whose outline is there."""
+        import matplotlib.colors
+        import matplotlib.image
+        import matplotlib.path
+        self.make('(map-layer towns :tooltip "NAME" :color "red" :edge-width 0)')
+        x, y, width, height = self.frame()
+        points = self.points(self.parts()[0])
+        view = np.clip((points.max(axis=0) - (x, y)) / (width, height) - 0.05, 0, 0.9)     # a corner of the first town
+        self.zoom(*view, 0.1)
+        data = self.svg().getElementsByTagName("image")[1].getAttribute("href").partition("base64,")[2]
+        image = matplotlib.image.imread(io.BytesIO(base64.b64decode(data)))
+        outlines = [matplotlib.path.Path(self.points(part)) for part in self.parts()]
+        seen = set()
+        for across in np.linspace(0.03, 0.97, 15):
+            for down in np.linspace(0.03, 0.97, 15):
+                spot = np.array([x + across * width, y + down * height])
+                if any(outline.contains_point(spot, radius=r) != outline.contains_point(spot, radius=-r) for outline in outlines for r in (3,)):
+                    continue                                                # (on an edge)
+                inside = any(outline.contains_point(spot) for outline in outlines)
+                color = tuple(image[int(down * image.shape[0]), int(across * image.shape[1]), :3])
+                self.assertEqual(color, matplotlib.colors.to_rgb("red" if inside else "white"), (across, down))
+                seen.add(inside)
+        self.assertEqual(seen, {True, False})
+
+    def test_more_names_and_cities_when_zoomed(self):
+        names = ["Town %d" % number for number in range(36)]
+        self.define("many", POINT, [([[(-75 + number % 6 / 100, 42 + number // 6 / 100)]], [name]) for number, name in enumerate(names)])
+        self.define("state", POLYGON, [([square(-76, 41, 2)], ["the state"])])
+        written = []
+        with mock.patch.object(lisp_map_layers, "write_layer_names", side_effect=lambda labels, one, names: written.append([n for _, _, n in names])):
+            self.make("(list state (map-layer many :names #t))")
+            self.zoom(0, 0, 0.01)
+        self.assertEqual([sorted(written[0]), written[1]], [sorted(names), []])            # only those in the part that is seen
+
+    def test_a_view_is_kept_when_the_layers_change_but_not_the_place(self):
+        self.make('(map-layer towns :click list)')
+        self.zoom(0.5, 0.25, 0.5)
+        zoomed, view = self.svg(), lisp_map_zoom.view_text((0.5, 0.25, 0.5))
+        self.run_lisp('(clickable-map-set! the-map (map-layer towns :color "red"))')
+        self.assertEqual(self.svg().getAttribute("data-view"), view)
+        self.assertEqual(self.svg().getAttribute("data-fit"), zoomed.getAttribute("data-fit"))
+        self.assertNotEqual(self.svg().getAttribute("data-layers"), zoomed.getAttribute("data-layers"))
+        # what save-chart saves is what is seen
+        left, right, _, _ = lisp_map_layers.map_of(self.map).spec["extent"]
+        all_left, all_right, _, _ = lisp_map_layers.map_of(self.map).whole.extent
+        self.assertAlmostEqual((right - left) / (all_right - all_left), 0.5)
+        self.assertAlmostEqual(right, all_right)
+        # a map of somewhere else is shown whole, and a view of the old one, still on its way, is for nothing
+        self.run_lisp("(clickable-map-set! the-map wells)")
+        self.assertEqual(self.svg().getAttribute("data-view"), lisp_map_zoom.view_text((0, 0, 1)))
+        self.zoom(0.1, 0.1, 0.2, fit=1)
+        self.assertEqual(self.svg().getAttribute("data-view"), lisp_map_zoom.view_text((0, 0, 1)))
+        self.zoom(0.1, 0.1, 0.2, fit=2)
+        self.assertEqual(self.svg().getAttribute("data-view"), lisp_map_zoom.view_text((0.1, 0.1, 0.2)))
+
+    def test_views_stay_on_the_map(self):
+        self.assertEqual(lisp_map_zoom.typed_view("0.9 -1 0.5 3"), ((0.5, 0.0, 0.5), 3))
+        self.assertEqual(lisp_map_zoom.typed_view("0 0 7 3"), ((0.0, 0.0, 1.0), 3))
+        self.assertEqual(lisp_map_zoom.typed_view("0 0 0 3"), ((0.0, 0.0, 1 / lisp_map_zoom.MOST_ZOOM), 3))
+
+    def test_the_buttons_and_the_script(self):
+        self.make("towns")
+        buttons = [part for part in self.svg().getElementsByTagName("g") if part.hasAttribute("data-zoom")]
+        self.assertEqual([button.getAttribute("data-zoom") for button in buttons], ["0.5", "2", "0"])
+        shown = []
+        with mock.patch.object(lisp_jupyter, "_ipy_display", side_effect=shown.append):
+            lisp_jupyter._notebook_widget(self.map)
+        script = shown[2].data
+        for name in (lisp_map_zoom.MAP_CLASS, lisp_map_zoom.FRAME_CLASS, lisp_map_zoom.WINDOW_CLASS, lisp_map_zoom.VIEW_CLASS):
+            self.assertIn("'.%s'" % name if name != lisp_map_zoom.VIEW_CLASS else "'%s'" % name, script)
+        for left_over in ("_CLASS", "_FUNCTION", "_PIXELS", "_TURN", "_ZOOM", "_DECIMALS", "_MILLISECONDS"):
+            self.assertNotIn(left_over, script)
 
     def test_output_of_ones_own(self):
         self.run_lisp("(define out (widget-output))")

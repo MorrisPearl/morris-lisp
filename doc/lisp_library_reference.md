@@ -3534,6 +3534,21 @@ A map of the whole country is drawn the usual way:
   part.
 - Guam, American Samoa, and the Northern Mariana Islands aren't drawn.
 
+With `:insets #f`, Alaska, Hawaii, and Puerto Rico are instead drawn at the
+scale of the rest, and where they are on the earth:
+
+- The projection is the usual one for North America (Albers, with standard
+  parallels 20° and 60° north), so areas compare truly everywhere, and
+  Alaska is as big as it is: more than twice the size of Texas.
+- The map reaches from the Aleutian Islands to Puerto Rico, so the
+  contiguous states are smaller on it. A `clickable-map` can be zoomed.
+- `plot-map`, `plot-county-map`, `plot-map-layers`, and `clickable-map` all
+  have the option. It changes nothing on a map that has no insets anyway.
+
+```lisp
+(plot-map (census-shapes "state") :insets #f :names #t)
+```
+
 A map of anything smaller, such as one state or one county's tracts, has
 a projection fitted to it.
 
@@ -3593,7 +3608,7 @@ agree with them.
 of French Guiana's own places to see it. A map of several countries of one continent stays within the continent, so
 Europe's map shows the western part of Russia. Continents and countries are drawn with the Lambert azimuthal
 equal-area projection, and the world with the Equal Earth projection, so areas compare truly. For the United States,
-`census-shapes` is better: it has Alaska and Hawaii in insets.
+`census-shapes` is better: it has Alaska and Hawaii, in insets or (with `:insets #f`) where they are.
 
 **Data about countries.** `GEOID` is a country's three-letter ISO code (`"KEN"`), so `plot-map`'s `:data` and `:key`
 match the data of the World Bank and others that use those codes. Provinces have ISO 3166-2 codes (`"FR-01"`) where
@@ -3694,6 +3709,7 @@ up, and an amount of 0 or less has no symbol.
 | `:format` | How the legend writes amounts, as for `plot-map`. By default they are dollars: `$2.5 billion`. |
 | `:county-lines` | `#f` to leave out the counties' outlines, and show only the states' |
 | `:cities` | `#t` or how many: name the major cities (see above) |
+| `:insets` | `#f` draws Alaska, Hawaii, and Puerto Rico at the scale of the rest, and where they are on the earth (see above) |
 | `:names` | `#t` or how many: name the counties that have amounts, the largest first (without lists, the biggest counties) |
 | `:states` | Which states to draw, such as `'("NY" "NJ")`, in place of `:area` |
 | `:color-by`, `:size-by`, `:creds`, `:year` | Color counties, or size symbols, by a Census statistic (see "Population and economic statistics on maps" below) |
@@ -3761,6 +3777,7 @@ such as a column `table-join` added, or `ALAND`.
 | `:edge-color`, `:edge-width` | The places' outlines (default white and thin when colored, gray otherwise) |
 | `:title`, `:legend` | The title, and `#f` for no legends |
 | `:cities` | `#t` or how many: name the major cities (see above) |
+| `:insets` | `#f` draws Alaska, Hawaii, and Puerto Rico at the scale of the rest, and where they are on the earth (see above) |
 | `:lines` | Draw `"roads"`, `"railroads"`, `"rivers"`, a list of those, or a table from `world-lines` |
 | `:line-color`, `:line-width` | The lines' color and width, in points. By default each kind has its own. |
 | `:width`, `:height` | The map's size in inches. The default is 8 wide, and as tall as the map needs. |
@@ -3857,10 +3874,34 @@ can color it by something else. In an application (see "An application of your o
 
 **On a map of the whole country**, with Alaska, Hawaii, and Puerto Rico in its corners, what the other layers have in those places
 is drawn in the corners, and what is in other countries is kept out of them. Lines are cut where they leave the country, and places
-that are partly outside it aren't drawn.
+that are partly outside it aren't drawn. With `:insets #f` there are no corners, and everything is where it is on the earth, so a
+layer of Canada or of Mexico fits beside the states:
 
-The clicks and tooltips come through a small script that is shown with the map, so a page that was closed and opened again shows
-the map, but needs its cell run again before it can be clicked.
+<!-- not run by the tests: it needs the Census's files and Natural Earth's -->
+```lisp
+(clickable-map (list (map-layer (census-shapes "state") :tooltip "NAME")
+                     (map-layer (world-shapes "admin0" :in "North America") :edge-color "gray"))
+               :insets #f)
+```
+
+**Zooming and panning.**
+
+| To | Do this |
+|---|---|
+| Zoom in or out | Press **+** or **−** beside the map; or pinch on a trackpad; or turn the mouse's wheel with Ctrl or Cmd held down. The last two keep what is under the mouse where it is. |
+| Move the map | Drag it, once it is zoomed in |
+| See all of it again | Press the little house |
+
+The wheel alone scrolls the notebook, as it does everywhere else. The map is stretched at once, and a moment later it is drawn over
+again, sharp, with names of places and cities that there was no room for before; symbols and lines stay the size they were. It is the
+kernel that draws it, so while a cell is running the map can be zoomed and moved, but stays blurred until the cell is done. Places can
+be clicked, and have their tooltips, at any zoom, up to 1,000 times.
+
+What can be seen depends on the file: the whole country's counties are at the resolution `"20m"` unless you ask for more, and look
+angular close up. Use `(census-shapes "county" :resolution "500k")` for a map to zoom far into. It takes a few seconds to draw.
+
+The clicks, tooltips, and zooming come through small scripts that are shown with the map, so a page that was closed and opened again
+shows the map, but needs its cell run again before it does anything.
 
 #### `(read-shapefile source [:name n :cache-hours h])`
 A shapefile as a table: a row for each place, line, or point, with the file's own columns, and its `shape`. `source` is
@@ -3899,19 +3940,20 @@ A layer with neither `:click` nor `:tooltip` isn't in the way of those under it.
 
 #### `(clickable-map layers [options])`
 A widget with the map: the value of a cell shows it. `layers` is a list of layers, or just one; a table is a layer with no options.
-`save-chart` saves the map as an image.
+`save-chart` saves the map as an image: the part of it that is seen, if it is zoomed in.
 
 | Option | What it does |
 |---|---|
 | `:title`, `:legend` | The title, and `#f` for no legend or color bars |
 | `:width`, `:height` | The map's size in inches. The default is 8 wide, and as tall as the map needs. |
 | `:area` | A table of places (or a layer) to fit the map to, instead of the first layer |
-| `:cities` | `#t` or how many: name the major cities, as `plot-map` does |
+| `:cities` | `#t` or how many: name the major cities, as `plot-map` does. Zoomed in, that many are named in the part that is seen. |
+| `:insets` | `#f` draws Alaska, Hawaii, and Puerto Rico at the scale of the rest, and where they are on the earth |
 | `:output` | An Output widget for what the clicks display, instead of under the map |
 
 #### `(clickable-map-set! map layers [options])`
 Draws other layers in a widget that `clickable-map` made. Its options stay as they were, but for those given here. What is under the
-map stays.
+map stays, and so does the zoom, unless the new map is fitted to other places.
 
 #### `(plot-map-layers layers [options])`
 The same map as an ordinary chart, which can't be clicked: inline in a notebook, or a summary at the console. The options are

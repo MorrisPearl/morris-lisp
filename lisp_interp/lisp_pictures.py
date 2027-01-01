@@ -33,6 +33,19 @@ CHOSEN_CLASS = "morris-lisp-chosen"             # the script gives this to the p
 
 REST_MILLISECONDS = 120         # how long the mouse is on a part before its tooltip is wanted
 
+# A function of the page's scripts, which types text and the time in one of a picture's hidden text boxes, and so tells the kernel. It
+# returns what it typed, or null if the picture has no such box.
+TELL_FUNCTION = """
+  function tell(picture, boxClass, text) {
+    var box = picture.querySelector('.' + boxClass + ' input');
+    if (!box) { return null; }
+    box.value = text + ' ' + Date.now();
+    box.dispatchEvent(new Event('input', {bubbles: true}));
+    box.dispatchEvent(new Event('change', {bubbles: true}));
+    return box.value;
+  }
+"""
+
 # What the script types is the name and, after a space, the time: a second click on the same part would otherwise type what is
 # there already, which is no change, and the kernel would not hear of it.
 CLICK_SCRIPT = """
@@ -43,16 +56,7 @@ CLICK_SCRIPT = """
     var part = event.target.closest && event.target.closest(kinds);
     return part && part.closest('.PICTURE_CLASS') ? part : null;
   }
-  // Types the name and the time in the text box; returns what it typed, or null if the picture has no such box.
-  function tell(picture, boxClass, name) {
-    var box = picture.querySelector('.' + boxClass + ' input');
-    if (!box) { return null; }
-    box.value = name + ' ' + Date.now();
-    box.dispatchEvent(new Event('input', {bubbles: true}));
-    box.dispatchEvent(new Event('change', {bubbles: true}));
-    return box.value;
-  }
-
+TELL_FUNCTION
   document.addEventListener('click', function (event) {
     var part = partAt(event, '[data-click]');
     if (!part) { return; }
@@ -121,7 +125,7 @@ CLICK_SCRIPT = """
   document.addEventListener('mouseleave', forget);
 })();
 """
-for name, value in (("PICTURE_CLASS", PICTURE_CLASS), ("CLICKED_CLASS", CLICKED_CLASS), ("HOVERED_CLASS", HOVERED_CLASS),
+for name, value in (("TELL_FUNCTION", TELL_FUNCTION), ("PICTURE_CLASS", PICTURE_CLASS), ("CLICKED_CLASS", CLICKED_CLASS), ("HOVERED_CLASS", HOVERED_CLASS),
                     ("ANSWER_CLASS", ANSWER_CLASS), ("CHOSEN_CLASS", CHOSEN_CLASS), ("REST_MILLISECONDS", str(REST_MILLISECONDS))):
     CLICK_SCRIPT = CLICK_SCRIPT.replace(name, value)
 

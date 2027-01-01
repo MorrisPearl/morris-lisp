@@ -34,7 +34,9 @@ country has the contiguous states in the projection usually used for them
 (standard parallels 29.5 and 45.5 degrees north, centered on 96 degrees
 west), and Alaska, Hawaii, and Puerto Rico each in its own, moved into the
 empty corners below; Alaska is drawn at 35% of the scale, as on most maps
-of the country. A map of anything smaller has one projection fitted to it.
+of the country. With :insets #f, one projection has all of it, at one scale
+and where it is on the earth. A map of anything smaller has one projection
+fitted to it.
 
 Places elsewhere in the world come from lisp_world_maps (world-shapes), and
 so do roads, railroads, and rivers (world-lines), which any map can show
@@ -324,6 +326,12 @@ INSETS = {"alaska": ((-152.0, 63.5), (0.12, 0.10)),      # (a point in it, where
           "puerto rico": ((-66.4, 18.2), (0.95, 0.02))}           # (east of Florida's tip, clear of it)
 
 
+# Without insets, one projection for all of it: the usual one for North America (center longitude, the contiguous states' own
+# middle, so that they are upright), in which equal areas are equal, and shapes are good from Hawaii to Alaska.
+NORTH_AMERICA_ORIGIN_LAT = 40.0
+NORTH_AMERICA_PARALLELS = (20.0, 60.0)
+
+
 def ring_area(ring):
     """A ring's area (by the shoelace formula), in the units of its points
     squared; positive or negative, by the way it goes around."""
@@ -476,14 +484,14 @@ def in_united_states(shapes):
     return bool(inside.all())
 
 
-def fitted_projection(shapes):
+def fitted_projection(shapes, insets=True):
     """(project, extent) for a map of any shapes that have points: the national layout or one fitted to them for places in the
     United States, and the view of the earth that holds them all for places elsewhere. An extent of None is that of the places
-    once they are on the map."""
+    once they are on the map. insets: see map_projection."""
     if is_world(shapes):
         return world_projection(shapes)
     if in_united_states(shapes):
-        return map_projection(shapes), None
+        return map_projection(shapes, insets), None
     boxes = np.array([ring_box(ring) for shape in shapes for ring in shape.rings])
     west, width = longitude_span(boxes)
     return view_projection(west, width, boxes[:, 1].min(), boxes[:, 3].max())
@@ -492,11 +500,11 @@ def fitted_projection(shapes):
 INSET_ROOM = 0.05               # the room around an inset's places, as a share of their width or height
 
 
-def overlay_projection(shapes, project):
+def overlay_projection(shapes, project, insets=True):
     """The function that puts the shapes of other layers on a map of these shapes, whose own is project. What is nowhere near the
     map is left out (the other side of the earth would be stretched across it); and on a map with insets, what belongs in an
     inset is drawn in it, and what doesn't is kept out: Mexico is where Hawaii is drawn, and Russia would pass for Alaska."""
-    parts = parts_of_the_map(shapes)
+    parts = parts_of_the_map(shapes, insets)
     if any(parts):
         return inset_overlay(shapes, parts, project)
     boxes = np.array([ring_box(ring) for shape in shapes for ring in shape.rings])
@@ -563,15 +571,16 @@ def is_world(shapes):
     return any(isinstance(shape, WorldShape) for shape in shapes)
 
 
-def map_projection(shapes):
+def map_projection(shapes, insets=True):
     """A function that puts a place's outline on the map -- its rings,
     projected, or None for a place that isn't drawn -- for a map of these
     shapes: the national layout, if they're the contiguous states and
-    Alaska, Hawaii, or Puerto Rico; otherwise one projection fitted to
-    them."""
+    Alaska, Hawaii, or Puerto Rico, or, without insets, one projection
+    that has all of those where they are on the earth; otherwise one
+    projection fitted to them."""
     regions = {place_region(shape) for shape in shapes} - {None}
     if "contiguous" in regions and regions & set(INSETS):
-        return national_projection(shapes)
+        return national_projection(shapes) if insets else north_america_projection(shapes)
     every_point = np.vstack([ring for shape in shapes for ring in shape.rings])
     lon, lat = west_longitudes(every_point[:, 0]), every_point[:, 1]
     south, north = lat.min(), lat.max()
@@ -611,6 +620,21 @@ def national_projection(shapes):
         if region not in offsets:
             return None
         return [ring + offsets[region] for ring in projected(shape, region)]
+    return project
+
+
+def north_america_projection(shapes):
+    """The whole country without insets: Alaska, Hawaii, and Puerto Rico at the scale of the contiguous states, and where they
+    are on the earth. The country's island areas in the far Pacific aren't drawn, as in the national layout: the map would have
+    to reach to Guam."""
+    contiguous = np.vstack([ring for shape in shapes if place_region(shape) == "contiguous" for ring in shape.rings])
+    center_lon = (contiguous[:, 0].min() + contiguous[:, 0].max()) / 2
+
+    def project(shape):
+        if place_region(shape) == "pacific" and in_united_states([shape]):
+            return None
+        return [np.column_stack(albers(ring[:, 0], ring[:, 1], center_lon, NORTH_AMERICA_ORIGIN_LAT, *NORTH_AMERICA_PARALLELS))
+                for ring in shape.rings] or None
     return project
 
 
@@ -674,17 +698,17 @@ def is_on_map(point, outlines):
     return any(distance_to_outline(point, rings) <= CITY_COAST_KM for rings in near)
 
 
-def parts_of_the_map(shapes):
+def parts_of_the_map(shapes, insets=True):
     """Which part of the map each place is in: None, unless the map has insets (a map of the United States with
-    Alaska, say), and then "contiguous" or the inset. Cities and roads are looked for only in their own part: a
+    Alaska, say, that wasn't asked to do without them), and then "contiguous" or the inset. Cities and roads are looked for only in their own part: a
     Mexican city could otherwise land in the Hawaii inset, which is drawn where Mexico would be."""
-    regions = [place_region(shape) for shape in shapes]
+    regions = [place_region(shape) for shape in shapes] if insets else []
     if "contiguous" in regions and set(regions) & set(INSETS) and not is_world(shapes) and in_united_states(shapes):
         return regions
     return [None] * len(shapes)
 
 
-def map_cities(option, shapes, on_map, project, who):
+def map_cities(option, shapes, on_map, project, who, insets=True):
     """The cities for a map's spec, or None without :cities: how many to name, and every city that is on one of
     the drawn places, as (x, y, name), the biggest first. shapes are the drawn places' outlines, and
     on_map the same outlines on the map."""
@@ -700,7 +724,7 @@ def map_cities(option, shapes, on_map, project, who):
     def outline(rings):
         points = np.vstack(rings)
         return rings, (points.min(axis=0), points.max(axis=0))
-    parts = parts_of_the_map(shapes)
+    parts = parts_of_the_map(shapes, insets)
     inset = any(parts)
     outlines = {}
     for part, rings in zip(parts, on_map):
@@ -725,6 +749,11 @@ def map_cities(option, shapes, on_map, project, who):
     return {"count": count, "places": first + [city for city in cities if city not in first]}
 
 
+def has_insets(options):
+    """Whether a map's options allow insets: they do unless :insets is #f."""
+    return not is_off(options.get("insets", True))
+
+
 def line_tables(option, who):
     """:lines as a list of tables from world-lines: given as a table, a kind ("roads"), or a list of those."""
     import lisp_world_maps                          # (imported here, since it imports this module)
@@ -741,7 +770,7 @@ def map_lines(options, shapes, on_map, project, who):
     width = options.get("line-width")
     if width is not None and not (is_number(width) and width > 0):
         raise LispError("%s: :line-width is a number above 0" % who)
-    parts = parts_of_the_map(shapes)
+    parts = parts_of_the_map(shapes, has_insets(options))
     areas, boxes = {}, {}                           # by part: the places' outlines, and a box around them
     for part, shape, rings in zip(parts, shapes, on_map):
         areas.setdefault(part, []).extend(rings)
@@ -897,7 +926,7 @@ def draw_cities(labels, cities):
 MAP_OPTIONS = ["title", "data", "key", "fill", "fill-label", "colors", "log", "fill-min", "fill-max", "format",
                "symbols", "symbol-label", "symbols-on", "symbol-data", "symbol-key", "symbol-size", "symbol-color",
                "symbol", "borders", "edge-color", "edge-width", "legend", "width", "height", "cities", "lines",
-               "line-color", "line-width", "names", "parent-names", "color-by", "size-by", "creds", "year"]
+               "line-color", "line-width", "names", "parent-names", "color-by", "size-by", "creds", "year", "insets"]
 DATA_KEYS = ["GEOID", "fips", "geoid", "zip", "zcta"]      # a data table's code column, if :key doesn't say
 LEGEND_SHARE = [1, 1 / 4, 1 / 16]                           # the symbol legend's values, of the largest
 
@@ -1120,7 +1149,7 @@ def build_map_spec(shapes_table, options, who="plot-map"):
     outlined = [shape for shape in shapes if shape.rings]
     if not outlined:
         raise LispError("%s: there are no places to draw" % who)
-    project, extent = fitted_projection(outlined)
+    project, extent = fitted_projection(outlined, has_insets(options))
     on_map = projected_shapes(shapes, project)
     drawn = [j for j, rings in enumerate(on_map) if rings]
     if not drawn:
@@ -1195,7 +1224,7 @@ def build_map_spec(shapes_table, options, who="plot-map"):
             "extent": (left - margin, right + margin, bottom - margin, top + margin),
             "places": [{"rings": on_map[j]} for j in drawn],
             "cities": map_cities(options.get("cities"), [shapes[j] for j in drawn], [on_map[j] for j in drawn],
-                                 project, who),
+                                 project, who, has_insets(options)),
             "lines": map_lines(options, [shapes[j] for j in drawn], [on_map[j] for j in drawn], project, who),
             "names": map_names(options.get("names"), shapes_table, drawn, on_map, who),
             "parent_names": parent_name_places(options.get("parent-names"), [shapes[j] for j in drawn], project, who),
@@ -1212,7 +1241,7 @@ def build_map_spec(shapes_table, options, who="plot-map"):
 COUNTY_MAP_OPTIONS = ["area", "title", "amount-label", "symbol-size", "format", "county-lines", "legend", "width",
                       "height", "cities", "lines", "line-color", "line-width", "names", "states", "color-by", "size-by",
                       "creds", "year", "colors", "log", "fill-min", "fill-max", "fill-label", "symbol-label",
-                      "symbol-color", "symbol", "data", "fill", "key"]
+                      "symbol-color", "symbol", "data", "fill", "key", "insets"]
 LIST_OPTIONS = ["color", "symbol", "key", "value"]
 AREAS = ["us", "lower-48", "states"]
 # The lists' colors and shapes, unless they say otherwise (see list_color_and_symbol). The shapes are solid ones, since a
@@ -1397,7 +1426,7 @@ def build_county_map_spec(lists, options, who="plot-county-map"):
     regions = {place_region(states[s]) for s in drawn}
     inset = "contiguous" in regions and regions & set(INSETS)
     # (with insets, they go where they do on a map of the whole country)
-    project = map_projection(list(states.values()) if inset else [states[s] for s in sorted(drawn)])
+    project = map_projection(list(states.values()) if inset else [states[s] for s in sorted(drawn)], has_insets(options))
     state_rings = [rings for rings in projected_shapes([states[s] for s in sorted(drawn)], project) if rings]
 
     county_table = census_shapes("county", Keyword(":resolution"), resolution)
@@ -1465,7 +1494,7 @@ def build_county_map_spec(lists, options, who="plot-county-map"):
     return {"kind": "map", "title": str(options.get("title", "")), "width": width, "height": float(height),
             "extent": (left - margin, right + margin, bottom - margin, top + margin),
             "places": [{"rings": rings} for rings in on_map.values()],
-            "cities": map_cities(options.get("cities"), drawn_shapes, list(on_map.values()), project, who),
+            "cities": map_cities(options.get("cities"), drawn_shapes, list(on_map.values()), project, who, has_insets(options)),
             "lines": map_lines(options, drawn_shapes, list(on_map.values()), project, who),
             "names": county_names(options.get("names"), lists, on_map, resolution, who), "parent_names": [],
             "fill": fill, "symbols": symbols, "borders": state_rings, "border_width": BORDER_WIDTH,
