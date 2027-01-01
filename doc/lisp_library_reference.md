@@ -3884,6 +3884,19 @@ layer of Canada or of Mexico fits beside the states:
                :insets #f)
 ```
 
+**Places of two countries.** Every layer goes through the same projection, so places from different sources fit together at the
+border. The map shows only as much as the first layer needs, so use `:area` to make room for both:
+
+<!-- not run by the tests: it needs the Census's files and Natural Earth's -->
+```lisp
+(define texas (census-shapes "county" :state "TX"))
+(define north (table-where (world-shapes "admin1" :in "Mexico") "NAME" '("Chihuahua" "Coahuila" "Nuevo León" "Tamaulipas")))
+(clickable-map (list (map-layer texas :tooltip "NAMELSAD") (map-layer north :color "wheat" :tooltip "NAME"))
+               :area (list texas north) :cities 15)
+```
+
+Two publishers' outlines of the same border are not quite the same: zoomed in, there are thin gaps and overlaps along it.
+
 **Zooming and panning.**
 
 | To | Do this |
@@ -3965,7 +3978,7 @@ A widget with the map: the value of a cell shows it. `layers` is a list of layer
 |---|---|
 | `:title`, `:legend` | The title, and `#f` for no legend or color bars |
 | `:width`, `:height` | The map's size in inches. The default is 8 wide, and as tall as the map needs. |
-| `:area` | A table of places (or a layer) to fit the map to, instead of the first layer |
+| `:area` | A table of places, or a layer, or a list of them, to fit the map to, instead of the first layer |
 | `:cities` | `#t` or how many: name the major cities, as `plot-map` does. Zoomed in, that many are named in the part that is seen. |
 | `:insets` | `#f` draws Alaska, Hawaii, and Puerto Rico at the scale of the rest, and where they are on the earth |
 | `:output` | An Output widget for what the clicks display, instead of under the map |

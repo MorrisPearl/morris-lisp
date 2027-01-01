@@ -567,8 +567,9 @@ def kept_pieces(shape, points, kept):
 
 
 def is_world(shapes):
-    """Whether places are from world-shapes, rather than the Census."""
-    return any(isinstance(shape, WorldShape) for shape in shapes)
+    """Whether places are all from world-shapes. (Some of them can be, beside places from the Census or from another shapefile:
+    those don't know what country they are in.)"""
+    return bool(shapes) and all(isinstance(shape, WorldShape) for shape in shapes)
 
 
 def map_projection(shapes, insets=True):
@@ -729,10 +730,10 @@ def map_cities(option, shapes, on_map, project, who, insets=True):
     outlines = {}
     for part, rings in zip(parts, on_map):
         outlines.setdefault(part, []).append(outline(rings))
-    if is_world(shapes):
-        countries = {shape.country for shape in shapes}
-    else:
-        countries = US_CODES if in_united_states(shapes) else None
+    countries = {shape.country for shape in shapes if isinstance(shape, WorldShape)}
+    others = [shape for shape in shapes if not isinstance(shape, WorldShape)]
+    if others:                          # (None: a city of any country, if it is in one of the places)
+        countries = countries | US_CODES if in_united_states(others) else None
 
     cities = []
     leaders = {}                        # on a map with insets, the biggest city of each inset

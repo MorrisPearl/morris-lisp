@@ -147,6 +147,33 @@ class TestWorldMaps(LispTestCase):
         x, _ = self.lisp_maps.equal_earth(180.0, 0.0)
         self.assertAlmostEqual(float(x), 17243.96, delta=1)                    # half the equator, on this map
 
+    def test_a_map_of_places_from_two_sources(self):
+        """Places from world-shapes beside others, which don't know their country: they are all on the map, fitted to them all."""
+        import lisp_map_layers
+        from lisp_shapefiles import Shape
+        kenya = self.run_lisp('(define kenya (world-shapes "admin0" :in "Kenya")) kenya')
+        world, = lisp_tables.column_values(lisp_tables.find_column(lisp_tables.table_columns(kenya, "test"), "shape", "test"))
+        for west, south in ((45.0, 0.0), (-100.0, 28.0)):                   # another country; and one in the United States
+            other = Shape([np.array([(west, south), (west, south + 1), (west + 1, south + 1), (west + 1, south), (west, south)])])
+            both = lisp_tables.make_table_value([("NAME", lisp_core.LispVector([lisp_core.LispString("Kenya"), lisp_core.LispString("other")])),
+                                                 ("shape", lisp_core.LispVector([world, other]))])
+            spec = self.lisp_maps.build_map_spec(both, [])
+            self.assertEqual(len(spec["places"]), 2)
+            left, right, bottom, top = spec["extent"]
+            for place in spec["places"]:
+                points = np.vstack(place["rings"])
+                self.assertTrue((points >= (left, bottom)).all() and (points <= (right, top)).all())
+            # as layers, with :area a list of both
+            layers = lisp_core.list_to_pairs([lisp_map_layers.map_layer(self.table_of(shape)) for shape in (world, other)])
+            fitted = lisp_map_layers.build_layers_spec(layers, {"area": layers}, "test")
+            np.testing.assert_allclose(fitted["extent"], spec["extent"])
+            np.testing.assert_allclose(fitted["layers"][1]["on_map"][0][0], spec["places"][1]["rings"][0])
+            first = lisp_map_layers.build_layers_spec(layers, {}, "test")["extent"]
+            self.assertLess(first[1] - first[0], fitted["extent"][1] - fitted["extent"][0])
+
+    def table_of(self, shape):
+        return lisp_tables.make_table_value([("shape", lisp_core.LispVector([shape]))])
+
     def test_lines_on_a_map(self):
         self.run_lisp('(define roads (world-lines "roads"))')
         self.assertShows('(table-column roads "rank")', "#(3 8)")

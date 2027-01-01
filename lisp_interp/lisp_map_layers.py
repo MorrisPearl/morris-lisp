@@ -315,12 +315,11 @@ def build_layers_spec(layers, options, who):
         raise LispError("%s: matplotlib is not installed (pip install matplotlib)" % who)
     options = options if isinstance(options, dict) else keyword_options(options, MAP_OPTIONS, who)
     layers = layer_list(layers, who)
-    area = layers[0]                                        # what the map is fitted to: :area's places, or the first layer's
-    if options.get("area", NIL) is not NIL:
-        area = layer_list(options["area"], who)[0]
-    outlined = [shape for shape in area.shapes if shape.rings]
+    area_given = options.get("area", NIL) is not NIL        # what the map is fitted to: :area's places, or the first layer's
+    area = layer_list(options["area"], who) if area_given else layers[:1]
+    outlined = [shape for layer in area for shape in layer.shapes if shape.rings]
     if not outlined:
-        raise LispError("%s: %s has no places to fit the map to" % (who, ":area" if area is not layers[0] else "the first layer"))
+        raise LispError("%s: %s has no places to fit the map to" % (who, ":area" if area_given else "the first layer"))
     project, extent = fitted_projection(outlined, has_insets(options))
     project_others = overlay_projection(outlined, project, has_insets(options))
     fitted = [rings for rings in projected_shapes(outlined, project) if rings]
@@ -339,7 +338,7 @@ def build_layers_spec(layers, options, who):
         height = min(TALLEST_MAP, max(SHORTEST_MAP, 0.85 * width * (extent[3] - extent[2]) / (extent[1] - extent[0]) + 1.0))
     return {"kind": "map-layers", "title": str(options.get("title", "")), "width": width, "height": float(height),
             "extent": extent, "legend": not is_off(options.get("legend", True)),
-            "layers": [layer_spec(layer, number, project if layer is area else project_others, who)
+            "layers": [layer_spec(layer, number, project if layer in area else project_others, who)
                        for number, layer in enumerate(layers)],
             "cities": cities_on_map(options, area, outlined, project, who)}
 
@@ -349,8 +348,10 @@ def cities_on_map(options, area, outlined, project, who):
     option = options.get("cities")
     if option is None or is_off(option):
         return None
-    if area.kind != "places":
-        raise LispError("%s: :cities names the cities in places, and the map is fitted to %s: give places as :area" % (who, area.kind))
+    for layer in area:
+        if layer.kind != "places":
+            raise LispError("%s: :cities names the cities in places, and the map is fitted to %s: give places as :area"
+                            % (who, layer.kind))
     shown = [(shape, rings) for shape, rings in zip(outlined, projected_shapes(outlined, project)) if rings]
     return map_cities(option, [shape for shape, _ in shown], [rings for _, rings in shown], project, who,
                       has_insets(options))
@@ -798,7 +799,7 @@ def clickable_map(layers, *options):
     """(clickable-map layers [:title t :width w :height h :legend #f :cities n :area places :output out]) -- a widget: a map of the
     layers, which map-layer makes, the first at the bottom. Clicking a place of a layer that has :click calls that function with
     the place's row; what it displays, and the widget or text it returns, are shown under the map until the next click. The map is
-    fitted to the first layer, or to the places of :area. The buttons beside it zoom, as a pinch does, and dragging moves it."""
+    fitted to the first layer, or to the places of :area, a table or layer, or a list of them. The buttons beside it zoom, as a pinch does, and dragging moves it."""
     who = "clickable-map"
     widgets = _ipywidgets(who)
     options = keyword_options(options, WIDGET_OPTIONS, who)
