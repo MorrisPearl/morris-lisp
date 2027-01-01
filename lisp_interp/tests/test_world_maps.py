@@ -160,7 +160,7 @@ class TestWorldMaps(LispTestCase):
         self.assertEqual((spec["lines"][0]["color"], spec["lines"][0]["width"]), ("black", 2.0))
         self.assertIn("1 stretches of lines", self.lisp_maps.summary_text(spec))
         self.assertLispError('(plot-map fr :lines "canals")', "the kinds are")
-        self.assertLispError("(plot-map fr :lines fr)", ":lines takes tables from world-lines")
+        self.assertLispError("(plot-map fr :lines fr)", ":lines takes tables of lines, from world-lines")
         self.assertLispError('(plot-map fr :lines "roads" :line-width -1)', ":line-width is")
         if not lisp_charts.MATPLOTLIB_AVAILABLE:
             return

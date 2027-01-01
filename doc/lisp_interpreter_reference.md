@@ -5506,6 +5506,7 @@ These are in `lib/widgets.lsp`, and are one call each. Each takes `:on-change f`
 | `(widget-output)` | a place on the page for what functions display |
 | `(widget-column w1 w2 ...)`, `(widget-row w1 w2 ...)` | the widgets one above the other, or side by side |
 | `(widget-wrapping-row w1 w2 ...)` | the widgets side by side, going on to another line if the window is too narrow |
+| `(widget-menu heading (list label f) ...)` | a little menu: the heading, and a button for each choice that calls `(f)`; what it displays, and what it returns if that is a widget, are shown under the buttons until another is pressed |
 | `(widget-natural-size w)` | `w`, made as wide as what is in it, such as a button's label |
 
 #### `(make-widget class [:name value ...])`
@@ -5523,6 +5524,7 @@ name. A class or an attribute that isn't there is an error that suggests the nea
 ```
 
 #### Reading, changing and reacting
+- `(widget? x)` is whether `x` is a widget.
 - `(widget-get w "attribute")` is what the widget holds: a slider's `"value"`, a drop-down's `"options"`, a box's `"children"`.
   Strings come back as strings, lists as lists, `None` as `'()`.
 - `(widget-set! w "attribute" value)` changes it; the notebook shows the change, and a function that `widget-on-change` gave
@@ -5726,8 +5728,13 @@ part that has a name, its `:click`:
 Places and sizes are in pixels from the top left corner, and `y` goes down. Every part can have `:click "name"`, and
 `:tooltip "text"`, which is shown when the mouse rests on it.
 
-- `(clickable-picture svg f [:output out] [:context x])` calls `(f name)`, with the name as a string, at each click; or `(f name x)`.
+- `(clickable-picture svg f [:output out] [:context x] [:tooltip g])` calls `(f name)`, with the name as a string, at each click; or
+  `(f name x)`. With `:tooltip g`, it calls `(g name)` when the mouse rests on a part that has a `:click`, and shows the text it
+  returns beside the mouse, or nothing if that is `'()`. A part's own `:tooltip` is a text that is in the picture from the start.
 - `(clickable-picture-set! picture svg)` shows another picture in the same widget.
+
+A map can be clicked in the same way: see `clickable-map`, in the
+[library manual](lisp_library_reference.md#maps-of-your-own-layers-and-maps-to-click).
 
 In an application, `app-picture` does both: it draws the picture again when a value changes, and a click usually changes a value.
 The clicks come through a small script that is shown with the widget, as an output of the cell with no text, so a page that was
@@ -7245,6 +7252,8 @@ The Python files:
 | `lisp_charts.py` | The `plot-` builtins and `save-chart` (the charts themselves are in `lisp_plot_chart.py` and `lisp_maps.py`) |
 | `lisp_plot_chart.py` | `plot-chart`, `plot-histogram`, `plot-panels`: charts of several series, with bars, areas, a secondary axis, reference lines, and panels |
 | `lisp_maps.py` | `census-shapes`, `plot-map`: the Census's boundaries of states, counties, tracts, ZIP code areas, ..., and maps of them with an equal-area projection |
+| `lisp_shapefiles.py` | `read-shapefile`: any shapefile as a table, its projection undone |
+| `lisp_map_layers.py` | `map-layer`, `clickable-map`, `clickable-map-set!`, `plot-map-layers`: maps of several layers, whose places can be clicked and have tooltips |
 | `lisp_csv.py` | `load-csv`, `write-columns-csv` |
 | `lisp_sqlite.py` | `sqlite-open`, `sqlite-query`, `sqlite-write-table`, ... |
 | `lisp_cloud_database.py` | `cloud-database`, `use-cloud-database`: the database of market history on Cloudflare, read through `sqlite-open` |

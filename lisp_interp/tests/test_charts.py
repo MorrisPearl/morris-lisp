@@ -423,7 +423,8 @@ class TestMaps(LispTestCase):
         self.assertEqual(shapes[1].rings[0].tolist(), [list(p) for p in square(-73, 42)])
         self.assertEqual(str(shapes[0]), "#<shape: 2 rings>")
         renamed = shapefile_zip([([square(0, 0)], ["10027"])], [("GEOID20", "C", 5)])
-        self.assertEqual(self.lisp_maps.read_shapefile(renamed, "t")[0], ["GEOID"])     # 2020's "20" dropped
+        with mock.patch.object(self.lisp_maps, "boundary_file", lambda *_: (renamed, "zcta.zip")):
+            self.assertShows('(table-column-names (census-shapes "zcta"))', '("GEOID" "shape")')     # 2020's "20" dropped
 
     def test_census_shapes(self):
         self.run_lisp('(define c (census-shapes "county"))')

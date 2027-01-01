@@ -103,7 +103,7 @@
 ; The common widgets of a notebook, one call each (the others are made with make-widget)
 (lazy-load "widgets.lsp"
   widget-slider widget-button widget-dropdown widget-checkbox widget-text widget-number widget-html widget-output
-  widget-column widget-row widget-wrapping-row widget-visible widget-natural-size
+  widget-column widget-row widget-wrapping-row widget-menu widget-visible widget-natural-size
   widget-actions widget-actions-heading widget-actions-set! widget-actions-answers widget-actions-select
   widget-actions-clear widget-actions-button-label! function-form)
 

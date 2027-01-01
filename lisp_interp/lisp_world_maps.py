@@ -32,6 +32,7 @@ from lisp_core import LispError, LispString, LispVector, NIL, Pair, keyword_opti
 from lisp_tables import column_vector, make_table_value
 import lisp_http
 import lisp_maps
+import lisp_shapefiles
 
 NATURAL_EARTH_URL = "https://naciscdn.org/naturalearth/{scale}/{theme}/{name}.zip"
 GEOBOUNDARIES_URL = "https://www.geoboundaries.org/api/current/gbOpen/{country}/{level}/"
@@ -71,7 +72,7 @@ def natural_earth(scale, theme, name, who):
                         % (who, name, lisp_maps.maps_directory()))
     names, rows = lisp_maps.read_dbf(archive.read(name + ".dbf"), "utf-8")
     names = [column.lower() for column in names]
-    return [dict(zip(names, row)) for row in rows], lisp_maps.read_shp(archive.read(name + ".shp"), who)
+    return [dict(zip(names, row)) for row in rows], lisp_shapefiles.read_shp(archive.read(name + ".shp"), who)
 
 
 def text(row, column):

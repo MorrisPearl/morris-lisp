@@ -114,9 +114,30 @@ class TestClickablePicture(PictureTestCase):
         with mock.patch.object(lisp_jupyter, "_ipy_display", side_effect=shown.append):
             lisp_jupyter._notebook_widget(self.run_lisp("(widget-column picture)"))
             lisp_jupyter._notebook_widget(self.run_lisp('(widget-html "no picture")'))
-        self.assertEqual([type(thing).__name__ for thing in shown], ["Javascript", "VBox", "HTML"])
-        for name in (lisp_pictures.PICTURE_CLASS, lisp_pictures.CLICKED_CLASS, "data-click"):
-            self.assertIn(name, shown[0].data)
+        # (the first script is the one for grids, since a click may bring one up)
+        self.assertEqual([type(thing).__name__ for thing in shown], ["Javascript", "Javascript", "VBox", "HTML"])
+        for name in (lisp_pictures.PICTURE_CLASS, lisp_pictures.CLICKED_CLASS, lisp_pictures.HOVERED_CLASS, lisp_pictures.ANSWER_CLASS,
+                     lisp_pictures.CHOSEN_CLASS, "data-click", "data-tooltip"):
+            self.assertIn(name, shown[1].data)
+        for left_over in ("PICTURE_CLASS", "_CLASS", "REST_MILLISECONDS"):
+            self.assertNotIn(left_over, shown[1].data)
+
+    def test_a_tooltip_is_made_when_the_mouse_rests_on_a_part(self):
+        picture = self.run_lisp("""(clickable-picture (svg-picture 1 1) (lambda (name) '())
+                                     :tooltip (lambda (name)
+                                                (cond ((string=? name "none") '())
+                                                      ((string=? name "bad") (car 5))
+                                                      (else (format "<{}> & more" name)))))""")
+        hovered, answer = picture.children[2:]
+        hovered.value = "a box 17"
+        self.assertEqual(answer.value, '<span data-for="a box 17">&lt;a box&gt; &amp; more</span>')
+        hovered.value = "none 18"
+        self.assertEqual(answer.value, '<span data-for="none 18"></span>')
+        hovered.value = "bad 19"                                        # (an error is shown where the text would be)
+        self.assertIn('data-for="bad 19">Error: car', answer.value)
+        self.assertEqual(len(self.picture.children), 2)                 # no :tooltip: nothing for the script to ask
+        self.assertLispError("(clickable-picture (svg-picture 1 1) display :tooltip 5)",
+                             "clickable-picture: :tooltip expected a function to call, not 5")
 
     def test_a_picture_in_an_application_follows_its_values(self):
         self.run_lisp("""(define app (make-application))

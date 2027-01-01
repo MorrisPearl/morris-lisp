@@ -271,12 +271,17 @@ def callback_options(options, who, allowed=("output",)):
     return found
 
 
+def check_function(function, what=""):
+    """An error if function isn't one; what, if given, says what it was for."""
+    if not (callable(function) or isinstance(function, Procedure)):
+        raise LispError("%sexpected a function to call, not %s" % (what + " " if what else "", _brief(function)))
+
+
 def callback(function, options, convert):
     """The Python function that calls a Lisp one: with the arguments that convert makes of those it is given (or not at all, if
     it gives None), and the :context option's value after them, if there is one. What the Lisp function displays, and the report
     of an error in it, go to the Output widget of the options, if there is one."""
-    if not (callable(function) or isinstance(function, Procedure)):
-        raise LispError("expected a function to call, not %s" % _brief(function))
+    check_function(function)
     output = options["output"]
 
     def call(*arguments):
@@ -839,6 +844,7 @@ def make_widget_builtins(show):
 
 BUILTINS = {
     "make-widget": make_widget,
+    "widget?": is_widget,
     "widget-get": widget_get,
     "widget-set!": widget_set,
     "widget-tag": widget_tag,

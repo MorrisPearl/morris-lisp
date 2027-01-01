@@ -1,0 +1,486 @@
+"""Maps of several layers, and maps to click: read-shapefile (lisp_shapefiles.py), which reads any shapefile and undoes its
+projection, and map-layer, plot-map-layers, clickable-map and clickable-map-set! (lisp_map_layers.py). The shapefiles are made up
+here. A click is made as the script in the page makes it: by typing the place's name, and the time, in the hidden text box."""
+
+import struct
+import unittest
+import xml.dom.minidom
+import zipfile
+
+from support import *  # noqa: F401,F403 -- the interpreter's modules, numpy, mock, and LispTestCase
+
+import lisp_map_layers
+import lisp_maps
+import lisp_shapefiles
+
+try:
+    import ipywidgets
+except ImportError:
+    ipywidgets = None
+
+POINT, LINE, POLYGON, MULTIPOINT = 1, 3, 5, 8
+POLYGON_WITH_HEIGHTS = 15
+
+DEGREES_PRJ = ('GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],'
+               'UNIT["Degree",0.0174532925199433]]')
+
+
+def projected_prj(projection, unit="Meter", unit_size=1.0, name="A map", spheroid=(6378206.4, 294.978698214), **parameters):
+    """A .prj file's text for a projection. The spheroid, unless given, is Clarke's of 1866, which Snyder's examples use."""
+    listed = ",".join('PARAMETER["%s",%r]' % item for item in parameters.items())
+    return ('PROJCS["%s",GEOGCS["GCS",DATUM["D",SPHEROID["S",%r,%r]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],'
+            'PROJECTION["%s"],%s,UNIT["%s",%r]]' % (name, *spheroid, projection, listed, unit, unit_size))
+
+
+def shape_bytes(kind, rings):
+    """One record of a .shp file: its rings (or parts of a line, or one list of points), lists of (x, y)."""
+    points = [point for ring in rings for point in ring]
+    if not points:
+        return struct.pack("<i", 0)
+    pairs = b"".join(struct.pack("<2d", *point) for point in points)
+    if kind == POINT:
+        return struct.pack("<i", kind) + pairs
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    box = struct.pack("<i4d", kind, min(xs), min(ys), max(xs), max(ys))
+    if kind == MULTIPOINT:
+        return box + struct.pack("<i", len(points)) + pairs
+    starts = [sum(len(ring) for ring in rings[:i]) for i in range(len(rings))]
+    record = box + struct.pack("<2i", len(rings), len(points)) + struct.pack("<%di" % len(rings), *starts) + pairs
+    if kind == POLYGON_WITH_HEIGHTS:
+        record += struct.pack("<2d", 0, 9) + struct.pack("<%dd" % len(points), *[5.0] * len(points))
+    return record
+
+
+def shapefile(kind, records, fields, prj=DEGREES_PRJ, encoding="utf-8"):
+    """The files of a made-up shapefile, by ending. records are (rings, values); fields are (name, kind, width)."""
+    shapes = [shape_bytes(kind, rings) for rings, _ in records]
+    body = b"".join(struct.pack(">2i", i + 1, len(one) // 2) + one for i, one in enumerate(shapes))
+    shp = struct.pack(">7i", 9994, 0, 0, 0, 0, 0, (100 + len(body)) // 2) + struct.pack("<2i8d", 1000, kind, *[0.0] * 8) + body
+    dbf = struct.pack("<4BIHH20x", 3, 126, 1, 1, len(records), 33 + 32 * len(fields), 1 + sum(width for _, _, width in fields))
+    for name, field_kind, width in fields:
+        dbf += struct.pack("<11sc4xBB14x", name.encode(), field_kind.encode(), width, 0)
+    dbf += b"\r"
+    for _, values in records:
+        dbf += b" " + b"".join(str(value).encode(encoding).ljust(width) for value, (_, _, width) in zip(values, fields))
+    files = {".shp": shp, ".dbf": dbf, ".cpg": encoding.upper().encode()}
+    if prj:
+        files[".prj"] = prj.encode()
+    return files
+
+
+def zipped(**shapefiles):
+    """The bytes of a zip file of shapefiles, by name, with the files that a Mac adds to one."""
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as z:
+        for name, files in shapefiles.items():
+            for ending, data in files.items():
+                z.writestr("folder/" + name + ending, data)
+                z.writestr("__MACOSX/folder/._" + name + ending, b"not a shapefile")
+    return archive.getvalue()
+
+
+def square(x, y, size=1.0):
+    return [(x, y), (x, y + size), (x + size, y + size), (x + size, y), (x, y)]
+
+
+NAME_FIELD = [("NAME", "C", 20)]
+
+
+class ShapefileTestCase(LispTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.specs = []
+        self.env = lisp_builtins.make_global_env(output=self.out.append, plot=self.specs.append)
+
+    def write(self, name, data):
+        path = os.path.join(self.folder, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def define(self, name, kind, records, fields=NAME_FIELD, **options):
+        """Defines name as the table that read-shapefile makes of these records."""
+        self.run_lisp('(define %s (read-shapefile "%s"))'
+                      % (name, self.write(name + ".zip", zipped(one=shapefile(kind, records, fields, **options)))))
+
+
+class TestReadShapefile(ShapefileTestCase):
+
+    def first_point(self, name):
+        """The longitude and latitude of the first point of the first row's shape."""
+        return self.run_lisp('(row-ref (table-row %s 0) "shape")' % name).rings[0][0].tolist()
+
+    def test_places_lines_and_points(self):
+        self.define("places", POLYGON, [([square(1, 2), square(1.2, 2.2, 0.1)], ["a"]), ([], ["nowhere"])])
+        self.define("heights", POLYGON_WITH_HEIGHTS, [([square(1, 2)], ["a"])])
+        self.define("roads", LINE, [([[(0, 0), (1, 1)], [(2, 2), (3, 3)]], ["a"])])
+        self.define("wells", POINT, [([[(5, 6)]], ["a"]), ([[(7, 8)]], ["b"])])
+        self.define("groups", MULTIPOINT, [([[(5, 6), (7, 8)]], ["a"])])
+        for name, text in (("places", "#(#<shape: 2 rings> #<shape: 0 rings>)"), ("heights", "#(#<shape: 1 ring>)"),
+                           ("roads", "#(#<line: 2 parts>)"), ("wells", "#(#<point> #<point>)"), ("groups", "#(#<2 points>)")):
+            self.assertShows('(table-column %s "shape")' % name, text)
+        self.assertEqual(self.first_point("heights"), [1, 2])
+        self.assertEqual(self.first_point("wells"), [5, 6])
+
+    def test_columns(self):
+        fields = [("NAME", "C", 12), ("POP2020", "N", 8), ("BUILT", "D", 8)]
+        self.define("t", POINT, [([[(0, 0)]], ["Köln", 5, "20240229"]), ([[(0, 0)]], ["b", "", ""])], fields)
+        self.assertShows("(table-column-names t)", '("NAME" "POP2020" "BUILT" "shape")')        # (its own names, as they are)
+        self.assertShows('(table-row t 0)', '#S(row :NAME "Köln" :POP2020 5.0 :BUILT 2024-02-29 :shape #<point>)')
+        self.assertShows('(row-ref (table-row t 1) "BUILT")', "()")
+        self.define("old", POINT, [([[(0, 0)]], ["Köln"])], encoding="cp1252")
+        self.assertShows('(row-ref (table-row old 0) "NAME")', '"Köln"')
+
+    def test_one_that_is_not_zipped(self):
+        for ending, data in shapefile(POINT, [([[(3, 4)]], ["a"])], NAME_FIELD).items():
+            self.write("wells" + ending.upper(), data)
+        self.run_lisp('(define t (read-shapefile "%s"))' % os.path.join(self.folder, "wells.SHP"))
+        self.assertEqual(self.first_point("t"), [3, 4])
+        os.remove(os.path.join(self.folder, "wells.DBF"))
+        self.assertLispError('(read-shapefile "%s")' % os.path.join(self.folder, "wells.SHP"), "there is no .dbf file for")
+
+    def test_several_in_a_zip_file(self):
+        one = shapefile(POINT, [([[(1, 1)]], ["a"])], NAME_FIELD)
+        two = shapefile(POINT, [([[(2, 2)]], ["a"])], NAME_FIELD)
+        path = self.write("both.zip", zipped(east=one, west=two))
+        self.run_lisp('(define t (read-shapefile "%s" :name "west"))' % path)
+        self.assertEqual(self.first_point("t"), [2, 2])
+        self.assertLispError('(read-shapefile "%s")' % path, "has several shapefiles: say which with :name -- east, west")
+        self.assertLispError('(read-shapefile "%s" :name "north")' % path, "has no shapefile called north; it has east, west")
+
+    def test_one_on_the_web(self):
+        asked = []
+
+        def fake_download(url, cache_hours, headers, who):
+            asked.append((url, cache_hours))
+            return zipped(one=shapefile(POINT, [([[(1, 1)]], ["a"])], NAME_FIELD))
+        with mock.patch.object(lisp_http, "download", fake_download):
+            self.run_lisp('(read-shapefile "https://example.org/a?format=shp")')
+            self.run_lisp('(read-shapefile "https://example.org/a.zip" :cache-hours 1)')
+        self.assertEqual(asked, [("https://example.org/a?format=shp", 24), ("https://example.org/a.zip", 1)])
+
+    def test_files_that_are_not_shapefiles(self):
+        self.assertLispError('(read-shapefile "%s")' % self.write("a.zip", b"hello"), "a.zip isn't a zip file or a .shp file")
+        self.assertLispError('(read-shapefile "%s")' % self.write("b.zip", zipped()), "has no shapefile (.shp and .dbf) in it")
+        self.assertLispError('(read-shapefile "/nowhere/a.zip")', "can't read /nowhere/a.zip: No such file")
+        self.assertLispError('(read-shapefile "/nowhere/a.shp")', "can't read /nowhere/a.shp: No such file")
+        self.assertLispError("(read-shapefile 5)", "expected a file's name or a web address")
+
+    def test_projections_are_undone(self):
+        """The numerical examples of Snyder's Map Projections: A Working Manual, pages 266 to 296, which he gives to 0.1 meter:
+        a millionth of a degree."""
+        conic = dict(Standard_Parallel_1=33.0, Standard_Parallel_2=45.0, Latitude_Of_Origin=23.0, Central_Meridian=-96.0)
+        cases = [
+            ("Lambert_Conformal_Conic", conic, (1894410.9, 1564649.5), (-75, 35)),
+            ("Albers", dict(conic, Standard_Parallel_1=29.5, Standard_Parallel_2=45.5), (1885472.7, 1535925.0), (-75, 35)),
+            ("Transverse_Mercator", dict(Central_Meridian=-75.0, Latitude_Of_Origin=0.0, Scale_Factor=0.9996), (127106.5, 4484124.4),
+             (-73.5, 40.5)),
+            ("Mercator", dict(Central_Meridian=-180.0, Standard_Parallel_1=0.0), (11688673.7, 4139145.6), (-75, 35))]
+        for projection, parameters, point, expected in cases:
+            with self.subTest(projection):
+                moved = (point[0] + 500000, point[1] + 1000)
+                prj = projected_prj(projection, False_Easting=500000.0, False_Northing=1000.0, **parameters)
+                self.define("t", POINT, [([[moved]], ["a"])], prj=prj)
+                np.testing.assert_allclose(self.first_point("t"), expected, atol=2e-6)
+
+    def test_feet_and_the_webs_projection(self):
+        foot = 0.3048006096012192
+        prj = projected_prj("Transverse_Mercator", "Foot_US", foot, Central_Meridian=-75.0, Latitude_Of_Origin=0.0,
+                            Scale_Factor=0.9996, False_Easting=0.0, False_Northing=0.0)
+        self.define("t", POINT, [([[(127106.5 / foot, 4484124.4 / foot)]], ["a"])], prj=prj)
+        np.testing.assert_allclose(self.first_point("t"), (-73.5, 40.5), atol=2e-6)
+        # the web's: a sphere, whatever the .prj file says the earth is; x = R * longitude, y = R * ln tan(45 + latitude / 2)
+        radius = 6378137.0
+        point = (radius * math.radians(-74), radius * math.log(math.tan(math.radians(45 + 41 / 2))))
+        for projection, name in (("Mercator_Auxiliary_Sphere", "WGS_1984_Web_Mercator_Auxiliary_Sphere"),
+                                 ("Mercator_1SP", "WGS 84 / Pseudo-Mercator")):
+            self.define("t", POINT, [([[point]], ["a"])], prj=projected_prj(projection, name=name, spheroid=(radius, 298.257223563)))
+            np.testing.assert_allclose(self.first_point("t"), (-74, 41), atol=1e-9)
+
+    def test_coordinates_that_cannot_be_understood(self):
+        records = [([[(900000, 200000)]], ["a"])]
+        for prj, message in ((None, "the coordinates aren't degrees, and there is no .prj file to say what they are"),
+                             (projected_prj("Stereographic"), "are in the projection Stereographic, which this can't undo"),
+                             ('PROJCS["A map",GEOGCS[', "the .prj file, which says what the coordinates are, can't be read")):
+            path = self.write("t.zip", zipped(one=shapefile(POINT, records, NAME_FIELD, prj=prj)))
+            self.assertLispError('(read-shapefile "%s")' % path, message)
+        self.define("t", POINT, [([[(-74, 41)]], ["a"])], prj=None)         # degrees, as it seems
+        self.assertEqual(self.first_point("t"), [-74, 41])
+
+    def test_plot_map_draws_the_places_of_any_shapefile(self):
+        fields = [("NAME", "C", 20), ("people", "N", 8)]
+        self.define("lands", POLYGON, [([square(-2, 48, 3)], ["west", 5]), ([square(1, 48, 3)], ["east", 7])], fields)
+        self.run_lisp('(plot-map lands :fill "people" :names #t)')
+        spec = self.specs[-1]
+        self.assertEqual(spec["fill"]["values"], [5, 7])
+        left, right, bottom, top = spec["extent"]                           # (they are either side of longitude 0)
+        self.assertLess(right - left, 500)
+        self.assertLispError('(plot-map lands :data lands :fill "people")', "the places have no GEOID column for :data to match")
+        self.assertLispError('(plot-map lands :color-by "population")', "a statistic needs the places' codes")
+        self.define("roads", LINE, [([[(-2, 48), (4, 51)]], ["a road"])])
+        self.assertLispError("(plot-map roads)", "must be places with outlines, not lines or points: map-layer draws those")
+        self.run_lisp("(plot-map lands :lines roads)")
+        self.assertEqual(len(self.specs[-1]["lines"]), 1)
+
+
+@unittest.skipUnless(lisp_charts.MATPLOTLIB_AVAILABLE, "matplotlib is needed")
+class LayerTestCase(ShapefileTestCase):
+
+    def setUp(self):
+        super().setUp()
+        fields = [("NAME", "C", 20), ("people", "N", 8)]
+        self.define("towns", POLYGON, [([square(-75, 42)], ["Alba", 10]), ([square(-74, 42)], ["Bree & Co", 40]),
+                                       ([square(-73, 42)], ["Cork", ""])], fields)
+        self.define("roads", LINE, [([[(-75, 42.5), (-72, 42.5)]], ["Main"]), ([[(-74.5, 42), (-74.5, 43)], [(-73.5, 42), (-73.5, 43)]],
+                                                                             ["Side"])])
+        self.define("wells", POINT, [([[(-74.5, 42.2)]], ["deep", 4]), ([[(-73.5, 42.8)]], ["dry", 0]), ([[(-72.5, 42.8)]], ["new", 1])],
+                    fields)
+        self.define("abroad", POINT, [([[(100.0, -40.0)]], ["far"])])
+
+    def spec(self, source):
+        self.run_lisp("(plot-map-layers %s)" % source)
+        return self.specs[-1]
+
+    def draw(self, spec):
+        """Draws the spec, to see that it can be; returns matplotlib's axes."""
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.figure import Figure
+        figure = Figure(figsize=(6, 4))
+        FigureCanvasAgg(figure)
+        axes = figure.add_subplot(111)
+        lisp_charts.draw_chart_on_axes(figure, axes, spec)
+        return axes
+
+
+class TestLayers(LayerTestCase):
+
+    def test_what_a_layer_is(self):
+        self.assertShows("(map-layer towns)", "#<map layer: 3 places>")
+        self.assertShows("(map-layer roads)", "#<map layer: 2 lines>")
+        self.assertShows("(map-layer wells)", "#<map layer: 3 points>")
+
+    def test_the_first_layers_places_are_gray_and_the_next_ones_are_outlines(self):
+        spec = self.spec("(list (map-layer towns) (map-layer towns) (map-layer roads) (map-layer wells))")
+        below, above, lines, points = spec["layers"]
+        self.assertEqual((below["colors"][0], above["colors"][0]), (lisp_maps.PLAIN_COLOR, None))
+        self.assertNotEqual(lines["colors"][0], points["colors"][0])
+        self.assertEqual(len(self.draw(spec).collections), 4)
+
+    def test_a_table_or_a_layer_alone(self):
+        for source in ("towns", "(map-layer towns)", "(list towns roads)"):
+            self.assertEqual(self.spec(source)["layers"][0]["rows"], [0, 1, 2])
+
+    def test_color(self):
+        spec = self.spec("""(map-layer towns :color (lambda (town) (cond ((string=? (row-ref town "NAME") "Alba") "teal") (else '()))))""")
+        self.assertEqual(spec["layers"][0]["colors"], ["teal", None, None])
+        self.assertLispError('(plot-map-layers (map-layer towns :color "tael"))', '"tael" isn\'t a color')
+
+    def test_fill_and_its_color_bar(self):
+        spec = self.spec('(list (map-layer towns :fill "people" :fill-label "how many") (map-layer wells :fill "people" :colors "Blues"))')
+        self.assertEqual(spec["layers"][0]["fill"]["values"], [10, 40, None])
+        figure = self.draw(spec).figure
+        self.assertEqual([bar.get_ylabel() for bar in figure.axes[1:]], ["how many", "people"])
+
+    def test_sizes_are_areas(self):
+        sizes = self.spec('(list towns (map-layer wells :size "people" :symbol-size 10))')["layers"][1]["sizes"]
+        self.assertEqual(sizes, [10, 0, 5])                                 # 4, 0 and 1: a quarter of the area is half as wide
+
+    def test_names_cities_and_a_legend(self):
+        spec = self.spec('(list (map-layer towns :names #t) (map-layer wells :names "NAME" :label "wells") (map-layer roads :label "roads"))')
+        axes = self.draw(spec)
+        written = {text.get_text() for text in axes.texts}
+        self.assertLessEqual({"deep", "dry", "new"}, written)
+        self.assertEqual([text.get_text() for text in axes.get_legend().get_texts()], ["wells", "roads"])
+        self.assertLispError("(plot-map-layers wells :cities #t)", "the map is fitted to points: give places as :area")
+
+    def test_the_map_is_fitted_to_the_first_layer_or_to_area(self):
+        first = self.spec("(list towns abroad)")
+        self.assertEqual(first["layers"][1]["rows"], [])                    # (too far away to be drawn)
+        one_town = self.spec('(list towns) :area (table-head towns 1)')
+        widths = [spec["extent"][1] - spec["extent"][0] for spec in (first, one_town)]
+        self.assertAlmostEqual(widths[0] / widths[1], 3, delta=0.2)
+        self.assertEqual(self.draw(self.spec("(table-head wells 1)")).get_title(), "")      # one point can be a map too
+
+    def test_a_map_of_the_whole_country_keeps_others_out_of_its_corners(self):
+        self.define("usa", POLYGON, [([square(-100, 35, 5)], ["middle"]), ([square(-120, 45, 3)], ["west"]), ([square(-70, 44, 1)], ["east"]),
+                                     ([square(-155, 62, 5)], ["Alaska"]), ([square(-157, 20, 2)], ["Hawaii"])])
+        self.define("places", POINT, [([[(-98, 37)]], ["middle"]), ([[(-153, 64)]], ["Alaska"]), ([[(-156, 21)]], ["Hawaii"]),
+                                      ([[(30, 60)]], ["Russia"]), ([[(-100, 10)]], ["sea"])])
+        self.define("lines", LINE, [([[(-98, 37), (-97, 37), (-97, 60), (-97, 38), (-96, 38)]], ["in and out"])])
+        self.define("lands", POLYGON, [([square(30, 60, 5)], ["Russia"]), ([square(-99, 36)], ["middle"])])
+        spec = self.spec("(list usa places lines lands)")
+        points, lines, lands = spec["layers"][1:]
+        self.assertEqual(points["rows"], [0, 1, 2])
+        alaska = np.vstack(spec["layers"][0]["on_map"][3])
+        self.assertTrue(np.all((points["on_map"][1][0] > alaska.min(axis=0)) & (points["on_map"][1][0] < alaska.max(axis=0))))
+        self.assertEqual([len(part) for part in lines["on_map"][0]], [2, 2])            # what is outside is cut out of the line
+        self.assertEqual(lands["rows"], [1])
+
+    def test_the_consoles_summary_and_saving(self):
+        self.env = lisp_builtins.make_global_env(output=self.out.append)
+        self.run_lisp("""(define towns (read-shapefile "%s"))""" % os.path.join(self.folder, "towns.zip"))
+        self.run_lisp('(plot-map-layers (list (map-layer towns :fill "people" :label "towns") towns) :title "Towns" :width 4 :height 3)')
+        self.assertEqual(self.printed(), "[map] Towns\n  towns: 3 places, 2 colored by people\n  3 places\n")
+        path = os.path.join(self.folder, "map.png")
+        self.run_lisp('(save-chart "%s")' % path)
+        self.assertGreater(os.path.getsize(path), 1000)
+
+    def test_mistakes(self):
+        for source, message in (
+                ("(map-layer 5)", "not a table"),
+                ('(map-layer (make-table "a" #(1 2)))', "expected a table with a shape column"),
+                ('(map-layer (make-table "shape" #(1 2)))', "the shape column must hold shapes, not 1"),
+                ("(map-layer (table-append towns wells))", "a layer is all places, all lines, or all points; this table has places and points"),
+                ('(map-layer towns :fill "peeple")', "no column named 'peeple'"),
+                ('(map-layer towns :tooltip "nmae")', "no column named 'nmae'"),
+                ('(map-layer towns :click "NAME")', 'map-layer: :click expected a function to call, not "NAME"'),
+                ('(map-layer towns :color "red" :fill "people")', "give :color (a color) or :fill (a column of numbers), not both"),
+                ("(map-layer towns :colour 5)", ":colour isn't an option"),
+                ("(map-layer wells :opacity 2)", ":opacity is from 0"),
+                ("(map-layer wells :symbol \"blob\")", "there's no symbol blob"),
+                ("(map-layer roads :line-width -1)", ":line-width is a number, 0 or more, not -1"),
+                ("(plot-map-layers '())", "there are no layers to draw"),
+                ("(plot-map-layers (list 5))", "expected layers, which map-layer makes, not 5"),
+                ('(plot-map-layers (table-where towns "NAME" "nobody"))', "the first layer has no places to fit the map to")):
+            with self.subTest(source):
+                self.assertLispError(source, message)
+
+
+@unittest.skipIf(ipywidgets is None, "ipywidgets is needed")
+class TestClickableMap(LayerTestCase):
+
+    clicks = 0
+
+    def setUp(self):
+        super().setUp()
+        self.run_lisp('(load "widgets.lsp")')
+
+    def make(self, source):
+        self.map = self.run_lisp("(define the-map (clickable-map %s)) the-map" % source)
+        self.picture, self.answer, self.output = (list(self.map.children) + [None])[:3]
+        return self.map
+
+    def svg(self):
+        return xml.dom.minidom.parseString(self.picture.children[0].value).documentElement
+
+    def parts(self, tag="path"):
+        """The elements over the map that the mouse can be on."""
+        return [part for part in self.svg().getElementsByTagName(tag) if part.getAttribute("class").startswith("morris-lisp-place")]
+
+    def click(self, name):
+        TestClickableMap.clicks += 1                                        # (in the place of the time)
+        self.picture.children[1].value = "%s %d" % (name, self.clicks)
+
+    def hover(self, name):
+        """The tooltip that comes back when the mouse rests on a part."""
+        TestClickableMap.clicks += 1
+        self.picture.children[2].value = "%s %d" % (name, self.clicks)
+        answer = xml.dom.minidom.parseString(self.picture.children[3].value).documentElement
+        self.assertEqual(answer.getAttribute("data-for"), "%s %d" % (name, self.clicks))
+        return answer.firstChild.data if answer.firstChild else ""
+
+    def test_a_click_calls_the_layers_function_with_the_row(self):
+        self.run_lisp("(define clicked '())")
+        self.make("""(list (map-layer towns :click (lambda (town) (push (list "town" (row-ref town "NAME")) clicked)))
+                           (map-layer wells :click (lambda (well) (push (list "well" (row-ref well "people")) clicked))))""")
+        self.assertEqual([part.getAttribute("data-click") for part in self.parts()], ["0:0", "0:1", "0:2"])
+        self.assertEqual([part.getAttribute("data-click") for part in self.parts("g")], ["1:0", "1:1", "1:2"])
+        for name in ("0:1", "0:1", "1:0"):
+            self.click(name)
+        self.assertEqual(self.show("clicked"), '(("well" 4) ("town" "Bree & Co") ("town" "Bree & Co"))')
+
+    def test_what_a_click_returns_and_displays_is_under_the_map(self):
+        self.make("""(map-layer towns :click (lambda (town)
+                       (cond ((string=? (row-ref town "NAME") "Alba") (widget-html "a menu"))
+                             ((string=? (row-ref town "NAME") "Cork") (car 5))
+                             (else (format "This is {}" (row-ref town "NAME"))))))""")
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.click("0:0")
+            self.assertEqual([child.value for child in self.answer.children], ["a menu"])
+            self.click("0:1")
+            self.assertEqual(self.answer.children, ())                      # (in place of the menu)
+            self.click("0:2")
+        self.assertIn("This is Bree & Co\n", printed.getvalue())
+        self.assertIn("car", printed.getvalue())                            # the error's report
+
+    def test_tooltips_from_a_column_are_in_the_picture(self):
+        self.make('(map-layer towns :tooltip "NAME")')
+        self.assertEqual([part.getAttribute("data-tooltip") for part in self.parts()], ["Alba", "Bree & Co", "Cork"])
+        self.assertFalse(any(part.hasAttribute("data-click") or part.hasAttribute("data-hover") for part in self.parts()))
+        self.make('(map-layer towns :tooltip "people")')
+        self.assertEqual([part.getAttribute("data-tooltip") for part in self.parts()], ["10.0", "40.0", ""])     # (Cork's is missing)
+        self.make('(map-layer towns :tooltip "people" :fill "people" :format "{:,.0f} people")')
+        self.assertEqual([part.getAttribute("data-tooltip") for part in self.parts()], ["10 people", "40 people", ""])
+
+    def test_tooltips_from_a_function_are_made_when_asked_for(self):
+        self.run_lisp("(define asked 0)")
+        self.make("""(map-layer towns :tooltip (lambda (town) (incf asked) (format "{}\n{:.0f} people" (row-ref town "NAME") (row-ref town "people"))))""")
+        self.assertEqual(self.run_lisp("asked"), 0)
+        self.assertEqual([part.getAttribute("data-hover") for part in self.parts()], ["0:0", "0:1", "0:2"])
+        self.assertEqual(self.hover("0:0"), "Alba\n10 people")
+        self.assertEqual(self.run_lisp("asked"), 1)
+
+    def test_layers_that_do_nothing_are_not_in_the_way(self):
+        self.make('(list (map-layer towns :tooltip "NAME") (map-layer roads) (map-layer wells))')
+        self.assertEqual(len(self.parts()) + len(self.parts("g")), 3)
+
+    def test_places_are_where_the_map_draws_them(self):
+        """The middle of each town's outline on the page has the town's color in the picture under it."""
+        import matplotlib.image
+        import matplotlib.colors
+        self.make("""(map-layer towns :tooltip "NAME" :color (lambda (town) (cond ((string=? (row-ref town "NAME") "Alba") "red")
+                                                                                  ((string=? (row-ref town "NAME") "Cork") "blue")
+                                                                                  (else "lime"))))""")
+        data = self.svg().getElementsByTagName("image")[0].getAttribute("href").partition("base64,")[2]
+        image = matplotlib.image.imread(io.BytesIO(base64.b64decode(data)))
+        for part, color in zip(self.parts(), ("red", "lime", "blue")):
+            points = np.array([pair.split(",") for pair in part.getAttribute("d").strip("MZ").split("L")], dtype=float)
+            x, y = (points.min(axis=0) + points.max(axis=0)) / 2 * lisp_map_layers.DOTS_PER_PIXEL
+            self.assertEqual(tuple(image[int(y), int(x), :3]), matplotlib.colors.to_rgb(color))
+
+    def test_lines_and_places_too_small_to_see(self):
+        self.define("mixed", POLYGON, [([square(-75, 42)], ["big"]), ([square(-74, 42, 0.00001)], ["tiny"])])
+        self.make('(list (map-layer mixed :tooltip "NAME") (map-layer roads :tooltip "NAME"))')
+        self.assertEqual([part.getAttribute("data-tooltip") for part in self.parts("circle")], ["tiny"])
+        self.assertEqual([part.getAttribute("class") for part in self.parts()][1:], ["morris-lisp-place morris-lisp-place-line"] * 2)
+
+    def test_drawing_other_layers_in_the_same_widget(self):
+        self.run_lisp("(define clicked '())")
+        self.make('(map-layer towns :click (lambda (town) (push (row-ref town "NAME") clicked))) :title "Before" :width 5')
+        before = self.picture.children[0].value
+        self.run_lisp("(clickable-map-set! the-map (map-layer wells :click (lambda (well) (push (row-ref well \"NAME\") clicked))) :title \"After\")")
+        self.assertNotEqual(self.picture.children[0].value, before)
+        self.assertEqual(self.svg().getElementsByTagName("image")[0].getAttribute("width"), "480")      # (the width stays: 5 inches)
+        self.click("0:2")
+        self.click("3:0")                                                   # a click on a layer that isn't there any more
+        self.click("0:99")
+        self.assertEqual(self.show("clicked"), '("new")')
+        path = os.path.join(self.folder, "map.png")
+        self.run_lisp('(save-chart "%s")' % path)                           # the map in the widget can be saved
+        self.assertTrue(os.path.exists(path))
+
+    def test_output_of_ones_own(self):
+        self.run_lisp("(define out (widget-output))")
+        self.make('(map-layer towns :click (lambda (town) (display "hello"))) :output out')
+        self.assertEqual(len(self.map.children), 2)
+        self.assertLispError("(clickable-map towns :output 5)", ":output is an Output widget")
+        self.assertLispError('(clickable-map-set! (widget-html "a") towns)', "expected a widget made by clickable-map, not a HTML")
+
+    def test_a_menu(self):
+        self.run_lisp("(define chosen '())")
+        menu = self.run_lisp("""(widget-menu "Alba" (list "People" (lambda () (push "people" chosen) 5))
+                                                    (list "More" (lambda () (widget-html "more"))))""")
+        heading, buttons, answer, _ = menu.children
+        self.assertEqual((heading.value, [button.description for button in buttons.children]), ("<b>Alba</b>", ["People", "More"]))
+        buttons.children[1].click()
+        self.assertEqual([child.value for child in answer.children], ["more"])
+        buttons.children[0].click()
+        self.assertEqual((answer.children, self.show("chosen")), ((), '("people")'))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -105,6 +105,27 @@ Returns the widget."
     (widget-set! (widget-get row "layout") "flex_flow" "row wrap")
     row))
 
+(define (widget-menu heading &rest choices)
+  "A little menu: the heading, and a button for each choice, a list of its label and a function. Pressing one calls (function), and
+shows under the buttons what it displays, and what it returns if that is a widget, in place of what the last one did. A function that
+clickable-map calls, or a button's, can return one."
+  (let* ((output (widget-output))
+         (answer (widget-column))
+         (button-for (lambda (choice)
+                       (widget-natural-size
+                         (widget-button (first choice)
+                                        (lambda ()
+                                          (widget-clear output)
+                                          (widget-set! answer "children" '())
+                                          (let ((result ((second choice))))
+                                            (when (widget? result)
+                                              (widget-set! answer "children" (list result)))))
+                                        :output output)))))
+    (widget-column (widget-html (format "<b>{}</b>" heading))
+                   (apply widget-wrapping-row (map button-for choices))
+                   answer
+                   output)))
+
 ; ---------------------------------------------------------------------------
 ; Showing and hiding
 ; ---------------------------------------------------------------------------

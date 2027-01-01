@@ -601,6 +601,7 @@ borders drawn over it (add `:cities #t` to name the major cities):
 | `census-profile` | A standard profile of any place | Census | [Census data](lisp_library_reference.md#census-data) |
 | `census-get`, `census-variables`, `census-geographies`, `census-datasets` | Any Census dataset | Census | [Census data](lisp_library_reference.md#census-data) |
 | `census-shapes`, `plot-map`, `plot-county-map` | Outlines of places, and maps of them; amounts by county | Census | [Maps](lisp_library_reference.md#maps) |
+| `read-shapefile`, `map-layer`, `clickable-map`, `plot-map-layers` | Any shapefile, and maps of several layers, whose places can be clicked | Any publisher | [Maps to click](lisp_library_reference.md#maps-of-your-own-layers-and-maps-to-click) |
 | `world-shapes`, `world-lines` | Countries, provinces, and districts anywhere; roads, railroads, rivers | Natural Earth, geoBoundaries | [Maps](lisp_library_reference.md#maps) |
 | `worldbank-data`, `worldbank-series`, `worldbank-search`, `worldbank-countries`, `worldbank-sources` | Statistics for every country, by year | World Bank | [World Bank and IMF data](lisp_library_reference.md#world-bank-and-imf-data) |
 | `imf-data`, `imf-series`, `imf-indicators`, `imf-countries` | Countries' economies and government finances, with forecasts | IMF | [World Bank and IMF data](lisp_library_reference.md#world-bank-and-imf-data) |

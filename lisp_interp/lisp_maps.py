@@ -18,11 +18,13 @@ Both can color places, or size symbols, by a statistic named with :color-by
 or :size-by: the Census's population and demographics for counties and
 states, the World Bank's for countries (lisp_map_measures).
 
+plot-map also draws the places of any other shapefile (read-shapefile,
+in lisp_shapefiles.py, which reads the Census's files too). A map of
+several layers, or one to click, is in lisp_map_layers.py.
+
 The boundaries are the Census's cartographic boundary files
 (https://www.census.gov/geographies/mapping-files.html): its boundaries
-simplified for maps and clipped to the shoreline. Each is a zipped
-"shapefile" -- a .shp file of outlines and a .dbf file of each place's
-codes and name -- which this module reads itself. A file is downloaded
+simplified for maps and clipped to the shoreline. A file is downloaded
 once and kept for good, since a year's boundaries never change (see
 maps_directory). No key is needed.
 
@@ -48,16 +50,16 @@ import datetime
 import io
 import math
 import os
-import struct
 import zipfile
 
 import numpy as np
 
-from lisp_core import Keyword, LispError, LispString, LispVector, NIL, Pair, keyword_options, pairs_to_list
+from lisp_core import Keyword, LispError, LispVector, NIL, Pair, keyword_options, pairs_to_list
 from lisp_tables import (column_values, column_vector, find_column, is_table, make_table_value, table_columns,
                          whole_column_values)
 from lisp_plot_chart import SYMBOLS, formatted_number, is_number, is_off, log_ticks, number_format, tick_text
 import lisp_http
+from lisp_shapefiles import LineShape, PointShape, Shape, WorldShape, read_dbf, read_shapefile
 
 try:
     import matplotlib
@@ -84,6 +86,7 @@ CONTINENT_VIEWS = {"Africa": (-19, -36, 52, 38), "Asia": (25, -12, 148, 56), "Eu
                    "North America": (-170, 7, -50, 84), "South America": (-82, -56, -34, 13),
                    "Oceania": (110, -48, 190, 2)}
 # Each kind of line: color and width (points)
+OTHER_LINE_STYLE = ("#b5651d", 0.6)             # a line that isn't from world-lines
 LINE_STYLES = {"roads": ("#b5651d", 0.6), "railroads": ("#444444", 0.5), "rivers": ("#4a90d9", 0.7)}
 
 BOUNDARIES_URL = "https://www2.census.gov/geo/tiger/GENZ{year}/shp/{name}.zip"
@@ -131,134 +134,6 @@ STATE_CODES = {   # postal abbreviation -> FIPS code
     "SC": "45", "SD": "46", "TN": "47", "TX": "48", "UT": "49", "VT": "50", "VA": "51", "WA": "53",
     "WV": "54", "WI": "55", "WY": "56", "AS": "60", "GU": "66", "MP": "69", "PR": "72", "VI": "78",
 }
-
-
-# ---------------------------------------------------------------------------
-# Reading a shapefile
-# ---------------------------------------------------------------------------
-
-class Shape:
-    """A place's outline: its rings, each a numpy array of (longitude,
-    latitude) points -- the edge of each piece of it, and of any holes."""
-
-    def __init__(self, rings):
-        self.rings = rings
-
-    def __str__(self):
-        return "#<shape: %d ring%s>" % (len(self.rings), "" if len(self.rings) == 1 else "s")
-
-    __repr__ = __str__
-
-
-class WorldShape(Shape):
-    """The outline of a place from world-shapes, with its country (Natural Earth's code), continent, and name, and
-    the places of the level above that a map of it outlines: its country, or its country's states or provinces."""
-
-    def __init__(self, rings, country, continent, name="", parents=()):
-        Shape.__init__(self, rings)
-        self.country = country
-        self.continent = continent
-        self.name = name
-        self.parents = list(parents)
-
-
-class LineShape(Shape):
-    """A stretch of road, railroad, or river (its kind): its rings are the stretch's parts, which aren't closed."""
-
-    def __init__(self, parts, kind):
-        Shape.__init__(self, parts)
-        self.kind = kind
-
-    def __str__(self):
-        return "#<line: %d part%s>" % (len(self.rings), "" if len(self.rings) == 1 else "s")
-
-    __repr__ = __str__
-
-
-def read_shp(data, who):
-    """The outlines in a .shp file's bytes: a list of each record's rings.
-    The file is a 100-byte header, then the records; each is its number and
-    length (big-endian), then its shape (little-endian): for a polygon, its
-    type (5, or 3 for lines), bounding box, number of parts and points, where
-    each part starts, and the points, as (x, y) pairs of doubles."""
-    outlines = []
-    position = 100
-    while position < len(data):
-        _, words = struct.unpack(">ii", data[position:position + 8])     # number, length in 16-bit words
-        content = data[position + 8:position + 8 + 2 * words]
-        position += 8 + 2 * words
-        shape_type = struct.unpack("<i", content[:4])[0]
-        if shape_type == 0:                                   # a record without a shape
-            outlines.append([])
-            continue
-        if shape_type not in (3, 13, 23, 5, 15, 25):          # lines or a polygon (13 to 25 also have Z or M values)
-            raise LispError("%s: the file has shapes of type %d, not lines or polygons" % (who, shape_type))
-        parts, points = struct.unpack("<ii", content[36:44])
-        starts = list(struct.unpack("<%di" % parts, content[44:44 + 4 * parts]))
-        xy = np.frombuffer(content, dtype="<f8", count=2 * points, offset=44 + 4 * parts).reshape(points, 2)
-        outlines.append([xy[start:end] for start, end in zip(starts, starts[1:] + [points])])
-    return outlines
-
-
-def dbf_value(text, kind):
-    """A .dbf field's value: a number for a numeric field (None if it's
-    blank), text for anything else."""
-    if kind in "NF":
-        if not text or text.startswith("*"):        # (stars: a number too wide for the field)
-            return None
-        number = float(text)
-        return int(number) if number.is_integer() and "." not in text else number
-    return LispString(text)
-
-
-def read_dbf(data, encoding):
-    """The records of a .dbf (dBase) file's bytes: the field names, and a
-    row of values for each record. The header says how many records there
-    are and how long; then come the fields' descriptions, 32 bytes each,
-    ending with a 0x0D byte; then the records, each a deleted-or-not byte
-    and then each field's text, in its fixed width."""
-    count, header_length, record_length = struct.unpack("<IHH", data[4:12])
-    fields = []                                 # (name, kind, width)
-    position = 32
-    while data[position] != 0x0D:
-        name = data[position:position + 11].split(b"\0")[0].decode("ascii")
-        fields.append((name, chr(data[position + 11]), data[position + 16]))
-        position += 32
-    rows = []
-    for i in range(count):
-        record = data[header_length + i * record_length:header_length + (i + 1) * record_length]
-        offset, row = 1, []
-        for name, kind, width in fields:
-            row.append(dbf_value(record[offset:offset + width].decode(encoding, errors="replace").strip(), kind))
-            offset += width
-        rows.append(row)
-    return [name for name, _, _ in fields], rows
-
-
-def read_shapefile(data, who, path="the file"):
-    """A zipped shapefile's bytes (from path): its field names (without the
-    "20" that the 2020 ZIP code areas' end with: GEOID20 is GEOID), a row
-    of values for each place, and each place's Shape."""
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile:
-        raise LispError("%s: %s isn't a zip file -- delete it, and it will be downloaded again" % (who, path))
-
-    def member(ending):
-        found = [name for name in archive.namelist() if name.lower().endswith(ending)]
-        return archive.read(found[0]) if found else None
-    shp, dbf, cpg = member(".shp"), member(".dbf"), member(".cpg")
-    if shp is None or dbf is None:
-        raise LispError("%s: the zip file has no shapefile (.shp and .dbf) in it" % who)
-    encoding = cpg.decode().strip() if cpg else "latin-1"
-    if encoding.upper() == "ISO 88591":             # (what the Census's older files call it)
-        encoding = "latin-1"
-    names, rows = read_dbf(dbf, encoding)
-    outlines = read_shp(shp, who)
-    if len(outlines) != len(rows):
-        raise LispError("%s: the shapefile has %d outlines but %d records" % (who, len(outlines), len(rows)))
-    names = [name[:-2] if name.endswith("20") else name for name in names]
-    return names, rows, [Shape(rings) for rings in outlines]
 
 
 # ---------------------------------------------------------------------------
@@ -367,6 +242,7 @@ def census_shapes(level, *options):
             raise LispError("%s: :resolution is one of %s" % (who, ", ".join(RESOLUTIONS)))
     data, path = boundary_file(level, state if level in PER_STATE else None, options.get("year"), resolution, who)
     names, rows, shapes = read_shapefile(data, who, path)
+    names = [name[:-2] if name.endswith("20") else name for name in names]      # (2020's ZIP code areas: GEOID20 is GEOID)
 
     if state and level not in PER_STATE:          # one state's places, from the file for the country
         if "STATEFP" not in names:
@@ -551,9 +427,13 @@ def world_view(shapes):
 
 
 def world_projection(shapes):
-    """For a map of places from world-shapes: (project, extent) -- the function that puts an outline on the map,
+    """For a map of places from world-shapes: (project, extent), as view_projection gives them."""
+    return view_projection(*world_view(shapes))
+
+
+def view_projection(west, width, south, north):
+    """For a map of a view of the earth, in degrees: (project, extent) -- the function that puts an outline on the map,
     and the (left, right, bottom, top) of the map."""
-    west, width, south, north = world_view(shapes)
     whole_earth = width > AZIMUTHAL_WIDTH or north - south > AZIMUTHAL_HEIGHT
     if whole_earth:
         if (west + 180) % 360 + width > 360:          # (the view passes 180, where this map is cut: show it all)
@@ -577,6 +457,105 @@ def world_projection(shapes):
     lat = np.concatenate([np.full_like(across, south), np.full_like(across, north), up, up])
     x, y = onto_map(lon, lat)
     return project, (x.min(), x.max(), y.min(), y.max())
+
+
+# The parts of the earth that the United States is in, (west, south, east, north), with a little room around each.
+# (Longitudes past the 180th meridian are as the Census writes them.)
+UNITED_STATES_BOXES = np.array([(-126, 24, -65.5, 50), (-180, 51, -129, 74), (172, 51, 180, 54),        # Alaska's far Aleutians
+                                (-180, 18, -154, 29), (-68.5, 17, -64, 19),             # Hawaii, Puerto Rico
+                                (144, 13, 147, 21), (-172, -15, -168, -11)])            # Guam and the Marianas, American Samoa
+
+
+def in_united_states(shapes):
+    """Whether all of the shapes are in the United States, or as good as: then a map of them is laid out as the Census's are."""
+    boxes = np.array([ring_box(ring) for shape in shapes for ring in shape.rings])
+    west, south, east, north = boxes.T
+    inside = np.zeros(len(boxes), dtype=bool)
+    for box_west, box_south, box_east, box_north in UNITED_STATES_BOXES:
+        inside |= (west >= box_west) & (south >= box_south) & (east <= box_east) & (north <= box_north)
+    return bool(inside.all())
+
+
+def fitted_projection(shapes):
+    """(project, extent) for a map of any shapes that have points: the national layout or one fitted to them for places in the
+    United States, and the view of the earth that holds them all for places elsewhere. An extent of None is that of the places
+    once they are on the map."""
+    if is_world(shapes):
+        return world_projection(shapes)
+    if in_united_states(shapes):
+        return map_projection(shapes), None
+    boxes = np.array([ring_box(ring) for shape in shapes for ring in shape.rings])
+    west, width = longitude_span(boxes)
+    return view_projection(west, width, boxes[:, 1].min(), boxes[:, 3].max())
+
+
+INSET_ROOM = 0.05               # the room around an inset's places, as a share of their width or height
+
+
+def overlay_projection(shapes, project):
+    """The function that puts the shapes of other layers on a map of these shapes, whose own is project. What is nowhere near the
+    map is left out (the other side of the earth would be stretched across it); and on a map with insets, what belongs in an
+    inset is drawn in it, and what doesn't is kept out: Mexico is where Hawaii is drawn, and Russia would pass for Alaska."""
+    parts = parts_of_the_map(shapes)
+    if any(parts):
+        return inset_overlay(shapes, parts, project)
+    boxes = np.array([ring_box(ring) for shape in shapes for ring in shape.rings])
+    west, width = longitude_span(boxes)
+    south, north = boxes[:, 1].min(), boxes[:, 3].max()
+    room = max(width, north - south, 1.0)                   # (degrees; at least 1, for a map of a single point)
+
+    def is_near(ring):
+        ring_west, ring_south, ring_east, ring_north = ring_box(ring)
+        across = any(ring_west + turn <= west + width + room and ring_east + turn >= west - room for turn in (-360, 0, 360))
+        return across and ring_south <= north + room and ring_north >= south - room
+    return lambda shape: project(Shape([ring for ring in shape.rings if is_near(ring)]))
+
+
+def inset_overlay(shapes, parts, project):
+    """overlay_projection for a map with insets. parts: which part of the map each of its shapes is in."""
+    inset_boxes = {}                                        # where each inset's places are on the map, with a little room
+    for inset in set(parts) & set(INSETS):
+        points = np.vstack([ring for shape, part in zip(shapes, parts) if part == inset for ring in project(shape)])
+        low, high = points.min(axis=0), points.max(axis=0)
+        inset_boxes[inset] = (low - INSET_ROOM * (high - low), high + INSET_ROOM * (high - low))
+
+    def in_box(points, box):
+        return np.all((points >= box[0]) & (points <= box[1]), axis=1)
+
+    def in_its_part(points, part):
+        """Which of the points, on the map, are where this part of the map is drawn."""
+        if part in inset_boxes:
+            return in_box(points, inset_boxes[part])
+        return ~np.any([in_box(points, box) for box in inset_boxes.values()], axis=0)
+
+    def project_overlay(shape):
+        if isinstance(shape, (LineShape, PointShape)):
+            pieces = []                                     # the stretches in each part of the country, and then on the map
+            for west, south, east, north in UNITED_STATES_BOXES:
+                for ring in shape.rings:
+                    inside = np.all((ring >= (west, south)) & (ring <= (east, north)), axis=1)
+                    for piece in kept_pieces(shape, ring, inside):
+                        part = place_region(Shape([piece]))
+                        for on_map in project(Shape([piece])) or []:
+                            pieces += kept_pieces(shape, on_map, in_its_part(on_map, part))
+            return pieces or None
+        if not shape.rings or not in_united_states([shape]):
+            return None
+        rings = project(shape)
+        return rings if rings and in_its_part(np.vstack(rings), place_region(shape)).all() else None
+    return project_overlay
+
+
+def kept_pieces(shape, points, kept):
+    """What is left of some of a shape's points when only those that kept is true for stay: the points together, or, for a line,
+    each stretch of them that has no gap."""
+    if not kept.any():
+        return []
+    if isinstance(shape, PointShape):
+        return [points[kept]]
+    changes = np.nonzero(np.diff(kept.astype(int)))[0] + 1
+    stretches = zip(np.split(points, changes), np.split(kept, changes))
+    return [stretch for stretch, stays in stretches if stays[0] and len(stretch) > 1]
 
 
 def is_world(shapes):
@@ -652,7 +631,7 @@ def center_of(rings):
 # ---------------------------------------------------------------------------
 
 def major_cities(countries, who):
-    """Natural Earth's populated places in the countries (their codes): (name, longitude, latitude),
+    """Natural Earth's populated places in the countries (their codes, or None for all): (name, longitude, latitude),
     the biggest first. (Their "pop_max" is mostly a metropolitan area's population, so a big city's suburbs can rank
     high too, but their names seldom fit next to the city's.)"""
     path = os.path.join(maps_directory(), CITIES_NAME + ".zip")
@@ -668,7 +647,7 @@ def major_cities(countries, who):
         raise LispError("%s: %s isn't a zip file -- delete it, and it will be downloaded again" % (who, path))
     names, rows = read_dbf(archive.read(CITIES_NAME + ".dbf"), "utf-8")
     places = [dict(zip(names, row)) for row in rows]
-    places = [place for place in places if str(place["adm0_a3"]) in countries]
+    places = [place for place in places if countries is None or str(place["adm0_a3"]) in countries]
     places.sort(key=lambda place: -(place["pop_max"] or 0))
     return [(" ".join(str(place["name"]).split()), place["longitude"], place["latitude"]) for place in places]
 
@@ -686,14 +665,13 @@ def distance_to_outline(point, rings):
 
 def is_on_map(point, outlines):
     """Whether a point is inside one of the outlines (each a place's rings and the box around them), or nearly."""
-    for rings, (low, high) in outlines:
-        if np.any(point < low - CITY_COAST_KM) or np.any(point > high + CITY_COAST_KM):
-            continue
-        # (inside: an odd number of the rings around it, so a hole is outside)
-        inside = sum(matplotlib.path.Path(ring).contains_point(point) for ring in rings) % 2 == 1
-        if inside or distance_to_outline(point, rings) <= CITY_COAST_KM:
-            return True
-    return False
+    near = [rings for rings, (low, high) in outlines
+            if np.all(point >= low - CITY_COAST_KM) and np.all(point <= high + CITY_COAST_KM)]
+    # inside one: an odd number of its rings are around the point, so a hole is outside. (All are asked this first, since
+    # measuring the distance to an outline takes much longer.)
+    if any(sum(matplotlib.path.Path(ring).contains_point(point) for ring in rings) % 2 == 1 for rings in near):
+        return True
+    return any(distance_to_outline(point, rings) <= CITY_COAST_KM for rings in near)
 
 
 def parts_of_the_map(shapes):
@@ -701,7 +679,7 @@ def parts_of_the_map(shapes):
     Alaska, say), and then "contiguous" or the inset. Cities and roads are looked for only in their own part: a
     Mexican city could otherwise land in the Hawaii inset, which is drawn where Mexico would be."""
     regions = [place_region(shape) for shape in shapes]
-    if not is_world(shapes) and "contiguous" in regions and set(regions) & set(INSETS):
+    if "contiguous" in regions and set(regions) & set(INSETS) and not is_world(shapes) and in_united_states(shapes):
         return regions
     return [None] * len(shapes)
 
@@ -727,7 +705,10 @@ def map_cities(option, shapes, on_map, project, who):
     outlines = {}
     for part, rings in zip(parts, on_map):
         outlines.setdefault(part, []).append(outline(rings))
-    countries = {shape.country for shape in shapes} if is_world(shapes) else US_CODES
+    if is_world(shapes):
+        countries = {shape.country for shape in shapes}
+    else:
+        countries = US_CODES if in_united_states(shapes) else None
 
     cities = []
     leaders = {}                        # on a map with insets, the biggest city of each inset
@@ -774,8 +755,8 @@ def map_lines(options, shapes, on_map, project, who):
         columns = table_columns(table, who)
         for line in column_values(find_column(columns, "shape", who)):
             if not isinstance(line, LineShape):
-                raise LispError("%s: :lines takes tables from world-lines, or \"roads\", \"railroads\", or "
-                                "\"rivers\"" % who)
+                raise LispError("%s: :lines takes tables of lines, from world-lines or read-shapefile, or \"roads\", "
+                                "\"railroads\", or \"rivers\"" % who)
             part = place_region(line) if any(parts) else None
             if part not in boxes:
                 continue
@@ -786,8 +767,8 @@ def map_lines(options, shapes, on_map, project, who):
             if near:
                 groups.setdefault((line.kind, part), []).extend(project(Shape(near)))
     return [{"segments": segments, "clip": areas[part],
-             "color": str(options.get("line-color") or LINE_STYLES[kind][0]),
-             "width": float(width or LINE_STYLES[kind][1])}
+             "color": str(options.get("line-color") or LINE_STYLES.get(kind, OTHER_LINE_STYLE)[0]),
+             "width": float(width or LINE_STYLES.get(kind, OTHER_LINE_STYLE)[1])}
             for (kind, part), segments in groups.items()]
 
 
@@ -922,15 +903,20 @@ LEGEND_SHARE = [1, 1 / 4, 1 / 16]                           # the symbol legend'
 
 
 def shapes_and_codes(table, who, what):
-    """A table from census-shapes: its Shape for each row, and each row's
-    code (GEOID)."""
+    """A table from census-shapes, world-shapes, or read-shapefile: its Shape for each row, and each row's code (GEOID), or None
+    for the codes if it has no GEOID column, as another publisher's shapefile may not."""
     columns = table_columns(table, who)
     names = [name for name, _ in columns]
-    if "shape" not in names or "GEOID" not in names:
-        raise LispError("%s: %s must be a table from census-shapes (with GEOID and shape columns)" % (who, what))
+    if "shape" not in names:
+        raise LispError("%s: %s must be a table from census-shapes, world-shapes, or read-shapefile (with a shape column)"
+                        % (who, what))
     shapes = column_values(find_column(columns, "shape", who))
     if not all(isinstance(shape, Shape) for shape in shapes):
-        raise LispError("%s: %s's shape column must hold census-shapes' outlines" % (who, what))
+        raise LispError("%s: %s's shape column must hold outlines, such as census-shapes' or read-shapefile's" % (who, what))
+    if any(isinstance(shape, (LineShape, PointShape)) for shape in shapes):
+        raise LispError("%s: %s must be places with outlines, not lines or points: map-layer draws those" % (who, what))
+    if "GEOID" not in names:
+        return shapes, None
     return shapes, [str(code) for code in column_values(find_column(columns, "GEOID", who))]
 
 
@@ -963,6 +949,9 @@ def values_for_places(table, codes, data, key, column, who):
     if data is None:
         values = column_values(find_column(table_columns(table, who), str(column), who))
         return [number_or_none(v) for v in values]
+    if codes is None:
+        raise LispError("%s: the places have no GEOID column for :data to match: put the data in the table of places, with "
+                        "table-join, and leave :data out" % who)
     data_columns = table_columns(data, who)
     names = [name for name, _ in data_columns]
     if key is None:
@@ -1006,6 +995,8 @@ def legend_values(largest):
 def measure_of_places(name, table, shapes, codes, options, who):
     """(values, label, format) of the statistic for places: values has one for each place, None where there is none.
     See statistic_by_code."""
+    if codes is None:
+        raise LispError("%s: a statistic needs the places' codes, a GEOID column, which census-shapes' have" % who)
     areas = {}
     columns = table_columns(table, who)
     if "ALAND" in [column for column, _ in columns]:
@@ -1127,11 +1118,9 @@ def build_map_spec(shapes_table, options, who="plot-map"):
     options = keyword_options(options, MAP_OPTIONS, who)
     shapes, codes = shapes_and_codes(shapes_table, who, "the shapes")
     outlined = [shape for shape in shapes if shape.rings]
-    extent = None                                       # (None: all the places drawn)
-    if is_world(outlined):
-        project, extent = world_projection(outlined)
-    else:
-        project = map_projection(outlined)
+    if not outlined:
+        raise LispError("%s: there are no places to draw" % who)
+    project, extent = fitted_projection(outlined)
     on_map = projected_shapes(shapes, project)
     drawn = [j for j, rings in enumerate(on_map) if rings]
     if not drawn:
@@ -1535,6 +1524,27 @@ def value_text(value, scale):
     return short_dollars(value) if scale.get("dollars") else tick_text(value)
 
 
+def color_by_values(collection, fill):
+    """Color a collection of matplotlib's (places, lines, or points) by a color_scale's values, one for each thing in it."""
+    values = np.array([np.nan if v is None else v for v in fill["values"]], dtype=float)
+    low = fill["min"] if fill["min"] is not None else np.nanmin(values) if np.isfinite(values).any() else 0
+    high = fill["max"] if fill["max"] is not None else np.nanmax(values) if np.isfinite(values).any() else 1
+    collection.set_array(np.ma.masked_invalid(values))
+    collection.set_cmap(matplotlib.colormaps[fill["colors"]].with_extremes(bad=NO_DATA_COLOR))      # (no value: gray)
+    collection.set_norm((matplotlib.colors.LogNorm if fill["log"] else matplotlib.colors.Normalize)(vmin=low, vmax=high))
+
+
+def draw_color_bar(fig, ax, collection, fill):
+    """The color bar, beside the map, of a collection that color_by_values colored."""
+    bar = fig.colorbar(collection, ax=ax, shrink=0.6, pad=0.02)
+    if fill["log"]:                     # ticks at round numbers, with nothing written between them
+        ticks = log_ticks(collection.norm.vmin, collection.norm.vmax, 6)
+        bar.ax.yaxis.set_major_locator(matplotlib.ticker.FixedLocator(ticks))
+        bar.ax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    bar.ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: value_text(v, fill)))
+    bar.set_label(fill["label"])
+
+
 def draw(fig, ax, spec):
     """Draw a map spec on ax: the places (colored by their values, if
     there are any), the borders, the symbols (largest first, so the small
@@ -1549,15 +1559,8 @@ def draw(fig, ax, spec):
     fill = spec["fill"]
     legend_entries = []
     if fill:
-        values = np.array([np.nan if v is None else v for v in fill["values"]])
-        colors = matplotlib.colormaps[fill["colors"]].with_extremes(bad=NO_DATA_COLOR)    # (no value: gray)
-        low = fill["min"] if fill["min"] is not None else np.nanmin(values) if np.isfinite(values).any() else 0
-        high = fill["max"] if fill["max"] is not None else np.nanmax(values) if np.isfinite(values).any() else 1
-        norm = (matplotlib.colors.LogNorm if fill["log"] else matplotlib.colors.Normalize)(vmin=low, vmax=high)
-        places.set_array(np.ma.masked_invalid(values))
-        places.set_cmap(colors)
-        places.set_norm(norm)
-        if np.isnan(values).any():
+        color_by_values(places, fill)
+        if any(value is None for value in fill["values"]):
             legend_entries.append((matplotlib.patches.Patch(facecolor=NO_DATA_COLOR), "no data"))
     else:
         places.set_facecolor(PLAIN_COLOR)
@@ -1603,12 +1606,7 @@ def draw(fig, ax, spec):
     ax.set_title(spec["title"])
     if spec["legend"]:
         if fill:
-            bar = fig.colorbar(places, ax=ax, shrink=0.6, pad=0.02)
-            if fill["log"]:                     # ticks at round numbers, with nothing written between them
-                bar.ax.yaxis.set_major_locator(matplotlib.ticker.FixedLocator(log_ticks(norm.vmin, norm.vmax, 6)))
-                bar.ax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
-            bar.ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: value_text(v, fill)))
-            bar.set_label(fill["label"])
+            draw_color_bar(fig, ax, places, fill)
         if legend_entries:
             # room for the largest symbol: matplotlib measures a legend's entries in letter heights
             room = max(0.7, symbols["size"] / rcParams["font.size"]) if symbols else 0.7

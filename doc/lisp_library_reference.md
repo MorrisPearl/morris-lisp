@@ -61,6 +61,7 @@ A section name in quotes is a section of this manual, unless it says it's in ano
   - [Vega charts](#vega-charts)
   - [Maps](#maps)
   - [The rest of the world](#the-rest-of-the-world)
+  - [Maps of your own layers, and maps to click](#maps-of-your-own-layers-and-maps-to-click)
   - [Population and economic statistics on maps](#population-and-economic-statistics-on-maps)
 - [Reporting](#reporting)
   - [Google Sheets](#google-sheets)
@@ -3494,7 +3495,8 @@ JSON.
 
 `plot-county-map` draws one or more lists of amounts by county, such as several banks' deposits.
 For places outside the United States, `world-shapes` gets countries, provinces, and districts, and `world-lines` roads,
-railroads, and rivers (in `lisp_world_maps.py`; see "The rest of the world" below).
+railroads, and rivers (in `lisp_world_maps.py`; see "The rest of the world" below). Any other shapefile can be a layer of a map,
+and a map in a notebook can call your functions when a place is clicked: see "Maps of your own layers, and maps to click", below.
 
 A map goes where every chart goes: inline in a notebook, or a one-line
 summary at the console. `save-chart` saves it.
@@ -3503,7 +3505,7 @@ summary at the console. `save-chart` saves it.
 files (https://www.census.gov/geographies/mapping-files.html). These are
 its boundaries simplified for maps and clipped to the shoreline. Each is a
 zipped *shapefile*: a `.shp` file of outlines and a `.dbf` file of each
-place's codes and name. `lisp_maps.py` reads them itself, so no other
+place's codes and name. `lisp_shapefiles.py` reads them itself, so no other
 package is needed. No key is needed.
 
 **Where the files are kept.** A boundary file is downloaded once and kept
@@ -3785,6 +3787,135 @@ and gray for "no data", are shown below it. Returns `'()`.
 (plot-map manhattan :data incomes :key '("state" "county" "tract") :fill "B19013_001E"
           :format "${:,.0f}" :fill-label "median household income")
 ```
+
+### Maps of your own layers, and maps to click
+
+(In `lisp_shapefiles.py` and `lisp_map_layers.py`.) Most maps that cities, states, and federal agencies publish are
+*shapefiles*. `read-shapefile` makes a table of any of them, and `map-layer` makes a layer of a map from any table with a
+`shape` column: `read-shapefile`'s, `census-shapes`', `world-shapes`', or `world-lines`'. `clickable-map` draws the layers in a
+notebook, and calls a function of yours when you click a place:
+
+<!-- not run by the tests: it needs the Census's files, and a shapefile -->
+```lisp
+(define counties (census-shapes "county" :state "NY"))
+(define stations (read-shapefile "stations.zip"))               ; or a web address, "https://..."
+
+(clickable-map
+  (list (map-layer counties
+                   :fill "ALAND"                                                          ; colored by a column
+                   :tooltip "NAME"                                                        ; shown when the mouse rests on one
+                   :click (lambda (county) (format "You clicked {}" (row-ref county "NAME"))))
+        (map-layer stations :color "crimson" :label "stations"
+                   :tooltip (lambda (station) (format "{}\n{:,} riders" (row-ref station "name") (row-ref station "riders")))))
+  :title "New York")
+```
+
+The first layer is at the bottom, and the map is fitted to it. Each layer is all places, all lines, or all points.
+
+**What a click does.** The function gets the place's row of the table, so `row-ref` has everything that is known about it. Under
+the map goes, until the next click:
+
+- what the function displays (`display`, `display-table`, a chart);
+- what it returns, if that is text or a widget. Anything else it returns is ignored.
+
+So a function that returns a widget brings up a menu. `widget-menu` makes a little one: a heading, and a button for each choice, a
+list of its label and a function of no arguments. What a choice displays or returns is shown under the buttons, in the same way:
+
+<!-- not run by the tests: it goes with the map above -->
+```lisp
+(define (county-menu county)
+  (widget-menu (row-ref county "NAME")
+    (list "Land area" (lambda () (display (format "{:,.0f} square meters" (row-ref county "ALAND")))))
+    (list "Its tracts" (lambda ()
+                         (clickable-map (map-layer (table-where (census-shapes "tract" :state "NY")
+                                                                "COUNTYFP" (row-ref county "COUNTYFP"))
+                                                   :tooltip "NAME"))))))
+(clickable-map (map-layer counties :tooltip "NAME" :click county-menu))
+```
+
+**Two kinds of tooltip.** `:tooltip` is a column's name or a function:
+
+- **A column's** text is in the page from the start. It costs nothing to show, and is shown even while a cell is running. A place
+  with no value has no tooltip, and numbers of the column that colors the places (`:fill`) are written in the layer's `:format`.
+- **A function** is called, with the place's row, only when the mouse rests on a place, and returns the text (`\n` starts another
+  line), or `'()` for none. So it can look something up, in a database say, for the one place you are interested in, and it
+  always tells of things as they are now. It is called in the kernel, which does one thing at a time, so while a cell is running
+  the tooltip has to wait.
+
+**Coloring places by your own data.** Put the data in the table of places with `table-join`, and use `:fill`. The functions then
+find the data in the row, too:
+
+<!-- not run by the tests: it goes with the map above -->
+```lisp
+(define with-income (table-join counties income "GEOID" 'left))       ; 'left keeps the places that have no data
+(clickable-map (map-layer with-income :fill "income" :format "${:,.0f}" :tooltip "income"))
+```
+
+**Changing the map.** `(clickable-map-set! map layers)` draws other layers in the same widget, so a menu, or a slider beside the map,
+can color it by something else. In an application (see "An application of your own" in the
+[language manual](lisp_interpreter_reference.md#an-application-of-your-own)), call it from `app-watch!`.
+
+**On a map of the whole country**, with Alaska, Hawaii, and Puerto Rico in its corners, what the other layers have in those places
+is drawn in the corners, and what is in other countries is kept out of them. Lines are cut where they leave the country, and places
+that are partly outside it aren't drawn.
+
+The clicks and tooltips come through a small script that is shown with the map, so a page that was closed and opened again shows
+the map, but needs its cell run again before it can be clicked.
+
+#### `(read-shapefile source [:name n :cache-hours h])`
+A shapefile as a table: a row for each place, line, or point, with the file's own columns, and its `shape`. `source` is
+
+- a `.zip` file, as they usually come;
+- a `.shp` file, with its `.dbf` (and `.prj`) beside it;
+- or the web address of a zip file, which is downloaded, and kept for `:cache-hours` (24) before it is downloaded again.
+
+If a zip file has several shapefiles, `:name` says which one; the error without it lists them.
+
+**Coordinates.** Many are not in degrees but in feet or meters on a flat map, such as a State Plane or UTM zone: the `.prj` file says
+which. They are turned into longitude and latitude, so that layers from different places fit together. It knows the Lambert conformal
+conic, transverse Mercator, Albers, and Mercator projections, and the web's (Web Mercator), which are nearly all of those used in the
+United States. For any other, the error names it: ask the publisher for the file in "WGS 84". The difference between NAD 83 and WGS 84,
+a meter or two, is left alone; files in NAD 27, from before 1983, can be off by a hundred meters or so.
+
+`plot-map` draws the places of any shapefile too. Its `:data` matches codes in a `GEOID` column, which another publisher's file may
+not have: use `table-join` and `:fill` then.
+
+#### `(map-layer table [options])`
+| Option | What it does |
+|---|---|
+| `:click` | A function that is called with the row of the place that was clicked (on a `clickable-map`) |
+| `:tooltip` | A column to show when the mouse rests on a place, or a function of its row that returns the text |
+| `:color` | A color (`"steelblue"`, `"#b58863"`), `"none"`, or a function of a row that returns one (`'()` for none). By default the first layer's places are light gray, and those of a layer over it are outlines. |
+| `:fill` | A column of numbers to color by, with a color bar. `:colors`, `:log`, `:fill-min`, `:fill-max`, `:fill-label`, and `:format` are as for `plot-map`. |
+| `:edge-color`, `:edge-width` | The places' outlines, the width in points |
+| `:line-width` | The lines' width, in points (1) |
+| `:symbol`, `:symbol-size` | The points' shape (`"circle"`, `"triangle"`, `"star"`, ... as for `plot-chart`), and its width in points (6) |
+| `:size` | A column that sizes the points: a symbol's area is in proportion to its value. `:symbol-size` is then the largest one's width (20). |
+| `:opacity` | From 0, which can't be seen, to 1, which is solid |
+| `:names` | `#t` to write each one's `NAME` on the map, or another column. A name that would cover another is left out. |
+| `:label` | The layer's name, for the legend |
+
+A layer with neither `:click` nor `:tooltip` isn't in the way of those under it.
+
+#### `(clickable-map layers [options])`
+A widget with the map: the value of a cell shows it. `layers` is a list of layers, or just one; a table is a layer with no options.
+`save-chart` saves the map as an image.
+
+| Option | What it does |
+|---|---|
+| `:title`, `:legend` | The title, and `#f` for no legend or color bars |
+| `:width`, `:height` | The map's size in inches. The default is 8 wide, and as tall as the map needs. |
+| `:area` | A table of places (or a layer) to fit the map to, instead of the first layer |
+| `:cities` | `#t` or how many: name the major cities, as `plot-map` does |
+| `:output` | An Output widget for what the clicks display, instead of under the map |
+
+#### `(clickable-map-set! map layers [options])`
+Draws other layers in a widget that `clickable-map` made. Its options stay as they were, but for those given here. What is under the
+map stays.
+
+#### `(plot-map-layers layers [options])`
+The same map as an ordinary chart, which can't be clicked: inline in a notebook, or a summary at the console. The options are
+`clickable-map`'s, without `:output`.
 
 ### Population and economic statistics on maps
 

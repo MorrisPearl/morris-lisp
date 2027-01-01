@@ -126,12 +126,15 @@ def _holds(widget, is_kind):
 def _notebook_widget(widget):
     """display-widget -- the widget drawn in the output of the cell (an ipywidgets widget; the notebook's frontend
     draws it). One that has a grid is sent with GRID_KEYBOARD_SCRIPT, so that typing in the grid does not run the notebook's
-    shortcuts, and one that has a clickable picture with CLICK_SCRIPT, which tells the kernel of the clicks."""
+    shortcuts, and one that has a clickable picture with CLICK_SCRIPT, which tells the kernel of the clicks -- and with the grid's
+    too, since a click may bring up a grid."""
     if _IPYTHON_AVAILABLE:
         from IPython.display import Javascript
-        for is_kind, script in ((_is_grid, GRID_KEYBOARD_SCRIPT), (is_clickable_picture, CLICK_SCRIPT)):
-            if _holds(widget, is_kind):
-                _ipy_display(Javascript(script))
+        has_picture = _holds(widget, is_clickable_picture)
+        if has_picture or _holds(widget, _is_grid):
+            _ipy_display(Javascript(GRID_KEYBOARD_SCRIPT))
+        if has_picture:
+            _ipy_display(Javascript(CLICK_SCRIPT))
     _ipy_display(widget)
 
 

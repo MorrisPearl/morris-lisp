@@ -1,6 +1,7 @@
 """Charts for the Lisp interpreter: the plot- builtins and save-chart.
 The charts themselves are plot-chart, plot-histogram, and plot-panels, in
-lisp_plot_chart.py, and plot-map and plot-county-map, in lisp_maps.py.
+lisp_plot_chart.py, plot-map and plot-county-map, in lisp_maps.py, and
+plot-map-layers and clickable-map, in lisp_map_layers.py.
 
 A chart goes through two steps:
   1. A builder turns Lisp values into a plain-data "chart spec", a dict
@@ -14,6 +15,7 @@ Only matplotlib is needed to draw or save a chart.
 """
 
 from lisp_core import LispError, NIL
+import lisp_map_layers
 import lisp_maps
 import lisp_plot_chart
 
@@ -43,9 +45,11 @@ except ImportError:
 def draw_chart_on_axes(fig, ax, spec):
     """Draw a chart spec onto a new Matplotlib Figure and its Axes:
     plot-chart's, plot-histogram's, and plot-panels' with lisp_plot_chart,
-    and plot-map's with lisp_maps."""
+    plot-map's with lisp_maps, and plot-map-layers' with lisp_map_layers."""
     if spec.get("kind") == "map":
         lisp_maps.draw(fig, ax, spec)
+    elif spec.get("kind") == "map-layers":
+        lisp_map_layers.draw(fig, ax, spec)
     else:
         lisp_plot_chart.draw(fig, ax, spec)
 
@@ -102,6 +106,19 @@ def make_chart_builtins(plot):
     def plot_county_map(lists, *options):
         return show(lisp_maps.build_county_map_spec(lists, options))
 
+    def plot_map_layers(layers, *options):
+        return show(lisp_map_layers.build_layers_spec(layers, options, "plot-map-layers"))
+
+    def clickable_map(layers, *options):                    # (a widget, which the cell shows; save-chart saves its map)
+        widget = lisp_map_layers.clickable_map(layers, *options)
+        last_chart["spec"] = lisp_map_layers.map_of(widget).spec
+        return widget
+
+    def clickable_map_set(widget, layers, *options):
+        lisp_map_layers.clickable_map_set(widget, layers, *options)
+        last_chart["spec"] = lisp_map_layers.map_of(widget).spec
+        return NIL
+
     def save_chart(filename, width=NIL, height=NIL, dpi=150.0):
         if last_chart["spec"] is None:
             raise LispError("save-chart: no chart has been plotted yet (call plot-chart, "
@@ -117,6 +134,9 @@ def make_chart_builtins(plot):
         "plot-panels": plot_panels,
         "plot-map": plot_map,
         "plot-county-map": plot_county_map,
+        "plot-map-layers": plot_map_layers,
+        "clickable-map": clickable_map,
+        "clickable-map-set!": clickable_map_set,
         "save-chart": save_chart,
     }
 
@@ -126,4 +146,6 @@ def chart_summary_text(spec):
     notebook without matplotlib show instead of drawing the chart."""
     if spec.get("kind") == "map":
         return lisp_maps.summary_text(spec)
+    if spec.get("kind") == "map-layers":
+        return lisp_map_layers.summary_text(spec)
     return lisp_plot_chart.summary_text(spec)
