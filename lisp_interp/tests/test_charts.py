@@ -403,7 +403,10 @@ class TestMaps(LispTestCase):
             return archive
         self.kept = tempfile.mkdtemp()               # where the boundary files are kept, for these tests
         self.addCleanup(shutil.rmtree, self.kept, True)
+        in_2026 = mock.Mock(wraps=datetime)          # the year the tests are in: the newest boundary files they have are 2024's
+        in_2026.date.today.return_value = datetime.date(2026, 10, 1)
         for patcher in (mock.patch.object(lisp_maps.lisp_http, "download", fake_download),
+                        mock.patch.object(lisp_maps, "datetime", in_2026),
                         mock.patch.dict(os.environ, {"LISP_MAPS_DIRECTORY": self.kept})):
             patcher.start()
             self.addCleanup(patcher.stop)
