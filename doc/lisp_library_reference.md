@@ -3930,13 +3930,32 @@ not have: use `table-join` and `:fill` then.
 | `:fill` | A column of numbers to color by, with a color bar. `:colors`, `:log`, `:fill-min`, `:fill-max`, `:fill-label`, and `:format` are as for `plot-map`. |
 | `:edge-color`, `:edge-width` | The places' outlines, the width in points |
 | `:line-width` | The lines' width, in points (1) |
-| `:symbol`, `:symbol-size` | The points' shape (`"circle"`, `"triangle"`, `"star"`, ... as for `plot-chart`), and its width in points (6) |
-| `:size` | A column that sizes the points: a symbol's area is in proportion to its value. `:symbol-size` is then the largest one's width (20). |
+| `:symbol`, `:symbol-size` | The symbols' shape (`"circle"`, `"triangle"`, `"star"`, ... as for `plot-chart`), and its width in points (6) |
+| `:size` | A column that sizes the symbols: a symbol's area is in proportion to its value. `:symbol-size` is then the largest one's width (20). The legend shows what three of the sizes mean. |
+| `:size-label`, `:size-format` | What the legend calls the sizes (the column's name), and a format for their values, such as `"${:,.0f}"` |
+| `:size-max` | The value whose symbol is `:symbol-size` wide, instead of the largest in the table: give two layers the same one, and their symbols can be compared |
+| `:symbol-color` | The color of the symbols on places (red), or a function of a row that returns one (`'()` for no symbol) |
 | `:opacity` | From 0, which can't be seen, to 1, which is solid |
 | `:names` | `#t` to write each one's `NAME` on the map, or another column. A name that would cover another is left out. |
 | `:label` | The layer's name, for the legend |
 
 A layer with neither `:click` nor `:tooltip` isn't in the way of those under it.
+
+**A symbol on each place.** On a layer of places, any of `:symbol`, `:symbol-size`, `:symbol-color`, and `:size` puts a symbol on the
+middle of each one, as `plot-map` and `plot-county-map` do, over whatever colors it. A place with no value for `:size`, or 0 or less,
+has none. To the mouse, a symbol is its place, even where it reaches over the next one. All the layers' symbols are drawn over all of
+their areas and lines. This colors counties by one column, and sizes a circle on each by another:
+
+<!-- not run by the tests: it goes with the map above -->
+```lisp
+(clickable-map (list (map-layer with-income :fill "income" :colors "YlGnBu" :size "deposits" :size-format "${:,.0f}"
+                                            :tooltip "NAME" :click county-menu)
+                     (map-layer (census-shapes "state"))))
+```
+
+For several lists of amounts, as `plot-county-map` has, give a layer for each, with the same `:size-max` and `:size-label`: the legend
+then has the sizes once, in gray. A symbol covers as much whatever its shape is, so a square and a circle compare truly. The places of the later ones
+are only outlines, and `:edge-width 0` leaves those out.
 
 #### `(clickable-map layers [options])`
 A widget with the map: the value of a cell shows it. `layers` is a list of layers, or just one; a table is a layer with no options.

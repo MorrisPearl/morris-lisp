@@ -13,6 +13,7 @@ import lisp_jupyter
 import lisp_map_layers
 import lisp_map_zoom
 import lisp_maps
+import lisp_plot_chart
 import lisp_shapefiles
 
 try:
@@ -290,6 +291,44 @@ class TestLayers(LayerTestCase):
         sizes = self.spec('(list towns (map-layer wells :size "people" :symbol-size 10))')["layers"][1]["sizes"]
         self.assertEqual(sizes, [10, 0, 5])                                 # 4, 0 and 1: a quarter of the area is half as wide
 
+    def test_a_symbol_on_each_place(self):
+        """As plot-map's symbols are: at the middle of each place, its area in proportion to the value."""
+        layer, = self.spec('(map-layer towns :size "people" :symbol "square" :symbol-size 10)')["layers"]
+        plain = lisp_maps.build_map_spec(self.run_lisp("towns"), [lisp_core.Keyword(":symbols"), lisp_core.LispString("people")])
+        at = {value: (x, y) for x, y, value in plain["symbols"]["layers"][0]["points"]}
+        # Bree has 40 people, and Alba 10; Cork has no value, and so no symbol. The largest is first.
+        self.assertEqual([row for row, *_ in layer["symbols"]], [1, 0])
+        for (row, x, y, size, color), people, width in zip(layer["symbols"], (40, 10), (10, 5)):
+            np.testing.assert_allclose((x, y), at[people])
+            self.assertAlmostEqual(size ** 2, math.pi / 4 * width ** 2, delta=0.1)     # (as much as a circle of that width covers)
+            self.assertEqual(color, "tab:red")
+        self.assertEqual(layer["colors"], [lisp_maps.PLAIN_COLOR] * 3)                 # (the places are as they were)
+        # with :size-max, two layers can have the same scale
+        layer, = self.spec('(map-layer towns :size "people" :symbol-size 10 :size-max 160)')["layers"]
+        self.assertAlmostEqual(layer["symbols"][0][3], 5)
+        # all the same size without :size, and a color by the row; no symbol where the color is '()
+        layer, = self.spec("""(map-layer towns :symbol "star" :symbol-color
+                                (lambda (town) (if (string=? (row-ref town "NAME") "Cork") '() "navy")))""")["layers"]
+        self.assertEqual(sorted((row, size, color) for row, _, _, size, color in layer["symbols"]), [(0, 6, "navy"), (1, 6, "navy")])
+        self.assertIsNone(self.spec("towns")["layers"][0]["symbols"])
+
+    def test_the_legend_says_what_the_sizes_mean(self):
+        def legend(source):
+            found = self.draw(self.spec(source)).get_legend()
+            return found and (found.get_title().get_text(), [text.get_text() for text in found.get_texts()])
+        sized = '(map-layer towns :size "people" :size-label "population ($)" :size-format "{:,.0f}" %s)'
+        title, texts = legend(sized % "")
+        self.assertEqual((title, texts), ("population (\\$)", [lisp_plot_chart.formatted_number(value, "{:,.0f}")
+                                                               for value in lisp_maps.legend_values(40.0)]))
+        title, texts = legend('(list %s (map-layer roads :label "roads"))' % (sized % ':label "towns"'))
+        self.assertEqual((title, texts[:3]), ("", ["towns", "roads", "population ($): 25"]))
+        # two layers on the same scale have their sizes in the legend once, and on different ones each has its own
+        two = '(list (map-layer towns :size "people" :size-max %d) (map-layer towns :size "people" :symbol "star" :size-max 100))'
+        self.assertEqual([len(legend(two % most)[1]) for most in (100, 200)], [3, 6])
+        self.assertIsNotNone(legend('(map-layer wells :size "people")'))                 # (points too)
+        self.assertIsNone(legend("(list %s) :legend #f" % (sized % "")))
+        self.assertIsNone(legend("towns"))
+
     def test_names_cities_and_a_legend(self):
         spec = self.spec('(list (map-layer towns :names #t) (map-layer wells :names "NAME" :label "wells") (map-layer roads :label "roads"))')
         axes = self.draw(spec)
@@ -367,6 +406,10 @@ class TestLayers(LayerTestCase):
         self.assertGreater(os.path.getsize(path), 1000)
 
     def test_mistakes(self):
+        self.assertLispError('(map-layer roads :symbol "star")', "symbols are for places or points, and this is a layer of lines")
+        self.assertLispError('(map-layer wells :symbol-color "red")', "a layer of points has :color")
+        self.assertLispError('(map-layer towns :symbol-color 5)', ":symbol-color is a color or a function of a row")
+        self.assertLispError('(map-layer towns :size "people" :size-max 0)', ":size-max is the value whose symbol is :symbol-size wide")
         for source, message in (
                 ("(map-layer 5)", "not a table"),
                 ('(map-layer (make-table "a" #(1 2)))', "expected a table with a shape column"),
@@ -461,6 +504,30 @@ class TestClickableMap(LayerTestCase):
         self.assertEqual([part.getAttribute("data-hover") for part in self.parts()], ["0:0", "0:1", "0:2"])
         self.assertEqual(self.hover("0:0"), "Alba\n10 people")
         self.assertEqual(self.run_lisp("asked"), 1)
+
+    def test_a_symbol_is_its_place_to_the_mouse(self):
+        self.make("""(list (map-layer towns :size "people" :symbol-size 50 :tooltip "people" :size-format "{:,.0f} people" :click list)
+                           (map-layer wells :click list))""")
+        circles = self.parts("circle")
+        self.assertEqual([(one.getAttribute("data-click"), one.getAttribute("data-tooltip")) for one in circles],
+                         [("0:1", "40 people"), ("0:0", "10 people")])
+        self.assertAlmostEqual(float(circles[0].getAttribute("r")), 50 / 72 * 96 / 2, delta=0.1)
+        # they are over everything else, and on their places
+        parts = [part for part in self.svg().getElementsByTagName("*") if part.getAttribute("class").startswith("morris-lisp-place")]
+        self.assertEqual([part.getAttribute("data-click") for part in parts[-2:]], ["0:1", "0:0"])
+        for circle in circles:
+            outline, = [part for part in self.parts() if part.getAttribute("data-click") == circle.getAttribute("data-click")]
+            points = self.points(outline)
+            at = [float(circle.getAttribute("cx")), float(circle.getAttribute("cy"))]
+            np.testing.assert_allclose(at, (points.min(axis=0) + points.max(axis=0)) / 2, atol=3)
+        # zoomed in, a symbol stays the size it was
+        x, y, width, height = self.frame()
+        self.zoom(*np.clip((np.array(at) - (x, y)) / (width, height) - 0.1, 0, 0.8), 0.2)
+        alba = self.parts("circle")[-1]
+        self.assertEqual((alba.getAttribute("data-click"), alba.getAttribute("r")), ("0:0", circles[1].getAttribute("r")))
+        # a layer with nothing to click isn't in the way
+        self.make('(map-layer towns :size "people")')
+        self.assertEqual(self.parts("circle"), [])
 
     def test_layers_that_do_nothing_are_not_in_the_way(self):
         self.make('(list (map-layer towns :tooltip "NAME") (map-layer roads) (map-layer wells))')

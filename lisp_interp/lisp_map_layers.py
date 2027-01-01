@@ -24,13 +24,13 @@ import numpy as np
 
 from lisp_core import LispError, LispString, NIL, apply_proc, keyword_options, pairs_to_list, to_display_string
 from lisp_tables import column_values, find_column, is_table, table_columns, table_row
-from lisp_maps import (BORDER_COLOR, BORDER_WIDTH, NAME_FONT_SIZE, NO_DATA_COLOR, PLAIN_COLOR, Labels, center_of, color_by_values,
-                       color_scale, draw_cities, draw_color_bar, fitted_projection, has_insets, map_cities, number_or_none, outline_path,
-                       overlay_projection, projected_shapes, write_names)
+from lisp_maps import (BORDER_COLOR, BORDER_WIDTH, NAME_FONT_SIZE, NO_DATA_COLOR, PLAIN_COLOR, Labels, area_correction, center_of, color_by_values,
+                       color_scale, draw_cities, draw_color_bar, fitted_projection, has_insets, legend_values, map_cities, number_or_none,
+                       outline_path, overlay_projection, projected_shapes, symbol_style, value_text, write_names)
 from lisp_map_zoom import (BUTTONS_HEIGHT, BUTTONS_WIDTH, FRAME_CLASS, MAP_CLASS, VIEW_CLASS, WHOLE_MAP, WINDOW_CLASS, ZOOM_STYLE, ZOOMED_CLASS,
                            typed_view, view_text, zoom_buttons)
 from lisp_pictures import CHOSEN_CLASS, hidden_text_box, picture_widget, tooltip_text, without_time
-from lisp_plot_chart import SYMBOLS, formatted_number, is_number, is_off
+from lisp_plot_chart import SYMBOLS, formatted_number, is_number, is_off, number_format
 from lisp_shapefiles import LineShape, PointShape, Shape
 from lisp_widgets import _brief, _ipywidgets, callback, check_function, check_widget, is_widget, output_widget
 
@@ -49,7 +49,10 @@ except ImportError:
     matplotlib = None           # (checked before anything is drawn)
 
 LAYER_OPTIONS = ["color", "fill", "fill-label", "colors", "log", "fill-min", "fill-max", "format", "edge-color", "edge-width",
-                 "line-width", "symbol", "symbol-size", "size", "opacity", "names", "label", "click", "tooltip"]
+                 "line-width", "symbol", "symbol-size", "symbol-color", "size", "size-max", "size-label", "size-format", "opacity", "names",
+                 "label", "click", "tooltip"]
+# Any of these puts a symbol on each place of a layer of areas
+SYMBOL_OPTIONS = ["symbol", "symbol-size", "symbol-color", "size"]
 MAP_OPTIONS = ["title", "width", "height", "legend", "cities", "area", "insets"]
 WIDGET_OPTIONS = MAP_OPTIONS + ["output"]
 
@@ -60,7 +63,11 @@ SHORTEST_MAP, TALLEST_MAP = 3.0, 12.0       # inches, unless :height says
 LINE_WIDTH = 1.0                # points
 SYMBOL_SIZE = 6.0               # points: the symbols' width
 LARGEST_SYMBOL_SIZE = 20.0      # points: the largest symbol's width, when :size makes them differ
+PLACE_SYMBOL_COLOR = "tab:red"  # a symbol on an area, unless :symbol-color says
+LEGEND_COLUMNS = 4              # how many entries are side by side in the legend
+LEAST_KEY_ROOM = 0.7            # of an entry in the legend, in letter heights: what matplotlib gives it
 KEY_SYMBOL_SIZE = 7.0           # points: a symbol in the legend
+SYMBOLS_ORDER = 3               # where the symbols on places are drawn: over the layers, which are at 1, and under the names, at 5
 NAME_GAP = 2.0                  # points: between a symbol and its name
 
 # The picture on the page
@@ -116,7 +123,7 @@ def map_layer(table, *options):
     shape column, such as read-shapefile's.
     How it looks: :color, a color, or a function of a row that returns one; or :fill, a column of numbers, with :colors, :log,
     :fill-min, :fill-max, :format, and :fill-label as for plot-map; :edge-color and :edge-width of places; :line-width of lines;
-    :symbol, :symbol-size, and :size (a column) of points; :opacity; :names, a column to write on the map (#t for NAME);
+    :symbol, :symbol-size, and :size (a column) of points, or to put a symbol, of :symbol-color, on each place; :opacity; :names, a column to write on the map (#t for NAME);
     :label, its name in the legend.
     What the mouse does, on a clickable-map: :click, a function that is called with the row that was clicked; and :tooltip, a
     column to show when the mouse rests on a place, or a function of the row that returns the text."""
@@ -145,6 +152,15 @@ def map_layer(table, *options):
         check_function(options["color"], "%s: :color is a color or a function of a row:" % who)
     if "color" in options and "fill" in options:
         raise LispError("%s: give :color (a color) or :fill (a column of numbers), not both" % who)
+    kind = kinds.pop() if kinds else "places"
+    if kind == "lines" and any(name in options for name in SYMBOL_OPTIONS):
+        raise LispError("%s: symbols are for places or points, and this is a layer of lines" % who)
+    if kind == "points" and "symbol-color" in options:
+        raise LispError("%s: :symbol-color is for the symbols on places: a layer of points has :color" % who)
+    if "symbol-color" in options and not isinstance(options["symbol-color"], str):
+        check_function(options["symbol-color"], "%s: :symbol-color is a color or a function of a row:" % who)
+    if "size-max" in options and not (is_number(options["size-max"]) and options["size-max"] > 0):
+        raise LispError("%s: :size-max is the value whose symbol is :symbol-size wide: a number above 0" % who)
     if str(options.get("symbol", "circle")) not in SYMBOLS:
         raise LispError("%s: there's no symbol %s -- the symbols are %s" % (who, options["symbol"], ", ".join(SYMBOLS)))
     for name in ("edge-width", "line-width", "symbol-size", "opacity"):
@@ -152,7 +168,7 @@ def map_layer(table, *options):
             raise LispError("%s: :%s is a number, 0 or more, not %s" % (who, name, _brief(options[name])))
     if options.get("opacity", 1) > 1:
         raise LispError("%s: :opacity is from 0, which can't be seen, to 1, which is solid" % who)
-    return MapLayer(table, shapes, kinds.pop() if kinds else "places", options)
+    return MapLayer(table, shapes, kind, options)
 
 
 def checked_color(color, who):
@@ -173,21 +189,54 @@ def layer_colors(layer, number, drawn, who):
             color = PLAIN_COLOR if number == 0 else "none"
         else:
             color = LAYER_COLORS[number % len(LAYER_COLORS)]
+    return colors_of_rows(color, layer, drawn, who)
+
+
+def colors_of_rows(color, layer, drawn, who):
+    """The color of each row drawn, from a color, or a function of a row that returns one."""
     if isinstance(color, str):
         return [checked_color(color, who)] * len(drawn)
     return [checked_color(apply_proc(color, [table_row(layer.table, row)]), who) for row in drawn]
 
 
-def symbol_sizes(layer, drawn, who):
-    """The width, in points, of each point's symbol. With :size, a column, a symbol's area is in proportion to its value, and one
-    with no value, or a value of 0 or less, isn't drawn (its size is 0)."""
-    column = layer.options.get("size")
-    if column is None:
-        return [float(layer.options.get("symbol-size", SYMBOL_SIZE))] * len(drawn)
-    values = column_values(find_column(table_columns(layer.table, who), str(column), who))
+def symbol_scale(layer, drawn, who):
+    """What :size, a column, says of a layer's symbols: each row's value, the value (most) whose symbol is so many points wide
+    (width), and what the legend says. None without :size."""
+    options = layer.options
+    if "size" not in options:
+        return None
+    column = str(options["size"])
+    values = column_values(find_column(table_columns(layer.table, who), column, who))
     values = [max(number_or_none(values[row]) or 0.0, 0.0) for row in drawn]
-    largest = max(values, default=0.0) or 1.0
-    return [float(layer.options.get("symbol-size", LARGEST_SYMBOL_SIZE)) * (value / largest) ** 0.5 for value in values]
+    largest = max(values, default=0.0)
+    return {"column": column, "values": values, "most": float(options.get("size-max", largest)) or 1.0,
+            "width": float(options.get("symbol-size", LARGEST_SYMBOL_SIZE)), "label": str(options.get("size-label", column)),
+            "legend_values": legend_values(largest), "format": number_format(options.get("size-format"), who, ":size-format")}
+
+
+def symbol_width(value, scale, symbol):
+    """The width, in points, of the symbol of a value: its area is in proportion to the value, and the same whatever its shape is."""
+    return scale["width"] * (area_correction(symbol) * value / scale["most"]) ** 0.5
+
+
+def symbol_sizes(layer, drawn, scale):
+    """The width, in points, of each row's symbol: all the same without a scale. With one, a row with no value, or a value of 0 or
+    less, isn't drawn (its size is 0)."""
+    if scale is None:
+        return [float(layer.options.get("symbol-size", SYMBOL_SIZE))] * len(drawn)
+    symbol = str(layer.options.get("symbol", "circle"))
+    return [symbol_width(value, scale, symbol) for value in scale["values"]]
+
+
+def symbols_on_places(layer, drawn, on_map, sizes, who):
+    """The symbols on a layer of areas, each on the middle of its place, the largest first, so that the small ones stay in sight:
+    (row, x, y, size, color) of each. None if the layer has no symbols."""
+    if layer.kind != "places" or not any(name in layer.options for name in SYMBOL_OPTIONS):
+        return None
+    colors = colors_of_rows(layer.options.get("symbol-color", PLACE_SYMBOL_COLOR), layer, drawn, who)
+    symbols = [(row, *map(float, center_of(on_map[row])), size, color)
+               for row, size, color in zip(drawn, sizes, colors) if size > 0 and color is not None]
+    return sorted(symbols, key=lambda symbol: -symbol[3])
 
 
 def layer_spec(layer, number, project, who):
@@ -208,16 +257,19 @@ def layer_spec(layer, number, project, who):
         values = column_values(find_column(columns, column, who))
         names = [(row, cell_text(values[row])) for row in drawn if cell_text(values[row])]
     over_another = number > 0 and fill is None
+    scale = symbol_scale(layer, drawn, who)
+    sizes = symbol_sizes(layer, drawn, scale)
     return {"layer": layer, "kind": layer.kind, "rows": drawn, "on_map": [on_map[row] for row in drawn],
             "fill": fill, "colors": None if fill else layer_colors(layer, number, drawn, who),
             "edge_color": str(options.get("edge-color", "white" if fill else BORDER_COLOR if over_another else "gray")),
             "edge_width": float(options.get("edge-width", 0.3 if fill else BORDER_WIDTH if over_another else 0.5)),
             "line_width": float(options.get("line-width", LINE_WIDTH)),
             "symbol": str(options.get("symbol", "circle")),
-            "sizes": symbol_sizes(layer, drawn, who) if layer.kind == "points" else None,
+            "sizes": sizes if layer.kind == "points" else None,
+            "symbols": symbols_on_places(layer, drawn, on_map, sizes, who), "scale": scale,
             "opacity": float(options.get("opacity", 1.0)),
             "names": names and names_on_map(names, on_map, layer.kind),
-            "name_gap": None if layer.kind != "points" else max(symbol_sizes(layer, drawn, who), default=0.0) / 2 + NAME_GAP,
+            "name_gap": None if layer.kind != "points" else max(sizes, default=0.0) / 2 + NAME_GAP,
             "label": str(options["label"]) if "label" in options else None}
 
 
@@ -304,6 +356,14 @@ def cities_on_map(options, area, outlined, project, who):
                       has_insets(options))
 
 
+def add_symbols(ax, one, number):
+    """Draw the symbols on a layer's places. They go over every layer's areas and lines, as plot-map's do."""
+    if not one["symbols"]:
+        return
+    _, x, y, sizes, colors = zip(*one["symbols"])
+    ax.scatter(x, y, s=[size ** 2 for size in sizes], zorder=SYMBOLS_ORDER + number / 100, **symbol_style(colors, one["symbol"]))
+
+
 def add_layer(ax, one, number):
     """Draw a layer on ax, over those before it. Returns what matplotlib calls it, a collection, for its color bar."""
     colors = None if one["fill"] else ["none" if color is None else color for color in one["colors"]]
@@ -333,8 +393,62 @@ def add_layer(ax, one, number):
     return drawn
 
 
+def symbol_color(one):
+    """The color of a layer's symbols in the legend: its first one's."""
+    if one["symbols"]:
+        return one["symbols"][0][4]
+    return NO_DATA_COLOR if one["fill"] else next((color for color in one["colors"] if color is not None), "none")
+
+
+def same_scales(layers):
+    """The layers whose symbols have sizes, in lists of those on the same scale."""
+    groups = {}
+    for one in layers:
+        scale = one["scale"]
+        if scale and scale["legend_values"]:
+            groups.setdefault((scale["label"], scale["most"], scale["width"], scale["format"]), []).append(one)
+    return list(groups.values())
+
+
+def size_keys(ax, layers):
+    """The entries in the legend that say what the sizes of the symbols of some layers, all on the same scale, mean: (drawn, value as
+    text) of each. They are like the layer's symbols, or gray circles if they stand for several layers'."""
+    color, symbol = (symbol_color(layers[0]), layers[0]["symbol"]) if len(layers) == 1 else ("gray", "circle")
+    scale = max((one["scale"] for one in layers), key=lambda scale: scale["legend_values"][0])
+    return [(ax.scatter([], [], s=symbol_width(value, scale, symbol) ** 2, **symbol_style(color, symbol)), value_text(value, scale))
+            for value in scale["legend_values"]]
+
+
+def draw_legend(ax, spec):
+    """The legend, under the map: the layers that have a :label, and the sizes of the symbols of those that have a :size. If there
+    is nothing in it but one layer's sizes, what they are is its title; otherwise each size says it."""
+    entries = [(legend_key(one), one["label"]) for one in spec["layers"] if one["label"] is not None]
+    sized = same_scales(spec["layers"])
+    title = None
+    if len(sized) == 1 and not entries:
+        title = sized[0][0]["scale"]["label"].replace("$", "\\$")              # (not matplotlib's mathematics)
+        entries = size_keys(ax, sized[0])
+    else:
+        for layers in sized:
+            entries += [(key, "%s: %s" % (layers[0]["scale"]["label"], text)) for key, text in size_keys(ax, layers)]
+    if not entries:
+        return
+    # room for the largest symbol: matplotlib measures a legend's entries in letter heights
+    widest = max([symbol_width(one["scale"]["legend_values"][0], one["scale"], one["symbol"]) for layers in sized for one in layers],
+                 default=0.0)
+    room = max(LEAST_KEY_ROOM, widest / rcParams["font.size"])
+    legend = ax.legend([key for key, _ in entries], [text for _, text in entries], title=title, loc="upper center",
+                       bbox_to_anchor=(0.5, 0.0), ncol=min(len(entries), LEGEND_COLUMNS), frameon=False, fontsize=rcParams["font.size"],
+                       handleheight=room, handlelength=max(2.0, room))
+    for text in legend.get_texts():
+        text.set_parse_math(False)
+
+
 def legend_key(one):
     """A layer's entry in the legend: a patch of its color, a line, or its symbol -- of its first row's color."""
+    if one["symbols"]:
+        return matplotlib.lines.Line2D([], [], color=symbol_color(one), marker=SYMBOLS[one["symbol"]], markersize=KEY_SYMBOL_SIZE,
+                                       linestyle="none")
     color = NO_DATA_COLOR if one["fill"] else next((color for color in one["colors"] if color is not None), "none")
     if one["kind"] == "places":
         return matplotlib.patches.Patch(facecolor=color, edgecolor=one["edge_color"])
@@ -348,6 +462,8 @@ def draw_layers(ax, spec):
     ax.set_aspect("equal")
     ax.set_axis_off()
     drawn = [add_layer(ax, one, number) for number, one in enumerate(spec["layers"])]
+    for number, one in enumerate(spec["layers"]):
+        add_symbols(ax, one, number)
     left, right, bottom, top = spec["extent"]
     ax.set_xlim(left, right)
     ax.set_ylim(bottom, top)
@@ -376,10 +492,8 @@ def draw(fig, ax, spec):
         if one["fill"] and spec["legend"]:
             draw_color_bar(fig, ax, drawn, one["fill"])
     ax.set_title(spec["title"])
-    labeled = [one for one in spec["layers"] if one["label"] is not None]
-    if labeled and spec["legend"]:
-        ax.legend([legend_key(one) for one in labeled], [one["label"] for one in labeled], loc="upper center",
-                  bbox_to_anchor=(0.5, 0.0), ncol=min(len(labeled), 4), frameon=False, fontsize=rcParams["font.size"])
+    if spec["legend"]:
+        draw_legend(ax, spec)
     fig.tight_layout()
     fig.tight_layout()          # (again: the first only then knows the shape the map's equal aspect leaves it)
     draw_names(fig, ax, spec)
@@ -405,6 +519,10 @@ def summary_text(spec):
             line = "  %s: %s" % (one["label"], line.strip())
         if one["fill"]:
             line += ", %d colored by %s" % (sum(1 for v in one["fill"]["values"] if v is not None), one["fill"]["column"])
+        if one["symbols"] is not None:
+            line += ", symbols on %d" % len(one["symbols"])
+        if one["scale"]:
+            line += ", sized by %s" % one["scale"]["column"]
         lines.append(line)
     return "\n".join(lines) + "\n"
 
@@ -443,19 +561,56 @@ def dot_text(x, y, radius, attributes):
     return '<circle cx="%.1f" cy="%.1f" r="%.1f" %s/>' % (x, y, radius, attributes)
 
 
-def layer_parts(one, number, to_page, page_box):
-    """The SVG of a layer's places, to put over the map: what the mouse is on, and a click is of. to_page: turns points on the
-    map into pixels on the page; page_box: the part of the page that the map is in, (left, top, right, bottom)."""
+def mouse_attributes(one, number):
+    """What the script in the page needs to know of a layer's places: a function of a row that returns its SVG attributes. None if
+    the layer has neither :click nor :tooltip."""
     options = one["layer"].options
     if "click" not in options and "tooltip" not in options:
-        return []                                           # (and a layer below this one can be clicked through it)
+        return None
     tooltips = None
     if isinstance(options.get("tooltip"), str):
         column = str(options["tooltip"])
-        # (the numbers that color the places are written as the color bar writes them)
-        number_format = one["fill"]["format"] if one["fill"] and one["fill"]["column"] == column else None
+        # (the numbers that color the places, or size their symbols, are written as the legend writes them)
+        written = [scale["format"] for scale in (one["fill"], one["scale"]) if scale and scale["column"] == column and scale["format"]]
+        number_format = written[0] if written else None
         values = column_values(find_column(table_columns(one["layer"].table, "map-layer"), column, "map-layer"))
         tooltips = [cell_text(value, number_format) for value in values]
+
+    def attributes(row):
+        name = "%d:%d" % (number, row)
+        found = ['class="%s%s"' % (PLACE_CLASS, " %s-line" % PLACE_CLASS if one["kind"] == "lines" else "")]
+        if "click" in options:
+            found.append('data-click="%s"' % name)
+        if tooltips is not None:
+            found.append('data-tooltip="%s"' % html.escape(tooltips[row]))
+        elif "tooltip" in options:
+            found.append('data-hover="%s"' % name)
+        return " ".join(found)
+    return attributes
+
+
+def symbol_parts(one, number, to_page, page_box):
+    """The SVG of the symbols on a layer's places, as layer_parts has of the places: a symbol is its place to the mouse, even where
+    it reaches over the next one."""
+    attributes_of = mouse_attributes(one, number)
+    if attributes_of is None or not one["symbols"]:
+        return []
+    left, top, right, bottom = page_box
+    rows, x, y, sizes, _ = zip(*one["symbols"])
+    parts = []
+    for row, (across, down), size in zip(rows, to_page(np.column_stack([x, y])), sizes):
+        radius = size / 72 * PIXELS_PER_INCH / 2
+        if left - radius <= across <= right + radius and top - radius <= down <= bottom + radius:
+            parts.append(dot_text(across, down, radius, attributes_of(row)))
+    return parts
+
+
+def layer_parts(one, number, to_page, page_box):
+    """The SVG of a layer's places, to put over the map: what the mouse is on, and a click is of. to_page: turns points on the
+    map into pixels on the page; page_box: the part of the page that the map is in, (left, top, right, bottom)."""
+    attributes_of = mouse_attributes(one, number)
+    if attributes_of is None:
+        return []                                           # (and a layer below this one can be clicked through it)
     left, top, right, bottom = page_box
     parts = []
     for position, (row, rings) in enumerate(zip(one["rows"], one["on_map"])):
@@ -464,15 +619,7 @@ def layer_parts(one, number, to_page, page_box):
         (low_x, low_y), (high_x, high_y) = points.min(axis=0), points.max(axis=0)
         if high_x < left or low_x > right or high_y < top or low_y > bottom:
             continue                                        # off the map
-        name = "%d:%d" % (number, row)
-        attributes = ['class="%s%s"' % (PLACE_CLASS, " %s-line" % PLACE_CLASS if one["kind"] == "lines" else "")]
-        if "click" in options:
-            attributes.append('data-click="%s"' % name)
-        if tooltips is not None:
-            attributes.append('data-tooltip="%s"' % html.escape(tooltips[row]))
-        elif "tooltip" in options:
-            attributes.append('data-hover="%s"' % name)
-        attributes = " ".join(attributes)
+        attributes = attributes_of(row)
         if one["kind"] == "points":
             radius = max(POINT_REACH, one["sizes"][position] / 72 * PIXELS_PER_INCH / 2)
             parts.append("<g %s>%s</g>" % (attributes, "".join(dot_text(x, y, radius, "") for x, y in points)))
@@ -549,6 +696,8 @@ def map_svg(spec, whole, view=WHOLE_MAP, fit=1, layers=1):
     parts = []
     for number, one in enumerate(spec["layers"]):
         parts += layer_parts(one, number, to_page, frame)
+    for number, one in enumerate(spec["layers"]):           # (over all the places, as they are drawn)
+        parts += symbol_parts(one, number, to_page, frame)
 
     name = "morris-lisp-map-" + uuid.uuid4().hex            # (the image is shown twice, but is in the page once)
     box = 'x="%.3f" y="%.3f" width="%.3f" height="%.3f"' % (left, top, width, height)
