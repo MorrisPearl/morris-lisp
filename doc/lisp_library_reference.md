@@ -3980,6 +3980,39 @@ a meter or two, is left alone; files in NAD 27, from before 1983, can be off by 
 `plot-map` draws the places of any shapefile too. Its `:data` matches codes in a `GEOID` column, which another publisher's file may
 not have: use `table-join` and `:fill` then.
 
+#### `(shape-points shape)`
+Every corner of a shape, as numbers. Each cell of a `shape` column, whether from `read-shapefile`, `census-shapes`, `world-shapes`, or
+`world-lines`, holds all the corners that the file has for that place, though it prints only as `#<shape: 2 rings>`. This returns them
+as a list of rings, each a list of points, `(longitude latitude)`:
+
+| A shape of | Is |
+|---|---|
+| A place | A ring for each piece of it, and for each hole. A ring ends with the point that it starts with. The outside of a piece goes clockwise, and a hole counterclockwise, if the file keeps to the rules. |
+| A line | A list for each of its parts, which aren't closed |
+| A point | One list of one point; or of several, if they are one record of the file |
+
+So a program can measure things. This finds the length of a street, or of a county's border, with its holes:
+
+<!-- not run by the tests: it needs a shapefile of streets -->
+```lisp
+(define miles-per-degree 69.1)          ; of latitude; a degree of longitude is shorter, the farther from the equator it is
+
+(define (miles-between a b)
+  (let ((north (- (cadr b) (cadr a)))
+        (east (* (- (car b) (car a)) (cos (* (cadr a) (/ pi 180))))))
+    (* miles-per-degree (sqrt (+ (* north north) (* east east))))))
+
+(define (miles-along line)
+  (apply + (map miles-between line (cdr line))))          ; each point, with the one after it
+
+(define (shape-miles shape)
+  (apply + (map miles-along (shape-points shape))))
+
+(shape-miles (row-ref (table-row streets 0) "shape"))
+```
+
+That is for points close together, as a street's are: it takes the earth between two of them to be flat.
+
 #### `(map-layer table [options])`
 | Option | What it does |
 |---|---|

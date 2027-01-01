@@ -129,6 +129,16 @@ class TestReadShapefile(ShapefileTestCase):
         self.assertEqual(self.first_point("heights"), [1, 2])
         self.assertEqual(self.first_point("wells"), [5, 6])
 
+        def points(name):
+            return '(shape-points (row-ref (table-row %s 0) "shape"))' % name
+        self.assertShows("(car %s)" % points("places"), "((1.0 2.0) (1.0 3.0) (2.0 3.0) (2.0 2.0) (1.0 2.0))")
+        self.assertShows("(map length %s)" % points("places"), "(5 5)")
+        self.assertShows('(shape-points (row-ref (table-row places 1) "shape"))', "()")
+        self.assertShows(points("roads"), "(((0.0 0.0) (1.0 1.0)) ((2.0 2.0) (3.0 3.0)))")
+        self.assertShows(points("wells"), "(((5.0 6.0)))")
+        self.assertShows(points("groups"), "(((5.0 6.0) (7.0 8.0)))")
+        self.assertLispError("(shape-points places)", "shape-points: expected a shape, from a table's shape column, not")
+
     def test_columns(self):
         fields = [("NAME", "C", 12), ("POP2020", "N", 8), ("BUILT", "D", 8)]
         self.define("t", POINT, [([[(0, 0)]], ["Köln", 5, "20240229"]), ([[(0, 0)]], ["b", "", ""])], fields)

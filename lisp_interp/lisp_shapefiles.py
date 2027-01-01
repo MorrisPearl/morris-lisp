@@ -3,6 +3,7 @@ agencies, and others. read-shapefile reads any of them into a table, a row for e
 
   (read-shapefile "districts.zip")                        ; a file, zipped or not
   (read-shapefile "https://example.org/stations.zip")     ; a page on the web
+  (shape-points shape)                                    ; the corners of one of its shapes, as lists of numbers
 
 A shapefile is several files with one name, usually zipped together: .shp has the outlines, .dbf each one's codes and names,
 .prj says what the outlines' numbers are, and .cpg how the names' letters are written. This module reads them itself. The maps
@@ -26,7 +27,7 @@ import zipfile
 
 import numpy as np
 
-from lisp_core import LispError, LispString, LispVector, keyword_options
+from lisp_core import LispError, LispString, LispVector, _brief, keyword_options, list_to_pairs
 from lisp_tables import column_vector, make_table_value
 import lisp_http
 
@@ -542,6 +543,17 @@ def read_shapefile_builtin(source, *options):
     return make_table_value(columns + [("shape", LispVector(shapes))])
 
 
+def shape_points(shape):
+    """(shape-points shape) -- every corner of a shape, from the shape column of read-shapefile, census-shapes, world-shapes, or
+    world-lines: a list of its rings, each a list of points, (longitude latitude). A ring of a place ends with the point that it
+    starts with. The outside edge of each piece goes clockwise, and that of a hole counterclockwise, as shapefiles have them. A
+    line has a list for each of its parts, and a point is one list of one point."""
+    if not isinstance(shape, Shape):
+        raise LispError("shape-points: expected a shape, from a table's shape column, not %s" % _brief(shape))
+    return list_to_pairs([list_to_pairs([list_to_pairs(point) for point in ring.tolist()]) for ring in shape.rings])
+
+
 BUILTINS = {
     "read-shapefile": read_shapefile_builtin,
+    "shape-points": shape_points,
 }
