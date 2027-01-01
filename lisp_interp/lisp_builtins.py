@@ -22,8 +22,6 @@ import os
 import random
 import string
 import sys
-import xml.dom.minidom
-import xml.parsers.expat
 
 import numpy as np
 
@@ -113,7 +111,9 @@ import lisp_tastytrade
 import lisp_time_series
 import lisp_vector_math
 import lisp_widgets
+import lisp_pictures
 import lisp_deal_tree
+from lisp_pictures import svg_picture
 
 
 # ---------------------------------------------------------------------------
@@ -1891,26 +1891,6 @@ class OutputChannel:
 # returns them as a {lisp-name: function} table, the same shape as the
 # tables above.
 
-SVG_NAMESPACE = "http://www.w3.org/2000/svg"
-
-
-def svg_picture(text):
-    """The <svg> element of the text, as text: an error if the text is not
-    well-formed XML or its outermost element is not <svg>. A declaration
-    (<?xml ...?>) or a comment before it is left out, and the SVG namespace is
-    added if it has none, which a browser needs to draw it as a picture."""
-    try:
-        document = xml.dom.minidom.parseString(str(text))
-    except xml.parsers.expat.ExpatError as e:
-        raise LispError("display-svg: the SVG is not well-formed XML: %s" % e)
-    svg = document.documentElement
-    if svg.tagName != "svg":
-        raise LispError("display-svg: expected an <svg> element, and the text is a <%s>" % svg.tagName)
-    if not svg.hasAttribute("xmlns"):
-        svg.setAttribute("xmlns", SVG_NAMESPACE)
-    return svg.toxml()
-
-
 def make_output_builtins(out, markdown, html, svg):
     """display, newline, print, redirect-output, reset-output,
     display-markdown, display-html and display-svg. `markdown`, `html` and
@@ -1972,10 +1952,9 @@ def make_output_builtins(out, markdown, html, svg):
         redirected output), text is written instead, or, without it, a line
         that says there is a picture. An error if svg is not an <svg> element
         of well-formed XML."""
-        for name, value in (("svg", svg_text), ("text", text)):
-            if value is not None and not isinstance(value, LispString):
-                raise LispError("display-svg: expected a string for %s, got %s" % (name, _brief(value)))
-        picture = svg_picture(svg_text)
+        if text is not None and not isinstance(text, LispString):
+            raise LispError("display-svg: expected a string for text, got %s" % _brief(text))
+        picture = svg_picture(svg_text, "display-svg")
         if svg is not None and not out.is_redirected():
             svg(picture)
         else:
@@ -2336,7 +2315,7 @@ SHARED_BUILTIN_TABLES = (
     lisp_http.BUILTINS, lisp_json.BUILTINS, lisp_factors.BUILTINS,
     lisp_tastytrade.BUILTINS, lisp_futures.BUILTINS, lisp_rates.BUILTINS, lisp_term_premium.BUILTINS, lisp_simplex.BUILTINS,
     lisp_backgammon.BUILTINS, lisp_baseball.BUILTINS, lisp_investment_paths.BUILTINS, lisp_portfolio.BUILTINS, lisp_finance.BUILTINS, lisp_options.BUILTINS,
-    lisp_clock.BUILTINS, lisp_calendar.BUILTINS, lisp_widgets.BUILTINS, lisp_deal_tree.BUILTINS,
+    lisp_clock.BUILTINS, lisp_calendar.BUILTINS, lisp_widgets.BUILTINS, lisp_pictures.BUILTINS, lisp_deal_tree.BUILTINS,
 )
 
 

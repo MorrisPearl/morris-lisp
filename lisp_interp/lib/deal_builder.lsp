@@ -39,7 +39,7 @@
 
 (require "deal.lsp")
 (require "deal_pricing.lsp")
-(require "widgets.lsp")
+(require "application.lsp")
 
 (defstruct split-form title kind help fields defaults describe plan)
 ; title: the name of the tab; kind: the kind of split that it makes, the name of its struct, such as sequential-split (a split that is in the
@@ -100,9 +100,9 @@ line that says what was done. The deal tree and the deal builder both do it this
         (format "Changed the split of {}: it is a {} split into {}, and what is under them is worked out again."
                 name (split-label (split-plan-split plan)) children))))
 
-(defstruct deal-gui deal forms grid flows panel messages delete-row delete-button confirm-button cancel-button (chosen '()) (names '()))
-; the deal being built, the split-forms, the widgets (the grid, the place under it for the cash flows of a tranche, the panel, ...), the name of
-; the tranche chosen ('() if none), and the names of the tranches in the rows of the grid
+(defstruct deal-gui deal forms app grid flows panel messages delete-row (names '()))
+; the deal being built, the split-forms, the application (see application.lsp), whose value chosen is the name of the tranche chosen ('() if none), the
+; widgets (the grid, the place under it for the cash flows of a tranche, the panel, ...), and the names of the tranches in the rows of the grid
 
 ; ---------------------------------------------------------------------------
 ; Reading what was typed
@@ -466,13 +466,9 @@ the end of each year."
       (deal-run! deal :index (deal-index deal)))
     (widget-capture (deal-gui-flows gui) (lambda () (deal-builder--show-node-flows deal name)))))
 
-(define (deal-gui--show-delete! gui asking)
-  "Shows the row under the panel with the button that takes away the split (asking is button) or the two that ask whether to (sure),
-or none of them if asking is the empty list."
-  (widget-visible (deal-gui-delete-row gui) (not (null? asking)))
-  (widget-visible (deal-gui-delete-button gui) (eq? asking 'button))
-  (widget-visible (deal-gui-confirm-button gui) (eq? asking 'sure))
-  (widget-visible (deal-gui-cancel-button gui) (eq? asking 'sure)))
+(define (deal-gui--show-delete! gui shown)
+  "Shows the button under the panel that takes away the split, if shown is #t, or hides it."
+  (widget-visible (deal-gui-delete-row gui) shown))
 
 (define (deal-gui--form-for gui split)
   "The form of the tab for splits of the kind that split is, or #f if there is none."
@@ -480,14 +476,14 @@ or none of them if asking is the empty list."
 
 (define (deal-gui--put-away! gui)
   "Nothing is chosen: the panel and the button that takes away a split are put away."
-  (deal-gui-chosen-set! gui '())
+  (app-set! (deal-gui-app gui) 'chosen '())
   (widget-visible (deal-gui-panel gui) #f)
-  (deal-gui--show-delete! gui '()))
+  (deal-gui--show-delete! gui #f))
 
 (define (deal-gui--offer-to-divide! gui node)
   "The chosen tranche is not divided: the panel has the defaults of each tab, to divide it."
   (let ((panel (deal-gui-panel gui)))
-    (deal-gui--show-delete! gui '())
+    (deal-gui--show-delete! gui #f)
     (if (= (vector-ref (node-balance node) 0) 0.0)
         (begin (widget-visible panel #f)
                (deal-gui--say gui (format "{} has no balance, so it cannot be divided yet: the collateral is entered with (collateral deal).\n" (node-name node))))
@@ -504,7 +500,7 @@ or none of them if asking is the empty list."
   (let* ((panel (deal-gui-panel gui))
          (split (node-split node))
          (form (deal-gui--form-for gui split)))
-    (deal-gui--show-delete! gui 'button)
+    (deal-gui--show-delete! gui #t)
     (cond (form
            (widget-actions-heading panel (format "<b>{}</b> is divided by a {} split into {}. Change it:"
                                                  (node-name node) (split-label split) (string-join (split-children split) ", ")))
@@ -525,16 +521,17 @@ or none of them if asking is the empty list."
          (node (get-node (deal-gui-deal gui) name)))
     (widget-clear (deal-gui-messages gui))
     (widget-actions-clear (deal-gui-panel gui))
-    (deal-gui-chosen-set! gui name)
+    (app-set! (deal-gui-app gui) 'chosen name)
     (if (null? (node-split node))
         (deal-gui--offer-to-divide! gui node)
         (deal-gui--offer-to-change! gui node))))
 
 (define (deal-gui--parent gui)
   "The node that was chosen."
-  (when (null? (deal-gui-chosen gui))
-    (error "click a tranche first, to say which one is to be divided"))
-  (get-node (deal-gui-deal gui) (deal-gui-chosen gui)))
+  (let ((chosen (app-ref (deal-gui-app gui) 'chosen)))
+    (when (null? chosen)
+      (error "click a tranche first, to say which one is to be divided"))
+    (get-node (deal-gui-deal gui) chosen)))
 
 (define (deal-gui--plan gui title answers)
   "The plan for dividing the chosen tranche as the answers on the tab called title say."
@@ -590,15 +587,14 @@ below the chosen one would be is shown."
   (let ((said (split-form-apply! (split-form-named (deal-gui-forms gui) title) (deal-gui-deal gui) (node-name (deal-gui--parent gui)) answers)))
     (deal-gui--say gui (format "{} Click a tranche to divide it, or to change its split.\n" said))))
 
-(define (deal-gui--ask-whether-to-delete! gui)
-  "The button that takes away the split: says what would go, and asks."
+(define (deal-gui--delete-question gui)
+  "What the button that takes away the split asks: it says what would go."
   (let* ((parent (deal-gui--parent gui))
          (below (cdr (deal--tree-names (deal-gui-deal gui) (node-name parent)))))
-    (deal-gui--say gui (format "Take away the split of {}, and {}, {}? That cannot be undone.\n"
-                              (node-name parent)
-                              (if (= (length below) 1) "the tranche under it" (format "the {} tranches under it" (length below)))
-                              (string-join below ", ")))
-    (deal-gui--show-delete! gui 'sure)))
+    (format "Take away the split of {}, and {}, {}? That cannot be undone."
+            (node-name parent)
+            (if (= (length below) 1) "the tranche under it" (format "the {} tranches under it" (length below)))
+            (string-join below ", "))))
 
 (define (deal-gui--delete! gui)
   "The button that confirms: takes away the split and everything under it."
@@ -607,30 +603,23 @@ below the chosen one would be is shown."
     (widget-clear (deal-gui-messages gui))
     (deal-gui--say gui (format "Took away the split of {}, and {}. {} is not divided.\n" (node-name parent) (string-join gone ", ") (node-name parent)))))
 
-(define (deal-gui--keep! gui)
-  "The button that says not to take the split away."
-  (widget-clear (deal-gui-messages gui))
-  (deal-gui--show-delete! gui 'button)
-  (deal-gui--say gui "Kept.\n"))
-
 ; ---------------------------------------------------------------------------
 ; The builder
 ; ---------------------------------------------------------------------------
 
 (define (deal-gui--button label style function messages)
   "A button as wide as its label, which calls the function, whose errors it shows without a traceback, with what it displays under the panel."
-  (let ((button (widget-button label (lambda () (deal-builder--without-traceback function)) :output messages :button-style style)))
-    (widget-set! (widget-get button "layout") "width" "auto")
-    button))
+  (widget-natural-size (widget-button label (lambda () (deal-builder--without-traceback function)) :output messages :button-style style)))
 
 (define (deal-builder deal &key (forms (standard-split-forms)) (style "tabs"))
   "A grid of the tranches of the deal, to click one and divide it, or to change its split or take it away, and the panel to say how, and a column beside the
 split to click to see the cash flows of a tranche: see the top of the file. :style is \"tabs\" or \"accordion\", for the panel. Returns the widget, which a cell
 of a notebook shows; the deal is the one given, and is changed as tranches are added. It shows the changes made to the deal elsewhere, which another view
 of it can make at the same time."
-  (let* ((messages (widget-output))
+  (let* ((app (make-application))
+         (messages (application-messages app))
          (flows (widget-output))
-         (gui (make-deal-gui :deal deal :forms forms :messages messages :flows flows :names (map car (deal-outline-entries deal))))
+         (gui (make-deal-gui :deal deal :app app :forms forms :messages messages :flows flows :names (map car (deal-outline-entries deal))))
          (priced (deal-gui--update-prices! gui))
          (grid (table-grid (deal-gui--table gui) :editable #t :selection-mode "cell"
                            :renderers (list (list chart-column (html-renderer :width chart-width)))))
@@ -641,16 +630,14 @@ of it can make at the same time."
                                                      (lambda (title answers) (deal-builder--without-traceback (lambda () (deal-gui--show-sizes! gui title answers)))))
                                                (cons "Add the tranches to the deal"
                                                      (lambda (title answers) (deal-builder--without-traceback (lambda () (deal-gui--apply! gui title answers))))))))
-         (delete-button (deal-gui--button "Take away this split, and all under it" "danger" (lambda () (deal-gui--ask-whether-to-delete! gui)) messages))
-         (confirm-button (deal-gui--button "Yes, take them away" "danger" (lambda () (deal-gui--delete! gui)) messages))
-         (cancel-button (deal-gui--button "No, keep them" "" (lambda () (deal-gui--keep! gui)) messages))
-         (delete-row (widget-row delete-button confirm-button cancel-button)))
+         (chosen (app-set! app 'chosen '()))
+         (delete-row (app-confirm-button app "Take away this split, and all under it"
+                                         (lambda () (deal-gui--delete-question gui))
+                                         (lambda () (deal-gui--delete! gui))
+                                         :yes "Yes, take them away" :no "No, keep them" :forget-when '(chosen))))
     (deal-gui-grid-set! gui grid)
     (deal-gui-panel-set! gui panel)
     (deal-gui-delete-row-set! gui delete-row)
-    (deal-gui-delete-button-set! gui delete-button)
-    (deal-gui-confirm-button-set! gui confirm-button)
-    (deal-gui-cancel-button-set! gui cancel-button)
     (grid-on-click grid
                    (lambda (column row value)
                      (deal-builder--without-traceback (lambda () (cond ((equal? column "cash flows") (deal-gui--show-flows! gui row))

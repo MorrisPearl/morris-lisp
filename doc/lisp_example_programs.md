@@ -125,6 +125,7 @@ files in `examples/` and `lib/` from anywhere:
 | File | What it shows | Needs |
 |---|---|---|
 | `chess.lsp`, `chess_book.lsp`, `chess_example.lsp` | a complete chess program: rules, notation, search with alpha-beta and a table, an opening book | nothing |
+| `chess_board.lsp` | the same program on a board you click, in a notebook: an application with a form of its own, and a picture whose parts are clicked | `ipywidgets` |
 | `kenken_example.lsp` | constraint propagation and backtracking | nothing |
 | `backgammon_train.lsp`, `backgammon_play.lsp` | a neural network that learns backgammon by playing itself (TD-Gammon), and a game against it: vectors of features, back-propagation as whole-vector arithmetic, TD(lambda) | nothing (training takes a long while; see below) |
 | `backgammon_compare.lsp` | plays two players (trained networks, the heuristic player or random play) against each other, with or without the doubling cube, and reports the points a game with a standard error | two network files, or `heuristic` / `random` |
@@ -217,6 +218,7 @@ files in `examples/` and `lib/` from anywhere:
 | **Reproducible randomness** with `random-seed` | [ELIZA](#eliza-chapter-5), [Othello](#othello-chapter-18), [regression kinds](#statistics-and-optimization), [stratification](#statistics-and-optimization) |
 | **Testing**: known answers (perft), comparing with another program (sqlite3), random inputs, deliberate breakage | [chess](#a-chess-program), [SQL](#sql-an-interpreter-over-tables), [writing an example](#writing-an-example) |
 | **A one-time tool that writes a data file**, checked by the program | [the chess opening book](#a-chess-program) |
+| **A form of its own**: values that the parts of a page share and follow, and a picture to click | [the chess board](#a-chess-program) |
 | **A script as a thin layer over a library** with `(command-line-arguments)` | [option methods, option spreads](#prices-options-and-trades) |
 | **Charting a function that bends**: the grid of prices plus its corners and zero crossings; gain and loss as two filled series; panels to compare shapes | [option payoffs](#prices-options-and-trades) |
 | **Spreadsheet-like models**: a column per formula, ordered by dependence | [the column engine](#models-as-columns-of-formulas) |
@@ -896,6 +898,21 @@ thirty; `:human black`; `:book #f :variety 0` for the same game every time). Typ
 `moves` to list the legal moves, `quit` to stop. `fen->position` makes a position from
 Forsyth-Edwards Notation. In a Jupyter notebook the board is an HTML table of light and
 dark squares, with Unicode chess pieces.
+
+**A board to click.** `chess_board.lsp` plays the same game with the mouse, in a notebook:
+
+<!-- not run by the tests -->
+```lisp
+(load "chess_board.lsp")
+(chess-board)                                  ; the options are those of play-chess, such as :human black
+```
+
+Click a piece, and the squares it can go to are marked; click one, and it moves, and the computer answers. To castle,
+click the king and then the square it goes to. It is an application made with `lib/application.lsp` ("An application of your
+own" in the language manual), and shows how little such a program has to say. It has two values: `history`, the positions
+so far, and `chosen`, the square of the piece that was clicked. The board, whose move it is, and the moves of the game
+each watch those values. So a click only sets `chosen` or adds to `history`, and taking back a move is dropping the newest
+positions from a list (a position is never changed, so the old ones are still right).
 
 ---
 

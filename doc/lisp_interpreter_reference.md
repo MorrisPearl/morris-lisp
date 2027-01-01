@@ -5498,11 +5498,15 @@ These are in `lib/widgets.lsp`, and are one call each. Each takes `:on-change f`
 |---|---|
 | `(widget-slider low high [:value v] [:step 1] [:description "label"])` | a slider: whole numbers if `low`, `high` and `:step` are whole, and decimals if not. The function is called when it is let go, or all the while it moves with `:continuous-update #t` |
 | `(widget-button "label" f [:output out] [:button-style "primary"])` | a button that calls `(f)`; the style is `"primary"`, `"success"`, `"info"`, `"warning"`, `"danger"` or `""` |
-| `(widget-dropdown options [:value v])` | a drop-down list of the `options`, a list of strings or numbers |
+| `(widget-dropdown options [:value v] [:width "220px"])` | a drop-down list of the `options`, a list of strings or numbers |
 | `(widget-checkbox [:value #f])` | a check box, whose value is `#t` or `#f` |
-| `(widget-text [:value ""] [:placeholder ""])` | a box to type in; the function is called when the user presses Enter |
+| `(widget-text [:value ""] [:placeholder ""] [:width "220px"])` | a box to type in; the function is called when the user presses Enter |
+| `(widget-number [:value 0.0] [:width "120px"])` | a box to type a number in: whole numbers if `:value` is one (`0`), and decimals if not |
+| `(widget-html "text")` | text to read, which can have HTML in it |
 | `(widget-output)` | a place on the page for what functions display |
 | `(widget-column w1 w2 ...)`, `(widget-row w1 w2 ...)` | the widgets one above the other, or side by side |
+| `(widget-wrapping-row w1 w2 ...)` | the widgets side by side, going on to another line if the window is too narrow |
+| `(widget-natural-size w)` | `w`, made as wide as what is in it, such as a button's label |
 
 #### `(make-widget class [:name value ...])`
 Makes any widget of ipywidgets: `class` is its name, as a string, and the attributes come as keywords (`:button-style` is
@@ -5630,6 +5634,101 @@ and nothing if it returns `'()` (a function that only prints). So the result sta
 function printed doesn't end with a newline. The function is looked up each time the form
 is made, so it can be defined, or changed, after the form. `(function-form f "name" [fields] [:button "Calculate"])` makes the
 form itself, the widget, for a function that has no name.
+
+#### An application of your own
+A form of more than a few widgets needs the same things each time: values that its parts share, parts that follow those values when
+they change, rows that the user adds and takes away, buttons whose errors are one line, and a place for messages. `lib/application.lsp`
+has them; its functions load themselves when called. An **application** holds named values, and whatever should follow a value
+**watches** it, so a button only changes the value, and never says what to show again:
+
+```lisp
+(define app (make-application))
+(app-set! app 'payments '())
+
+(app-page app
+  (widget-row (app-field app 'amount (widget-number :value 100 :description "amount"))
+              (app-button app "Add" (lambda () (app-add! app 'payments (app-ref app 'amount)))))
+  (app-rows app 'payments
+    (lambda (payment)
+      (widget-row (app-remove-button app 'payments payment) (widget-html (format "{:,.2f}" payment)))))
+  (app-text app '(payments)
+    (lambda () (format "The total is {:,.2f}" (apply + (app-ref app 'payments))))))
+```
+
+The value of the cell shows the page. **Add** adds a row with an x beside it, and the total follows. A program can change a value
+too, from any cell:
+
+```lisp
+(app-set! app 'payments '(250 50))
+(app-ref app 'payments)                 ; => (250 50)
+```
+
+**Values**
+
+| Call | Does |
+|---|---|
+| `(make-application [:tracebacks #t])` | makes an application, with no values yet |
+| `(app-ref app name)` | the value called `name`, a symbol or a string |
+| `(app-set! app name value)` | gives it a new value, and calls what watches it; for a field, puts the value in its widget |
+| `(app-add! app name item)`, `(app-remove! app name item)` | adds an item at the end of a value that is a list, or takes that very item out of it |
+| `(app-watch! app names f)` | calls `(f)` now, and each time one of the values in the list `names` changes |
+
+**Parts of the page**, each a widget
+
+| Call | Makes |
+|---|---|
+| `(app-field app name widget)` | the widget, whose value is now the application's value called `name` (`(app-widget app name)` gives the widget back) |
+| `(app-text app names f [:html #t])` | a line of text, the string `(f)` returns, which follows the values in `names` |
+| `(app-rows app name row-of)` | a column with a row for each item of a list: `(row-of item)` makes it, once for each item, so what is typed in a row stays there as others come and go |
+| `(app-show-when app names shown? widget)` | the widget, shown only while `(shown?)` is true |
+| `(app-picture app names draw on-click)` | a picture that follows the values in `names`, whose parts can be clicked (see below) |
+| `(app-button app "label" f [:style "primary"] [:clear #f])` | a button. What `f` displays takes the place of the messages that are there, or goes after them with `:clear #f` |
+| `(app-remove-button app name item [:label "x"])` | the small button of a row, which takes its item out of the list |
+| `(app-confirm-button app "label" question f [:yes "Yes"] [:no "No"] [:forget-when names])` | a button that asks the question (a string, or a function that returns one) before it calls `f`. Put in `:forget-when` the name of what the question is about, such as the thing chosen: when it changes, the question is put away |
+| `(app-page app w1 w2 ...)` | the page: the widgets, one above the other, and the place for messages under them. `(app-of page "who")` is the application of a page |
+
+`(app-say app "text")` adds to the messages. An error in a button, or in something that follows a value, is shown there as its message
+alone. While you are writing an application, `(make-application :tracebacks #t)` shows the calls that led to the error, too.
+
+The interpreter does one thing at a time: while a button's function runs, the page shows what it changes, but a click waits until
+it has finished. Kernel > Interrupt stops it.
+
+`filter-builder` (`lib/filter_builder.lsp`) is an application made this way, and so is the chess board of `examples/chess_board.lsp`.
+
+#### Pictures to click
+`lib/svg.lsp` draws pictures, a part at a time, and its functions load themselves when called. `svg-picture` puts the parts together,
+as SVG, a string that `display-svg` shows. `clickable-picture` makes a widget of it, and calls a function when the user clicks a
+part that has a name, its `:click`:
+
+```lisp
+(define two-steps
+  (svg-picture 260 60
+    (svg-line 100 30 160 30)
+    (svg-box 0 10 100 40 :text "Collateral" :click "collateral")
+    (svg-box 160 10 100 40 :text "Bonds" :fill "lightyellow" :click "bonds")))
+(define out (widget-output))
+(widget-column
+  (clickable-picture two-steps (lambda (name) (display (format "You clicked {}\n" name))) :output out)
+  out)
+```
+
+| Call | Draws |
+|---|---|
+| `(svg-picture width height part ...)` | the picture, with the parts in order, each over those before it; a part may be a list of parts, such as `map` or `loop` returns |
+| `(svg-box x y width height [:fill "white"] [:border "black"] [:border-width 1] [:corner 0] [:text ""] [:text-size 14] [:text-color "black"])` | a box whose top left corner is at `x`, `y`, with the text in the middle; `:corner` is the radius of rounded corners |
+| `(svg-circle x y radius ...)` | a circle whose middle is at `x`, `y`, with the same options as a box, except `:corner` |
+| `(svg-line x1 y1 x2 y2 [:color c] [:width 1])` | a line |
+| `(svg-text x y text [:size 14] [:color c] [:align "left"])` | a line of text: `y` is its middle, and `x` is its `"left"` end, its `"middle"`, or its `"right"` end |
+
+Places and sizes are in pixels from the top left corner, and `y` goes down. Every part can have `:click "name"`, and
+`:tooltip "text"`, which is shown when the mouse rests on it.
+
+- `(clickable-picture svg f [:output out] [:context x])` calls `(f name)`, with the name as a string, at each click; or `(f name x)`.
+- `(clickable-picture-set! picture svg)` shows another picture in the same widget.
+
+In an application, `app-picture` does both: it draws the picture again when a value changes, and a click usually changes a value.
+The clicks come through a small script that is shown with the widget, as an output of the cell with no text, so a page that was
+closed and opened again needs its cell run again.
 
 #### Attaching a value to a widget
 `(widget-set-tag! w value)` attaches any Lisp value to a widget, and `(widget-tag w)` gives it back (`'()` if there is none). The

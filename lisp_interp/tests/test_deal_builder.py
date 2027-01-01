@@ -97,18 +97,21 @@ class BuilderCase(LispTestCase):
     def delete_button(self):
         return self.delete_row.children[0]
 
+    def question(self):
+        return self.delete_row.children[1].children[0].value
+
     def confirm_button(self):
-        return self.delete_row.children[1]
+        return self.delete_row.children[1].children[1]
 
     def cancel_button(self):
-        return self.delete_row.children[2]
+        return self.delete_row.children[1].children[2]
 
     def shown_buttons(self):
         """Which of the three buttons under the panel are there to be clicked."""
         if self.delete_row.layout.display == "none":
             return []
-        return [name for name, button in (("delete", self.delete_button()), ("confirm", self.confirm_button()), ("cancel", self.cancel_button()))
-                if button.layout.display != "none"]
+        ask, asking = self.delete_row.children
+        return [name for name, shown in (("delete", ask), ("confirm", asking), ("cancel", asking)) if shown.layout.display != "none"]
 
     def selected_tab(self):
         return self.tabs.titles[self.tabs.selected_index]
@@ -632,8 +635,8 @@ class TestChangingAndTakingAwayInTheBuilder(BuilderCase):
     def test_the_button_says_what_would_be_taken_away_and_asks(self):
         self.make_demo()
         self.click(1)
-        shown = self.push(self.delete_button())
-        self.assertIn("Take away the split of A, and the 4 tranches under it, AF, AP, AC, AI? That cannot be undone.", shown)
+        self.push(self.delete_button())
+        self.assertEqual(self.question(), "Take away the split of A, and the 4 tranches under it, AF, AP, AC, AI? That cannot be undone.")
         self.assertEqual(self.shown_buttons(), ["confirm", "cancel"])
         self.assertEqual(self.names(), ["POOL", "A", "AF", "AP", "AC", "AI", "B"])          # (nothing has gone yet)
 
@@ -641,7 +644,8 @@ class TestChangingAndTakingAwayInTheBuilder(BuilderCase):
         self.run_lisp('(deal-sequential! deal "POOL" (list (list "ONLY" 100000000.0)))')
         self.start_over()
         self.click(0)
-        self.assertIn("and the tranche under it, ONLY?", self.push(self.delete_button()))
+        self.push(self.delete_button())
+        self.assertIn("and the tranche under it, ONLY?", self.question())
 
     def test_yes_takes_the_split_and_everything_under_it_away(self):
         self.make_demo()
@@ -666,7 +670,7 @@ class TestChangingAndTakingAwayInTheBuilder(BuilderCase):
         self.click(1)
         before = self.signature()
         self.push(self.delete_button())
-        self.assertIn("Kept.", self.push(self.cancel_button()))
+        self.push(self.cancel_button())
         self.assertEqual(self.shown_buttons(), ["delete"])
         self.assertEqual(self.signature(), before)
         self.assertFalse(self.hidden())
@@ -686,7 +690,7 @@ class TestChangingAndTakingAwayInTheBuilder(BuilderCase):
         self.make_demo()
         self.click(0)
         self.push(self.delete_button())
-        self.assertIn("the 6 tranches under it, A, AF, AP, AC, AI, B", self.printed())
+        self.assertIn("the 6 tranches under it, A, AF, AP, AC, AI, B", self.question())
         self.push(self.confirm_button())
         self.assertEqual(self.rows(), ["POOL"])
 

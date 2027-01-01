@@ -35,23 +35,57 @@ it moves: when it is let go, unless :continuous-update is #t (when it is called 
     (widget-on-click button function :output output)
     button))
 
-(define (widget-dropdown options &key value (description "") on-change output)
-  "A drop-down list of the options (a list of strings or numbers); :value is the one chosen to begin with (the first, if none)."
+(define (widget-dropdown options &key value (description "") on-change output width)
+  "A drop-down list of the options (a list of strings or numbers); :value is the one chosen to begin with (the first, if none).
+:width is a width such as \"220px\"."
   (widget--on-change
-    (if (null? value)
-        (make-widget "Dropdown" :options options :description description)
-        (make-widget "Dropdown" :options options :value value :description description))
+    (widget--with-width
+      (if (null? value)
+          (make-widget "Dropdown" :options options :description description)
+          (make-widget "Dropdown" :options options :value value :description description))
+      width)
     on-change output))
 
 (define (widget-checkbox &key (value #f) (description "") on-change output)
   "A check box: its value is #t when it is checked."
   (widget--on-change (make-widget "Checkbox" :value value :description description) on-change output))
 
-(define (widget-text &key (value "") (description "") (placeholder "") on-change output)
-  "A box to type text in: (on-change text) is called when the user presses Enter, or leaves the box."
+(define (widget-text &key (value "") (description "") (placeholder "") on-change output width)
+  "A box to type text in: (on-change text) is called when the user presses Enter, or leaves the box. :width is a width such as
+\"220px\"."
   (widget--on-change
-    (make-widget "Text" :value value :description description :placeholder placeholder :continuous-update #f)
+    (widget--with-width
+      (make-widget "Text" :value value :description description :placeholder placeholder :continuous-update #f)
+      width)
     on-change output))
+
+(define (widget-number &key (value 0.0) (description "") on-change output width)
+  "A box to type a number in: only whole numbers, if :value is one (0), and otherwise decimals (0.0, which it is if left out).
+:width is a width such as \"120px\"."
+  (widget--on-change
+    (widget--with-width (make-widget (if (integer? value) "IntText" "FloatText") :value value :description description) width)
+    on-change output))
+
+(define (widget-html text)
+  "Text to read, which can have HTML in it (<b>bold</b>). A long one goes on to another line. To change it, set its \"value\"."
+  (make-widget "HTML" :value text))
+
+(define (widget--with-width widget width)
+  "Gives the widget the width, a string, unless it is the empty list. Returns the widget."
+  (unless (null? width)
+    (widget-set! (widget-get widget "layout") "width" width))
+  widget)
+
+(define (widget-natural-size widget)
+  "Makes a widget, such as a button, as wide as what is in it: not stretched across a column, nor squeezed by the others in a row.
+Returns the widget."
+  ; The widget's own layout is changed, not replaced: a widget that Python lets go of is closed, and the browser, which may not
+  ; have drawn this one yet, would find its layout gone, and could draw nothing that holds it ("widget model not found").
+  (let ((layout (widget-get widget "layout")))
+    (widget-set! layout "width" "auto")
+    (widget-set! layout "flex" "0 0 auto")
+    (widget-set! layout "align_self" "flex-start"))
+  widget)
 
 (define (widget-output)
   "A place on the page for what a function displays: widget-capture sends it there, and widget-clear empties it."
@@ -64,6 +98,12 @@ it moves: when it is let go, unless :continuous-update is #t (when it is called 
 (define (widget-row &rest widgets)
   "The widgets side by side."
   (make-widget "HBox" :children widgets))
+
+(define (widget-wrapping-row &rest widgets)
+  "The widgets side by side, going on to another line if the window is too narrow for them."
+  (let ((row (apply widget-row widgets)))
+    (widget-set! (widget-get row "layout") "flex_flow" "row wrap")
+    row))
 
 ; ---------------------------------------------------------------------------
 ; Showing and hiding

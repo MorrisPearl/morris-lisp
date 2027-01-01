@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lisp_builtins import markdown_table, print_table
 from lisp_runner import new_environment
 from lisp_charts import chart_summary_text, draw_chart_on_axes
+from lisp_pictures import CLICK_SCRIPT, is_clickable_picture
 
 try:
     # Figure and FigureCanvasAgg rather than pyplot: pyplot's backend may be
@@ -108,23 +109,29 @@ GRID_KEYBOARD_SCRIPT = """
 """
 
 
-def _holds_grid(widget):
-    """Whether the widget is, or has among the widgets inside it, a grid (ipydatagrid's DataGrid)."""
+def _is_grid(widget):
+    """Whether the widget is a grid (ipydatagrid's DataGrid)."""
     try:
         import ipydatagrid
     except ImportError:
         return False
-    if isinstance(widget, ipydatagrid.DataGrid):
-        return True
-    return any(_holds_grid(child) for child in getattr(widget, "children", ()))
+    return isinstance(widget, ipydatagrid.DataGrid)
+
+
+def _holds(widget, is_kind):
+    """Whether the widget, or one of the widgets inside it, is of the kind that the function is_kind tells."""
+    return is_kind(widget) or any(_holds(child, is_kind) for child in getattr(widget, "children", ()))
 
 
 def _notebook_widget(widget):
     """display-widget -- the widget drawn in the output of the cell (an ipywidgets widget; the notebook's frontend
-    draws it). One that has a grid is sent with GRID_KEYBOARD_SCRIPT, so that typing in the grid does not run the notebook's shortcuts."""
-    if _IPYTHON_AVAILABLE and _holds_grid(widget):
+    draws it). One that has a grid is sent with GRID_KEYBOARD_SCRIPT, so that typing in the grid does not run the notebook's
+    shortcuts, and one that has a clickable picture with CLICK_SCRIPT, which tells the kernel of the clicks."""
+    if _IPYTHON_AVAILABLE:
         from IPython.display import Javascript
-        _ipy_display(Javascript(GRID_KEYBOARD_SCRIPT))
+        for is_kind, script in ((_is_grid, GRID_KEYBOARD_SCRIPT), (is_clickable_picture, CLICK_SCRIPT)):
+            if _holds(widget, is_kind):
+                _ipy_display(Javascript(script))
     _ipy_display(widget)
 
 

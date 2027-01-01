@@ -111,9 +111,9 @@ def trait_name(name, who):
 
 def setting_for(trait, value):
     """The Python value to give a widget's trait for a Lisp value: '() is None where the trait allows it, and an empty
-    list where it does not (the children of a box)."""
+    list where it does not (the children of a box), or where None is allowed but means nothing (the options of a menu)."""
     python = to_python(value)
-    if python is None and not getattr(trait, "allow_none", False):
+    if python is None and (trait.name == "options" or not getattr(trait, "allow_none", False)):
         return []
     return python
 

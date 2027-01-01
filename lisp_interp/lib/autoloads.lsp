@@ -102,9 +102,19 @@
 
 ; The common widgets of a notebook, one call each (the others are made with make-widget)
 (lazy-load "widgets.lsp"
-  widget-slider widget-button widget-dropdown widget-checkbox widget-text widget-output widget-column widget-row widget-visible
+  widget-slider widget-button widget-dropdown widget-checkbox widget-text widget-number widget-html widget-output
+  widget-column widget-row widget-wrapping-row widget-visible widget-natural-size
   widget-actions widget-actions-heading widget-actions-set! widget-actions-answers widget-actions-select
   widget-actions-clear widget-actions-button-label! function-form)
+
+; Pictures of boxes, lines, circles and text, whose parts can be clicked (see "Pictures to click" in lisp_interpreter_reference.md)
+(lazy-load "svg.lsp"
+  svg-picture svg-box svg-line svg-circle svg-text)
+
+; What a program with a form of its own needs (see "An application of your own" in lisp_interpreter_reference.md)
+(lazy-load "application.lsp"
+  make-application app-ref app-set! app-add! app-remove! app-watch! app-say app-field app-widget app-text app-show-when app-picture app-rows
+  app-button app-remove-button app-confirm-button app-page app-of)
 
 ; A form in a notebook for making a function that chooses rows of a table, one clause at a time
 (lazy-load "filter_builder.lsp"
@@ -276,7 +286,7 @@
 
 ; Building a deal by clicking in a notebook (see "Building a deal by clicking" in lisp_cmo_manual.md)
 (lazy-load "deal_builder.lsp"
-  copy-deal-gui copy-split-form deal-builder deal-gui--choose! deal-gui-chosen deal-gui-chosen-set! deal-gui-deal
+  copy-deal-gui copy-split-form deal-builder deal-gui--choose! deal-gui-deal
   deal-gui-deal-set! deal-gui-forms deal-gui-forms-set! deal-gui-grid deal-gui-grid-set! deal-gui-messages
   deal-gui-messages-set! deal-gui-names deal-gui-names-set! deal-gui-panel deal-gui-panel-set! deal-gui--parent
   deal-gui--plan deal-gui--refresh! deal-gui--say deal-gui--show-sizes! deal-gui? deal-builder--form-answer deal-builder--form-children
@@ -284,11 +294,10 @@
   make-deal-gui make-split-form split-form-defaults split-form-defaults-set! split-form-fields split-form-fields-set!
   split-form-help split-form-help-set! split-form-plan split-form-plan-set! split-form-title split-form-title-set! split-form-kind split-form-kind-set!
   split-form-for? split-form-of split-form-named split-form-apply!
-  split-form? standard-split-forms deal-gui--apply! deal-gui--ask-whether-to-delete! deal-gui--button
-  deal-gui-cancel-button deal-gui-cancel-button-set! deal-gui-confirm-button deal-gui-confirm-button-set!
-  deal-gui--delete! deal-gui-delete-button deal-gui-delete-button-set! deal-gui-delete-row deal-gui-delete-row-set!
-  deal-gui--form-for deal-gui--keep! deal-gui--offer-to-change! deal-gui--offer-to-divide! deal-gui--put-away!
-  deal-gui--show-delete! deal-builder--form-children-text deal-builder--form-decimal-to-percent deal-builder--show-plan-effect split-form-describe
+  split-form? standard-split-forms deal-gui--apply! deal-gui--button
+  deal-gui--delete! deal-gui-delete-row deal-gui-delete-row-set!
+  deal-gui--form-for deal-gui--offer-to-change! deal-gui--offer-to-divide! deal-gui--put-away!
+  deal-gui--show-delete! deal-gui--delete-question deal-gui-app deal-gui-app-set! deal-builder--form-children-text deal-builder--form-decimal-to-percent deal-builder--show-plan-effect split-form-describe
   split-form-describe-set! split-form-label deal-builder--without-traceback deal-builder--average-lives-of deal-builder--form-lives
   deal-builder--form-lives-text bonds deal-gui-flows deal-gui-flows-set! deal-gui--show-flows! deal-gui--table deal-builder--show-node-flows
   deal-gui--type-number deal-gui--typed! deal-gui--update-prices! deal-builder--priced-column-texts deal-builder--balance-charts split-form-inputs deal-builder--plan-effect deal-builder--plan-effect-heading)

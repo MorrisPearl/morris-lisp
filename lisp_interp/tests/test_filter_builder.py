@@ -30,8 +30,14 @@ class FilterBuilderTestCase(LispTestCase):
         self.run_lisp('(define builder (filter-builder stocks :name "good-and-cheap"))')
         self.form = self.run_lisp("builder")
 
+    # The fields, by the names the application gives them; the other parts by their places on the page.
+    FIELDS = {"column-menu": "column", "test-switch": "test", "number-box": "number", "value-menu": "value", "name-box": "name"}
+    PLACES = {"hint": 2, "clause-rows": 3, "count": 4}
+
     def part(self, name):
-        return self.run_lisp("(filter-builder--state-%s (widget-tag builder))" % name)
+        if name in self.FIELDS:
+            return self.run_lisp("(app-widget (app-of builder \"test\") '%s)" % self.FIELDS[name])
+        return self.run_lisp("builder").children[self.PLACES[name]]
 
     def add(self, column, test, number):
         """Choose a clause as the user does, and press Add clause."""

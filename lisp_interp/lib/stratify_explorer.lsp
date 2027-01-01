@@ -29,20 +29,18 @@
 ;   (stratify-explorer-plan explorer)        ; what is chosen, as (bys summaries formats), for stratify-all
 ;   (stratify-explorer-tables explorer)      ; the tables, as Make the tables makes them
 
-(require "widgets.lsp")
+(require "application.lsp")
 
 (defstruct stratify-explorer--column
   name kind how count breakpoints
   usual-format      ; the format that suits its numbers, which a new summary gets
   planned           ; the summaries stratify-plan suggests, (function percentile heading format), that it begins with
-  (summaries '())   ; a list of stratify-explorer--summary, in order
-  rows              ; the box the summaries' rows are in
-  (splits '())      ; a list of stratify-explorer--split: the other columns its table is split by, in order
-  split-rows)       ; the box their rows are in
+  rows              ; the box that the rows of its summaries are in
+  split-rows)       ; the box that the rows of its splits are in
 
 (defstruct stratify-explorer--summary
   function percentile heading format (automatic "")   ; automatic: the heading the form wrote, to replace if it changes
-  row)              ; the row of its widgets, with the x that takes it away
+  row)              ; the row of its widgets
 
 (defstruct stratify-explorer--split
   column how count breakpoints row)       ; another column a table is split by, and how it is bucketed
@@ -50,9 +48,29 @@
 (defstruct stratify-explorer--condition
   column test value row)                  ; a condition the rows to use must meet
 
+; The lists that the user adds to are values of an application (see application.lsp), app: the conditions, and for each column its
+; summaries (stratify-explorer--summaries) and its splits, the other columns its table is split by (stratify-explorer--splits).
 (defstruct stratify-explorer--state
-  table name columns weight charts chart-column total grids
-  (conditions '()) condition-rows warning export-name output (accordion '()))
+  (app (make-application)) table name columns weight charts chart-column total grids
+  condition-rows warning export-name (accordion '()))
+
+(define (stratify-explorer--summaries-name column)
+  (format "summaries of {}" (stratify-explorer--column-name column)))
+
+(define (stratify-explorer--splits-name column)
+  (format "splits of {}" (stratify-explorer--column-name column)))
+
+(define (stratify-explorer--summaries state column)
+  "The column's summaries, a list of stratify-explorer--summary, in order."
+  (app-ref (stratify-explorer--state-app state) (stratify-explorer--summaries-name column)))
+
+(define (stratify-explorer--splits state column)
+  "The column's splits, a list of stratify-explorer--split, in order."
+  (app-ref (stratify-explorer--state-app state) (stratify-explorer--splits-name column)))
+
+(define (stratify-explorer--conditions state)
+  "The conditions that the rows to use must meet, a list of stratify-explorer--condition, in order."
+  (app-ref (stratify-explorer--state-app state) 'conditions))
 
 (define stratify-explorer-ways '("hide" "each" "top" "equal-count" "equal-weight" "year" "breakpoints"))
 (define stratify-explorer--as-its-section "(as in its section)")
@@ -130,7 +148,7 @@ column of dates, or an error that says what is wrong with them."
   "What the column's table is stratified by, as stratify takes it -- (column how), or, if it is split by other columns
 too, a list of (column how) -- or '() if its section hides it."
   (let ((how (stratify-explorer--how column))
-        (splits (stratify-explorer--column-splits column)))
+        (splits (stratify-explorer--splits state column)))
     (cond ((eq? how 'hide) '())
           ((null? splits) (list (stratify-explorer--column-name column) how))
           (else (cons (list (stratify-explorer--column-name column) how)
@@ -212,7 +230,7 @@ hasn't is passed over."
   "An expression of the mask of the rows that meet every condition, with table the expression of the table; '() if
 there are none."
   (let ((masks (map (lambda (condition) (stratify-explorer--condition-expression state condition table))
-                    (filter stratify-explorer--filled-in? (stratify-explorer--state-conditions state)))))
+                    (filter stratify-explorer--filled-in? (stratify-explorer--conditions state)))))
     (cond ((null? masks) '())
           ((null? (cdr masks)) (car masks))
           (else (cons 'vector-and masks)))))
@@ -233,24 +251,10 @@ there are none."
 (define (stratify-explorer--layout width)
   (make-widget "Layout" :width width))
 
-(define (stratify-explorer--button label action output &key (style ""))
-  "A button as wide as its label that calls (action), with what it displays in output; an error is shown there as its
-message alone (the form's widgets would make a traceback too long to read)."
-  (let ((button (widget-button label
-                               (lambda ()
-                                 (catch-error (action) (message)
-                                   (display (format "{}\n" message))))
-                               :output output :button-style style)))
-    ; As wide as its label, and not stretched across a column. The button's own layout is changed, not replaced: a widget
-    ; that Python lets go of is closed, and the browser, which may not have drawn the button yet, would find its layout
-    ; gone -- and could draw nothing that holds the button ("widget model not found").
-    (widget-set! (widget-get button "layout") "width" "auto")
-    (widget-set! (widget-get button "layout") "align_self" "flex-start")
-    button))
-
-(define (stratify-explorer--x tooltip)
-  "A small button that takes a row away."
-  (make-widget "Button" :description "x" :tooltip tooltip :layout (stratify-explorer--layout "36px")))
+(define (stratify-explorer--row-with-x state name item widgets)
+  "The row of an item of the list called name: its widgets, and a small button that takes it away."
+  (apply widget-row
+         (append widgets (list (widget--with-width (app-remove-button (stratify-explorer--state-app state) name item) "36px")))))
 
 (define (stratify-explorer--profile-line profile row)
   "A line about the column, from table-profile's row for it: its kind, how many values are distinct and missing, and
@@ -287,7 +291,7 @@ chosen, if its format is empty."
          (format-box (make-widget "Text" :value format-text :placeholder ",.2f" :layout (stratify-explorer--layout "110px")))
          (summary (make-stratify-explorer--summary :function choice :percentile percentile :heading heading-box
                                                    :format format-box :automatic heading
-                                                   :row (widget-row choice percentile heading-box format-box)))
+                                                   :row (list choice percentile heading-box format-box)))
          (suggest (lambda ()
                     ; a new function gets a new heading, unless the user has typed one of their own
                     (let ((typed (widget-get heading-box "value")))
@@ -310,103 +314,59 @@ chosen, if its format is empty."
     (widget-on-change percentile "value" (lambda (p) (suggest)))
     summary))
 
-(define (stratify-explorer--show-rows box items row-of)
-  "Put the rows of the items in the box, in order."
-  (widget-set! box "children" (map row-of items)))
-
 (define (stratify-explorer--add-summary state column function percentile heading format-text)
-  "Add a summary to the column, at the end -- its function, percentile, heading and format -- with a x that takes it
-away, and show it."
-  (let* ((summary (stratify-explorer--summary-widgets (stratify-explorer--column-name column) function percentile heading
-                                                      format-text (stratify-explorer--column-usual-format column)))
-         (remove (stratify-explorer--x "take this summary away"))
-         (row (stratify-explorer--summary-row summary))
-         (show (lambda () (stratify-explorer--show-rows (stratify-explorer--column-rows column)
-                                                        (stratify-explorer--column-summaries column)
-                                                        stratify-explorer--summary-row))))
-    (widget-set! row "children" (append (widget-get row "children") (list remove)))
-    (widget-on-change (stratify-explorer--summary-function summary) "value" (lambda (chosen) (stratify-explorer--changed state)))
-    (widget-on-change (stratify-explorer--summary-heading summary) "value" (lambda (heading) (stratify-explorer--changed state)))
-    (widget-on-click remove
-                     (lambda ()
-                       (stratify-explorer--column-summaries-set!
-                         column (filter (lambda (other) (not (eq? other summary))) (stratify-explorer--column-summaries column)))
-                       (show)
-                       (stratify-explorer--changed state))
-                     :output (stratify-explorer--state-output state))
-    (stratify-explorer--column-summaries-set! column (append (stratify-explorer--column-summaries column) (list summary)))
-    (show)
-    (stratify-explorer--changed state)
-    summary))
+  "Add a summary to the column, at the end -- its function, percentile, heading and format."
+  (let ((summary (stratify-explorer--summary-widgets (stratify-explorer--column-name column) function percentile heading
+                                                     format-text (stratify-explorer--column-usual-format column))))
+    (dolist (widget (list (stratify-explorer--summary-function summary) (stratify-explorer--summary-heading summary)))
+      (widget-on-change widget "value" (lambda (value) (stratify-explorer--changed state))))
+    (app-add! (stratify-explorer--state-app state) (stratify-explorer--summaries-name column) summary)))
 
 (define (stratify-explorer--add-split state column other way count text)
-  "Split the column's table by another column too, at the end -- the other column's name, and how it is bucketed --
-with a x that takes it away, and show it."
+  "Split the column's table by another column too, at the end -- the other column's name, and how it is bucketed."
   (let* ((others (filter (lambda (name) (not (equal? name (stratify-explorer--column-name column))))
                          (map stratify-explorer--column-name (stratify-explorer--state-columns state))))
-         (choice (make-widget "Dropdown" :options others :value (if (member other others) other (car others))
-                              :layout (stratify-explorer--layout "220px")))
+         (choice (widget-dropdown others :value (if (member other others) other (car others)) :width "220px"))
          (way-widgets (stratify-explorer--way-widgets (cons stratify-explorer--as-its-section stratify-explorer-ways)
-                                                      way count text))
-         (remove (stratify-explorer--x "don't split by this column"))
-         (split (make-stratify-explorer--split :column choice :how (first way-widgets) :count (second way-widgets)
-                                               :breakpoints (third way-widgets)
-                                               :row (apply widget-row (append (list (make-widget "HTML" :value "and by") choice)
-                                                                              way-widgets (list remove)))))
-         (show (lambda () (stratify-explorer--show-rows (stratify-explorer--column-split-rows column)
-                                                        (stratify-explorer--column-splits column)
-                                                        stratify-explorer--split-row))))
-    (dolist (widget (list choice (first way-widgets) (second way-widgets) (third way-widgets)))
+                                                      way count text)))
+    (dolist (widget (cons choice way-widgets))
       (widget-on-change widget "value" (lambda (value) (stratify-explorer--changed state))))
-    (widget-on-click remove
-                     (lambda ()
-                       (stratify-explorer--column-splits-set!
-                         column (filter (lambda (other) (not (eq? other split))) (stratify-explorer--column-splits column)))
-                       (show)
-                       (stratify-explorer--changed state))
-                     :output (stratify-explorer--state-output state))
-    (stratify-explorer--column-splits-set! column (append (stratify-explorer--column-splits column) (list split)))
-    (show)
-    (stratify-explorer--changed state)
-    split))
+    (app-add! (stratify-explorer--state-app state) (stratify-explorer--splits-name column)
+              (make-stratify-explorer--split :column choice :how (first way-widgets) :count (second way-widgets)
+                                             :breakpoints (third way-widgets)
+                                             :row (append (list (widget-html "and by") choice) way-widgets)))))
 
 (define (stratify-explorer--add-condition state column test value)
-  "Add a condition on the rows to use -- a column, a test, and the value it is tested against -- with a x that takes
-it away, and show it."
+  "Add a condition on the rows to use -- a column, a test, and the value it is tested against."
   (let* ((names (map stratify-explorer--column-name (stratify-explorer--state-columns state)))
-         (choice (make-widget "Dropdown" :options names :value (if (member column names) column (car names))
-                              :layout (stratify-explorer--layout "220px")))
-         (test-choice (make-widget "Dropdown" :options stratify-explorer-tests :value test
-                                   :layout (stratify-explorer--layout "120px")))
+         (choice (widget-dropdown names :value (if (member column names) column (car names)) :width "220px"))
+         (test-choice (widget-dropdown stratify-explorer-tests :value test :width "120px"))
          (value-box (make-widget "Text" :value value :placeholder "a value; for one of, values with commas between"
                                  :layout (stratify-explorer--layout "320px")))
-         (remove (stratify-explorer--x "take this condition away"))
-         (condition (make-stratify-explorer--condition :column choice :test test-choice :value value-box
-                                                       :row (widget-row choice test-choice value-box remove)))
-         (show (lambda () (stratify-explorer--show-rows (stratify-explorer--state-condition-rows state)
-                                                        (stratify-explorer--state-conditions state)
-                                                        stratify-explorer--condition-row)))
          (show-value (lambda (chosen) (widget-visible value-box (not (member chosen '("missing" "not missing")))))))
     (show-value test)
     (widget-on-change test-choice "value" show-value)
-    (widget-on-click remove
-                     (lambda ()
-                       (stratify-explorer--state-conditions-set!
-                         state (filter (lambda (other) (not (eq? other condition))) (stratify-explorer--state-conditions state)))
-                       (show))
-                     :output (stratify-explorer--state-output state))
-    (stratify-explorer--state-conditions-set! state (append (stratify-explorer--state-conditions state) (list condition)))
-    (show)
-    condition))
+    (app-add! (stratify-explorer--state-app state) 'conditions
+              (make-stratify-explorer--condition :column choice :test test-choice :value value-box
+                                                 :row (list choice test-choice value-box)))))
+
+(define (stratify-explorer--row-box state name row-of)
+  "The box of the rows of the list called name, which is empty to begin with; (row-of item) is the widgets of an item's row."
+  (let ((app (stratify-explorer--state-app state)))
+    (app-set! app name '())
+    (app-rows app name (lambda (item) (stratify-explorer--row-with-x state name item (row-of item))))))
 
 (define (stratify-explorer--section state column profile row)
   "The widgets in a column's section of the accordion, as one box: a line about the column; how it is stratified, and
 what else its table is split by; its summaries; and a button that makes its table alone."
   (let ((way-widgets (list (stratify-explorer--column-how column) (stratify-explorer--column-count column)
                            (stratify-explorer--column-breakpoints column)))
-        (output (stratify-explorer--state-output state)))
-    (stratify-explorer--column-rows-set! column (widget-column))
-    (stratify-explorer--column-split-rows-set! column (widget-column))
+        (app (stratify-explorer--state-app state))
+        (summaries-name (stratify-explorer--summaries-name column))
+        (splits-name (stratify-explorer--splits-name column)))
+    (stratify-explorer--column-rows-set! column (stratify-explorer--row-box state summaries-name stratify-explorer--summary-row))
+    (stratify-explorer--column-split-rows-set! column (stratify-explorer--row-box state splits-name stratify-explorer--split-row))
+    (app-watch! app (list summaries-name splits-name) (lambda () (stratify-explorer--changed state)))
     (dolist (planned (if (null? (stratify-explorer--column-planned column))
                          (list (list "(none)" 10 "" ""))
                          (stratify-explorer--column-planned column)))
@@ -416,16 +376,12 @@ what else its table is split by; its summaries; and a button that makes its tabl
       (make-widget "HTML" :value "<b>Stratify by this column</b>")
       (apply widget-row way-widgets)
       (stratify-explorer--column-split-rows column)
-      (stratify-explorer--button "+ and by another column"
-                                 (lambda () (stratify-explorer--add-split state column "" stratify-explorer--as-its-section 5 ""))
-                                 output)
+      (app-button app "+ and by another column"
+                  (lambda () (stratify-explorer--add-split state column "" stratify-explorer--as-its-section 5 "")) :clear #f)
       (make-widget "HTML" :value "<b>Summarize it in the other tables</b> (function, heading, format)")
       (stratify-explorer--column-rows column)
-      (stratify-explorer--button "+ add a summary" (lambda () (stratify-explorer--add-summary state column "(none)" 10 "" ""))
-                                 output)
-      (stratify-explorer--button "Make this table"
-                                 (lambda () (widget-clear output) (stratify-explorer--make-tables state (list column)))
-                                 output :style "info"))))
+      (app-button app "+ add a summary" (lambda () (stratify-explorer--add-summary state column "(none)" 10 "" "")) :clear #f)
+      (app-button app "Make this table" (lambda () (stratify-explorer--make-tables state (list column))) :style "info"))))
 
 (define (stratify-explorer--title state column)
   "A column's title in the accordion: its name, how it is stratified, what else it is split by, and how it is
@@ -436,10 +392,10 @@ summarized."
                    ((equal? way "breakpoints") (format "at {}" (widget-get (stratify-explorer--column-breakpoints column) "value")))
                    (else way)))
          (splits (map (lambda (split) (widget-get (stratify-explorer--split-column split) "value"))
-                      (stratify-explorer--column-splits column)))
+                      (stratify-explorer--splits state column)))
          (functions (filter (lambda (name) (not (equal? name "(none)")))
                             (map (lambda (summary) (widget-get (stratify-explorer--summary-function summary) "value"))
-                                 (stratify-explorer--column-summaries column)))))
+                                 (stratify-explorer--summaries state column)))))
     (format "{}: {}{}{}" (stratify-explorer--column-name column) by
             (if (or (null? splits) (equal? way "hide")) "" (format ", and by {}" (string-join splits ", ")))
             (if (null? functions) "" (format "; {}" (string-join functions ", "))))))
@@ -495,7 +451,6 @@ a cell shows it. stratify-explorer-plan reads what is chosen."
                                                        (filter (lambda (summary) (equal? (car summary) column)) (second stratify-plan-of))
                                                        (third stratify-plan-of)))
                        names))
-         (output (widget-output))
          (state (make-stratify-explorer--state
                   :table table :name name :columns columns
                   :weight (make-widget "Dropdown" :options (cons stratify-explorer--no-weight numeric)
@@ -505,35 +460,33 @@ a cell shows it. stratify-explorer-plan reads what is chosen."
                   :charts (make-widget "Checkbox" :value #f :description "charts")
                   :total (make-widget "Checkbox" :value #t :description "total row")
                   :grids (make-widget "Checkbox" :value #f :description "grids (that sort)")
-                  :condition-rows (widget-column)
                   :warning (make-widget "HTML" :value "")
                   :export-name (make-widget "Text" :value (format "{} strata" name) :description "name"
-                                            :layout (stratify-explorer--layout "300px"))
-                  :output output))
+                                            :layout (stratify-explorer--layout "300px"))))
+         (app (stratify-explorer--state-app state))
+         (condition-rows (stratify-explorer--row-box state 'conditions stratify-explorer--condition-row))
          (accordion (make-widget "Accordion"
                                  :children (loop for column in columns for row from 0
                                                  collect (stratify-explorer--section state column profile row))))
-         (button (lambda (label action style)
-                   (stratify-explorer--button label (lambda () (widget-clear output) (action)) output :style style)))
          (form (widget-column
                  (widget-row (stratify-explorer--state-weight state) (stratify-explorer--state-chart-column state)
                              (stratify-explorer--state-charts state) (stratify-explorer--state-total state)
                              (stratify-explorer--state-grids state))
                  (make-widget "HTML" :value "<b>The rows to use</b> (a row must meet every condition; none: every row)")
-                 (stratify-explorer--state-condition-rows state)
-                 (stratify-explorer--button "+ add a condition"
-                                            (lambda () (stratify-explorer--add-condition state (car names) "=" "")) output)
-                 (widget-row (button "Make the tables"
-                                     (lambda () (stratify-explorer--make-tables state (stratify-explorer--state-columns state)))
-                                     "primary")
-                             (button "Show the code" (lambda () (display (stratify-explorer--code-of state))) ""))
+                 condition-rows
+                 (app-button app "+ add a condition" (lambda () (stratify-explorer--add-condition state (car names) "=" "")) :clear #f)
+                 (widget-row (app-button app "Make the tables"
+                                         (lambda () (stratify-explorer--make-tables state (stratify-explorer--state-columns state)))
+                                         :style "primary")
+                             (app-button app "Show the code" (lambda () (display (stratify-explorer--code-of state)))))
                  (widget-row (stratify-explorer--state-export-name state)
-                             (button "Write CSV files" (lambda () (stratify-explorer--write-csv-files state)) "")
-                             (button "Write a Google Sheet" (lambda () (stratify-explorer--write-google-sheet state)) "")
-                             (button "Write a report" (lambda () (stratify-explorer--write-report state)) ""))
+                             (app-button app "Write CSV files" (lambda () (stratify-explorer--write-csv-files state)))
+                             (app-button app "Write a Google Sheet" (lambda () (stratify-explorer--write-google-sheet state)))
+                             (app-button app "Write a report" (lambda () (stratify-explorer--write-report state))))
                  (stratify-explorer--state-warning state)
                  accordion
-                 output)))
+                 (application-messages app))))
+    (stratify-explorer--state-condition-rows-set! state condition-rows)
     (stratify-explorer--state-accordion-set! state accordion)
     (dolist (column columns)
       (dolist (widget (list (stratify-explorer--column-how column) (stratify-explorer--column-count column)
@@ -557,7 +510,7 @@ a cell shows it. stratify-explorer-plan reads what is chosen."
                      (filter (lambda (summary)
                                (and (not (equal? (widget-get (stratify-explorer--summary-function summary) "value") "(none)"))
                                     (not (equal? (widget-get (stratify-explorer--summary-heading summary) "value") ""))))
-                             (stratify-explorer--column-summaries column))))
+                             (stratify-explorer--summaries state column))))
               (stratify-explorer--state-columns state))))
 
 (define (stratify-explorer--repeated items)
@@ -631,7 +584,7 @@ weight, without one, is an error that says which column."
             (error (format "{}: equal-weight buckets need a weight column: choose one above" (car one)))))))
     (dolist (column (stratify-explorer--state-columns state))
       (let ((name (stratify-explorer--column-name column)))
-        (dolist (summary (stratify-explorer--column-summaries column))
+        (dolist (summary (stratify-explorer--summaries state column))
           (let ((function (stratify-explorer--function summary))
                 (heading (widget-get (stratify-explorer--summary-heading summary) "value"))
                 (format-text (widget-get (stratify-explorer--summary-format summary) "value")))
@@ -824,7 +777,7 @@ where it is. It needs creds, the credentials file's path (from init.lsp), and a 
                        (list (value (stratify-explorer--condition-column condition))
                              (value (stratify-explorer--condition-test condition))
                              (value (stratify-explorer--condition-value condition))))
-                     (stratify-explorer--state-conditions state)))
+                     (stratify-explorer--conditions state)))
           (list "columns"
                 (map (lambda (column)
                        (list (stratify-explorer--column-name column)
@@ -834,13 +787,13 @@ where it is. It needs creds, the credentials file's path (from init.lsp), and a 
                              (map (lambda (split)
                                     (list (value (stratify-explorer--split-column split)) (value (stratify-explorer--split-how split))
                                           (value (stratify-explorer--split-count split)) (value (stratify-explorer--split-breakpoints split))))
-                                  (stratify-explorer--column-splits column))
+                                  (stratify-explorer--splits state column))
                              (map (lambda (summary)
                                     (list (value (stratify-explorer--summary-function summary))
                                           (value (stratify-explorer--summary-percentile summary))
                                           (value (stratify-explorer--summary-heading summary))
                                           (value (stratify-explorer--summary-format summary))))
-                                  (stratify-explorer--column-summaries column))))
+                                  (stratify-explorer--summaries state column))))
                      (stratify-explorer--state-columns state))))))
 
 (define (stratify-explorer-settings explorer)
@@ -864,6 +817,7 @@ choice that is no longer there, are passed over."
   (let ((set-if-there (lambda (dropdown value)            ; (a choice that is no longer there is passed over)
                         (when (member value (widget-get dropdown "options"))
                           (widget-set! dropdown "value" value))))
+        (app (stratify-explorer--state-app state))
         (names (map stratify-explorer--column-name (stratify-explorer--state-columns state))))
     (set-if-there (stratify-explorer--state-weight state) (stratify-explorer--setting settings "weight" stratify-explorer--no-weight))
     (widget-set! (stratify-explorer--state-charts state) "value" (stratify-explorer--setting settings "charts" #f))
@@ -871,7 +825,7 @@ choice that is no longer there, are passed over."
     (widget-set! (stratify-explorer--state-grids state) "value" (stratify-explorer--setting settings "grids" #f))
     (widget-set! (stratify-explorer--state-export-name state) "value"
                  (stratify-explorer--setting settings "export" (widget-get (stratify-explorer--state-export-name state) "value")))
-    (stratify-explorer--state-conditions-set! state '())
+    (app-set! app 'conditions '())
     (dolist (condition (stratify-explorer--setting settings "conditions" '()))
       (when (member (first condition) names)
         (apply stratify-explorer--add-condition state condition)))
@@ -882,18 +836,12 @@ choice that is no longer there, are passed over."
             (widget-set! (stratify-explorer--column-how column) "value" way)
             (widget-set! (stratify-explorer--column-count column) "value" count)
             (widget-set! (stratify-explorer--column-breakpoints column) "value" text)
-            (stratify-explorer--column-splits-set! column '())
+            (app-set! app (stratify-explorer--splits-name column) '())
             (dolist (split splits)
               (when (member (first split) names)
                 (apply stratify-explorer--add-split state column split)))
-            (stratify-explorer--column-summaries-set! column '())
+            (app-set! app (stratify-explorer--summaries-name column) '())
             (dolist (summary summaries)
-              (apply stratify-explorer--add-summary state column summary))
-            (stratify-explorer--show-rows (stratify-explorer--column-rows column) (stratify-explorer--column-summaries column)
-                                          stratify-explorer--summary-row)
-            (stratify-explorer--show-rows (stratify-explorer--column-split-rows column) (stratify-explorer--column-splits column)
-                                          stratify-explorer--split-row)))))
-    (stratify-explorer--show-rows (stratify-explorer--state-condition-rows state) (stratify-explorer--state-conditions state)
-                                  stratify-explorer--condition-row)
+              (apply stratify-explorer--add-summary state column summary))))))
     (stratify-explorer--changed state)
     (set-if-there (stratify-explorer--state-chart-column state) (stratify-explorer--setting settings "chart-line" stratify-explorer--first-summary))))
