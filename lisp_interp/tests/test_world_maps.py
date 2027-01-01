@@ -168,6 +168,8 @@ class TestWorldMaps(LispTestCase):
             fitted = lisp_map_layers.build_layers_spec(layers, {"area": layers}, "test")
             np.testing.assert_allclose(fitted["extent"], spec["extent"])
             np.testing.assert_allclose(fitted["layers"][1]["on_map"][0][0], spec["places"][1]["rings"][0])
+            every = lisp_map_layers.build_layers_spec(layers, {"area": lisp_core.LispString("all")}, "test")
+            np.testing.assert_allclose(every["extent"], fitted["extent"])
             first = lisp_map_layers.build_layers_spec(layers, {}, "test")["extent"]
             self.assertLess(first[1] - first[0], fitted["extent"][1] - fitted["extent"][0])
 

@@ -3885,15 +3885,18 @@ layer of Canada or of Mexico fits beside the states:
 ```
 
 **Places of two countries.** Every layer goes through the same projection, so places from different sources fit together at the
-border. The map shows only as much as the first layer needs, so use `:area` to make room for both:
+border. The map shows only as much as the first layer needs, so use `:area "all"` to make room for both:
 
 <!-- not run by the tests: it needs the Census's files and Natural Earth's -->
 ```lisp
 (define texas (census-shapes "county" :state "TX"))
 (define north (table-where (world-shapes "admin1" :in "Mexico") "NAME" '("Chihuahua" "Coahuila" "Nuevo León" "Tamaulipas")))
 (clickable-map (list (map-layer texas :tooltip "NAMELSAD") (map-layer north :color "wheat" :tooltip "NAME"))
-               :area (list texas north) :cities 15)
+               :area "all" :cities 15)
 ```
+
+(The first layer is the default because the others often reach much farther: the world's airports, say, on a map of New York. To fit
+the map to some of the layers, give a list: `:area (list texas north)`.)
 
 Two publishers' outlines of the same border are not quite the same: zoomed in, there are thin gaps and overlaps along it.
 
@@ -3978,7 +3981,7 @@ A widget with the map: the value of a cell shows it. `layers` is a list of layer
 |---|---|
 | `:title`, `:legend` | The title, and `#f` for no legend or color bars |
 | `:width`, `:height` | The map's size in inches. The default is 8 wide, and as tall as the map needs. |
-| `:area` | A table of places, or a layer, or a list of them, to fit the map to, instead of the first layer |
+| `:area` | What to fit the map to, instead of the first layer: `"all"` the layers, or a table of places, a layer, or a list of them, which needn't be on the map |
 | `:cities` | `#t` or how many: name the major cities, as `plot-map` does. Zoomed in, that many are named in the part that is seen. |
 | `:insets` | `#f` draws Alaska, Hawaii, and Puerto Rico at the scale of the rest, and where they are on the earth |
 | `:output` | An Output widget for what the clicks display, instead of under the map |

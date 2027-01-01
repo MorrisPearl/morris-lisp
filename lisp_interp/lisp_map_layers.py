@@ -309,17 +309,28 @@ def layer_list(layers, who):
     return found
 
 
+def area_layers(option, layers, who):
+    """The layers that the map is fitted to: the first one, or what :area says: "all" of them, or places of its own, which needn't be
+    on the map."""
+    if option is NIL:
+        return layers[:1]
+    if isinstance(option, str):
+        if str(option) != "all":
+            raise LispError("%s: :area is \"all\", or a table of places, a layer, or a list of them, not %s" % (who, _brief(option)))
+        return layers
+    return layer_list(option, who)
+
+
 def build_layers_spec(layers, options, who):
     """The spec for (plot-map-layers layers [options]), and for clickable-map's picture."""
     if matplotlib is None:
         raise LispError("%s: matplotlib is not installed (pip install matplotlib)" % who)
     options = options if isinstance(options, dict) else keyword_options(options, MAP_OPTIONS, who)
     layers = layer_list(layers, who)
-    area_given = options.get("area", NIL) is not NIL        # what the map is fitted to: :area's places, or the first layer's
-    area = layer_list(options["area"], who) if area_given else layers[:1]
+    area = area_layers(options.get("area", NIL), layers, who)
     outlined = [shape for layer in area for shape in layer.shapes if shape.rings]
     if not outlined:
-        raise LispError("%s: %s has no places to fit the map to" % (who, ":area" if area_given else "the first layer"))
+        raise LispError("%s: %s has no places to fit the map to" % (who, "the first layer" if options.get("area", NIL) is NIL else ":area"))
     project, extent = fitted_projection(outlined, has_insets(options))
     project_others = overlay_projection(outlined, project, has_insets(options))
     fitted = [rings for rings in projected_shapes(outlined, project) if rings]
@@ -340,18 +351,18 @@ def build_layers_spec(layers, options, who):
             "extent": extent, "legend": not is_off(options.get("legend", True)),
             "layers": [layer_spec(layer, number, project if layer in area else project_others, who)
                        for number, layer in enumerate(layers)],
-            "cities": cities_on_map(options, area, outlined, project, who)}
+            "cities": cities_on_map(options, area, project, who)}
 
 
-def cities_on_map(options, area, outlined, project, who):
+def cities_on_map(options, area, project, who):
     """:cities, as plot-map has it: the cities in the places that the map is fitted to."""
     option = options.get("cities")
     if option is None or is_off(option):
         return None
-    for layer in area:
-        if layer.kind != "places":
-            raise LispError("%s: :cities names the cities in places, and the map is fitted to %s: give places as :area"
-                            % (who, layer.kind))
+    outlined = [shape for layer in area if layer.kind == "places" for shape in layer.shapes if shape.rings]
+    if not outlined:
+        raise LispError("%s: :cities names the cities in places, and the map is fitted to %s: give places as :area"
+                        % (who, area[0].kind))
     shown = [(shape, rings) for shape, rings in zip(outlined, projected_shapes(outlined, project)) if rings]
     return map_cities(option, [shape for shape, _ in shown], [rings for _, rings in shown], project, who,
                       has_insets(options))
@@ -799,7 +810,8 @@ def clickable_map(layers, *options):
     """(clickable-map layers [:title t :width w :height h :legend #f :cities n :area places :output out]) -- a widget: a map of the
     layers, which map-layer makes, the first at the bottom. Clicking a place of a layer that has :click calls that function with
     the place's row; what it displays, and the widget or text it returns, are shown under the map until the next click. The map is
-    fitted to the first layer, or to the places of :area, a table or layer, or a list of them. The buttons beside it zoom, as a pinch does, and dragging moves it."""
+    fitted to the first layer, or to the places of :area: "all" the layers, a table or layer, or a list
+    of them. The buttons beside it zoom, as a pinch does, and dragging moves it."""
     who = "clickable-map"
     widgets = _ipywidgets(who)
     options = keyword_options(options, WIDGET_OPTIONS, who)

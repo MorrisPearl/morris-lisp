@@ -344,6 +344,12 @@ class TestLayers(LayerTestCase):
         widths = [spec["extent"][1] - spec["extent"][0] for spec in (first, one_town)]
         self.assertAlmostEqual(widths[0] / widths[1], 3, delta=0.2)
         self.assertEqual(self.draw(self.spec("(table-head wells 1)")).get_title(), "")      # one point can be a map too
+        # "all" has room for every layer, whichever is first
+        every, turned = self.spec('(list towns abroad) :area "all"'), self.spec('(list abroad towns) :area "all"')
+        self.assertTrue(all(layer["rows"] for layer in every["layers"]))
+        np.testing.assert_allclose(every["extent"], turned["extent"])
+        self.assertGreater(every["extent"][1] - every["extent"][0], 3 * widths[0])
+        self.assertLispError('(plot-map-layers towns :area "towns")', ':area is "all", or a table of places, a layer, or a list of them')
 
     def test_a_map_of_the_whole_country_keeps_others_out_of_its_corners(self):
         self.define("usa", POLYGON, [([square(-100, 35, 5)], ["middle"]), ([square(-120, 45, 3)], ["west"]), ([square(-70, 44, 1)], ["east"]),
